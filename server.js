@@ -4,7 +4,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const path = require('path');
 const fs = require('fs');
-const nodemailer = require('nodemailer');
+const { createMailer } = require('./mailer');
 const PizZip = require('pizzip');
 const Docxtemplater = require('docxtemplater');
 const { sql, initDb } = require('./database');
@@ -14,27 +14,12 @@ const { createProgrammeRouter } = require('./programme-routes');
 const { createPortalRouter } = require('./portal-routes');
 const programmeSeries = require('./programme-2027');
 
-// Email transporter — configured via env vars; silently disabled if not set
-function createMailTransport() {
-  if (!process.env.SMTP_HOST) return null;
-  return nodemailer.createTransport({
-    host: process.env.SMTP_HOST,
-    port: parseInt(process.env.SMTP_PORT || '587'),
-    secure: process.env.SMTP_SECURE === 'true',
-    auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
-  });
-}
-
+// Email goes through mailer.js (the mailbox in the site's settings); with none set, nothing is sent
+const mailer = createMailer();
 async function sendAdminEmail(subject, html) {
-  const to = process.env.ADMIN_EMAIL;
-  if (!to) return;
-  try {
-    const transport = createMailTransport();
-    if (!transport) return;
-    await transport.sendMail({ from: process.env.SMTP_FROM || process.env.SMTP_USER, to, subject, html });
-  } catch (e) {
-    console.warn('Email send failed:', e.message);
-  }
+  const to = mailer.adminAddress();
+  if (!to) return { sent: false, reason: 'no_address' };
+  return mailer.send({ to, subject, html });
 }
 
 const app = express();
@@ -799,7 +784,7 @@ app.use('/api/bridge', createBridgeRouter({ q, ensureDb, insertDealEvents }));
 app.use('/api/programme', createProgrammeRouter({ q, requireAuth, requireAdminOrManager }));
 
 // Staff portal: onboarding, payslips, bank holidays, holiday requests, probation
-app.use('/api', createPortalRouter({ q, requireAuth, requireAdmin, requireAdminOrManager, allowanceFor, notifyAdmin: sendAdminEmail }));
+app.use('/api', createPortalRouter({ q, requireAuth, requireAdmin, requireAdminOrManager, allowanceFor, notifyAdmin: sendAdminEmail, mailer }));
 
 // ─── AUTH ────────────────────────────────────────────────────────────────────
 
@@ -953,7 +938,7 @@ app.get('/api/employees/all', requireAuth, async (req, res) => {
 
 // The contract's cover-page terms, as stored on the employee
 const contractTerms = ({ work_arrangement, country }) => [
-  ['remote', 'office', 'hybrid'].includes(work_arrangement) ? work_arrangement : 'remote',
+  ['remote', 'office', 'hybrid'].includes(work_arrangement) ? work_arrangement : 'office',
   String(country || '').trim().slice(0, 80),
 ];
 

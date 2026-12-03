@@ -38,6 +38,12 @@ const textOf = c => sections(c).map(s => s[1].join(' ')).join(' ');
   // Where they work
   assert.ok(textOf(base).includes('fully remote position'));
   assert.ok(textOf({ ...base, work_arrangement: 'office' }).includes('normal place of work is the Company’s office'));
+  assert.ok(textOf({ ...base, work_arrangement: 'hybrid' }).includes('hybrid position'));
+  // Nothing chosen: in the office, never remote by default
+  for (const none of [undefined, '', 'somewhere']) {
+    const text = textOf({ ...base, work_arrangement: none });
+    assert.ok(text.includes('normal place of work is the Company’s office') && !text.includes('fully remote'));
+  }
 
   // Renders, with and without signatures
   const pdf = await PDFDocument.load(await renderContractPdf(base));

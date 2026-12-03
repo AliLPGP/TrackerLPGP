@@ -813,6 +813,16 @@ function empProbationInit(emp) {
   document.getElementById('empProbationEndWrap').style.display = sel ? '' : 'none';
 }
 
+// People paid in pesos are based in the Philippines: an "In the office" contract would name
+// the UK office as their place of work, so point it out (it is still the admin's choice)
+function empArrangementHint() {
+  const hint = document.getElementById('empArrangementHint');
+  if (!hint) return;
+  const away = document.getElementById('empType').value === 'self_employed_php' && document.getElementById('empArrangement').value === 'office';
+  hint.hidden = !away;
+  hint.innerHTML = away ? 'Based in the Philippines? <button type="button" class="field-hint-link" onclick="document.getElementById(\'empArrangement\').value=\'remote\';empArrangementHint()">Choose Remote</button> so their contract does not name the UK office as their place of work.' : '';
+}
+
 // Department: pick one already in use, or add a new one (the text box then appears)
 function empDeptFill(current) {
   const depts = [...new Set([...(employees || []), ...(allEmployeesData || [])].map(e => String(e.department || '').trim()).concat(current ? [current] : []).filter(Boolean))]
@@ -841,7 +851,8 @@ function openEmpModal(emp = null) {
   document.getElementById('empType').value = !emp || emp.employment_type !== 'self_employed' ? 'payroll'
     : emp.currency === 'PHP' ? 'self_employed_php' : 'self_employed_uk';
   document.getElementById('empHours').value = emp && emp.working_pattern === 'part-time' ? 'part-time' : 'full-time';
-  document.getElementById('empArrangement').value = emp && ['office', 'hybrid'].includes(emp.work_arrangement) ? emp.work_arrangement : 'remote';
+  // New people work in the office unless you say otherwise; someone already saved keeps their own
+  document.getElementById('empArrangement').value = emp && ['remote', 'hybrid', 'office'].includes(emp.work_arrangement) ? emp.work_arrangement : 'office';
   document.getElementById('empCurrency').value = emp ? (emp.currency || 'GBP') : 'GBP';
   document.getElementById('empAnnualSalary').value = emp ? emp.annual_salary : 0;
   document.getElementById('empPensionRate').value = emp && emp.pension_rate != null ? emp.pension_rate : '';
@@ -876,8 +887,11 @@ function openEmpModal(emp = null) {
     if (t === 'self_employed_php') cur.value = 'PHP';
     else if (cur.value === 'PHP') cur.value = 'GBP';
     togglePensionField();
+    empArrangementHint();
   };
+  document.getElementById('empArrangement').onchange = empArrangementHint;
   togglePensionField();
+  empArrangementHint();
 
   // Show raise fields when salary value changes
   const salaryInput = document.getElementById('empAnnualSalary');
@@ -1665,7 +1679,7 @@ async function openEmployeeProfile(empId, opts = {}) {
     </section>` : '';
   const secContract = isAdmin ? `<section class="ep-sec ep-sec--sign">
       <div class="ep-sec-head">
-        <div><h3>Contract</h3><p class="ep-sec-note">Their employment contract is made from your template and their details, and they sign it in onboarding. The signed copy is filed below automatically.</p></div>
+        <div><h3>Contract</h3><p class="ep-sec-note">Their employment contract is made from your template and their details. They read and sign it in their portal; the signed copy is filed below and emailed to them.</p></div>
       </div>
       <div id="epContract"><div class="ep-loading">Loading…</div></div>
     </section>` : '';
@@ -1910,6 +1924,7 @@ async function epDeleteDoc(empId, docId, boxId = 'epDocs') {
 // they read and sign it during onboarding, after entering their details. A PDF can be
 // uploaded instead for anyone who needs a different contract. Once signed, the signed copy
 // is filed under Documents on file.
+let _epContract = {};
 async function loadEmpContract(empId) {
   const box = document.getElementById('epContract');
   if (!box) return;
@@ -1919,43 +1934,97 @@ async function loadEmpContract(empId) {
     const list = await res.json(), st = await stRes.json();
     if (_profileEmpId !== empId) return;
     const cur = list[0];
+    const emp = (allEmployeesData || []).find(e => e.id === empId) || {};
+    _epContract = { empId, name: emp.name || '', email: st.email || '', url: st.sign_in_url || (location.origin + '/login.html?staff') };
     const day = d => fmtDateShort(String(d).slice(0, 10));
     const upload = label => `<label class="btn btn-ghost btn-sm">${label}<input type="file" accept=".pdf,application/pdf" hidden onchange="epUploadContract(${empId},this)"></label>`;
     const preview = `<a class="btn btn-ghost btn-sm" href="/api/employees/${empId}/contracts/preview" target="_blank" rel="noopener">Preview</a>`;
     const f = st.fields;
-    const terms = `<small>${esc(f.job_title || '—')} · ${f.working_pattern === 'part-time' ? 'Part-time' : 'Full-time'} ${({ remote: 'remote', office: 'in the office', hybrid: 'hybrid' })[f.work_arrangement] || 'remote'} · ${esc(f.country)} · ${f.employment_type === 'self_employed' ? `${f.holiday_days} paid leave days` : `${f.holiday_days} days paid holiday`} · ${f.probation === 'on' ? `probation until ${fmtDateShort(f.probation_end_date)}` : f.probation === 'passed' ? 'probation passed' : 'no probation'} · from their employee record</small>`;
+    const terms = `<small>${esc(f.job_title || '—')} · ${f.working_pattern === 'part-time' ? 'Part-time' : 'Full-time'} ${({ remote: 'remote', office: 'in the office', hybrid: 'hybrid' })[f.work_arrangement] || 'in the office'} · ${esc(f.country)} · ${f.employment_type === 'self_employed' ? `${f.holiday_days} paid leave days` : `${f.holiday_days} days paid holiday`} · ${f.probation === 'on' ? `probation until ${fmtDateShort(f.probation_end_date)}` : f.probation === 'passed' ? 'probation passed' : 'no probation'}</small>`;
     const missing = st.missing.length ? `<div class="ep-empty">Add their ${esc(st.missing.join(', '))} (Edit details) so their contract can be made.</div>` : '';
     const row = (title, sub, badge) => `<div class="ep-row${badge ? ' ep-contract-wait' : ''}"><span>${title}<small>${sub}</small></span>${badge || ''}</div>`;
     const actions = html => `<div class="ep-actions" style="padding:10px 0 0;border:none">${html}</div>`;
+    // Where it has got to: ready, signed, their copy emailed
+    const step = (label, sub, state) => `<li class="is-${state}"><span class="ep-step-dot">${state === 'done' ? '✓' : ''}</span><span class="ep-step-text"><b>${label}</b>${sub ? `<small>${sub}</small>` : ''}</span></li>`;
+    const steps = (...items) => `<ol class="ep-steps">${items.join('')}</ol>`;
+    const told = cur && cur.invited_at ? `They were emailed the link ${day(cur.invited_at)}` : 'They have not been emailed about it';
+    const copyBtn = `<button class="btn btn-ghost btn-sm" onclick="epCopyInvite()">Copy a message to send them</button>`;
+    const inviteBtn = again => st.has_pin
+      ? `<button class="btn btn-sm${again ? ' btn-ghost' : ' btn-primary'}" onclick="epInviteContract(${empId})">${again ? 'Email a reminder' : 'Email them the link'}</button>` : '';
+    const noPin = st.has_pin ? '' : '<div class="ep-note">They have no portal PIN yet, so they cannot sign in. Set one under Edit details.</div>';
+    const noMail = st.email_on ? '' : '<div class="ep-note">Email is not set up yet, so nothing is emailed for you. Copy the message and send it yourself. Their signed copy is always in their portal to download.</div>';
     let html;
     if (!cur) {
       html = missing || (st.onboarding_completed
         ? row('Employment contract', 'Not part of their onboarding (they finished it before contracts were added)') + `<div style="margin-top:6px">${terms}</div>` +
           actions(`<button class="btn btn-sm btn-primary" onclick="epSendTemplateContract(${empId})">Ask them to sign it</button>${preview}`)
-        : row('Employment contract', 'Ready. They read and sign it in onboarding, straight after entering their details.') + `<div style="margin-top:6px">${terms}</div>` + actions(preview));
+        : row('Employment contract', 'Made from their record. They read and sign it the first time they sign in.', '<span class="ep-status ep-status--wait">Awaiting signature</span>') +
+          `<div style="margin-top:6px">${terms}</div>` +
+          steps(step('Ready in their portal', 'They have not been emailed about it', 'done'), step('Signed', '', 'todo'), step('Their copy emailed', '', 'todo')) +
+          actions(`${inviteBtn(false)}${copyBtn}${preview}`) + noPin + noMail);
       html += actions(upload('Upload a different contract (PDF)'));
     } else if (!cur.signed_at) {
       const auto = cur.source === 'template';
       html = row(`<a class="ep-doc-link" href="/api/contracts/${cur.id}/file" target="_blank" rel="noopener">${esc(cur.file_name)}</a>`,
-          `${auto ? 'Made from the contract template' : 'Uploaded ' + day(cur.created_at)} · waiting for them to sign in onboarding`, '<span class="ep-status ep-status--wait">Awaiting signature</span>') +
+          `${auto ? 'Made from their record' : 'Uploaded ' + day(cur.created_at)} · waiting for them to sign in their portal`, '<span class="ep-status ep-status--wait">Awaiting signature</span>') +
         (auto ? `<div style="margin-top:6px">${terms}</div>` : '') +
-        actions(`${upload(auto ? 'Upload a different contract (PDF)' : 'Replace with a new PDF')}${auto ? '' : `<button class="btn btn-ghost btn-sm ep-danger" onclick="epWithdrawContract(${empId},${cur.id})">Withdraw</button>`}`);
+        steps(step('Ready in their portal', told, 'done'), step('Signed', '', 'todo'), step('Their copy emailed', '', 'todo')) +
+        actions(`${inviteBtn(!!cur.invited_at)}${copyBtn}${upload(auto ? 'Upload a different contract (PDF)' : 'Replace with a new PDF')}${auto ? '' : `<button class="btn btn-ghost btn-sm ep-danger" onclick="epWithdrawContract(${empId},${cur.id})">Withdraw</button>`}`) +
+        noPin + noMail;
     } else {
-      html = row(`<a class="ep-doc-link" href="/api/contracts/${cur.id}/file" target="_blank" rel="noopener">${esc(cur.file_name)}</a>`,
-          `Signed by ${esc(cur.signed_name || '')} · ${day(cur.signed_at)} · the signed copy is under Documents on file`) +
-        actions(`${st.missing.length ? '' : `<button class="btn btn-ghost btn-sm" onclick="epSendTemplateContract(${empId})">Ask them to sign a new one</button>`}${upload('Send a different contract (PDF)')}`);
+      const signedCopy = cur.signed_doc_id ? `/api/employee-documents/${cur.signed_doc_id}` : `/api/contracts/${cur.id}/file`;
+      html = row(`<a class="ep-doc-link" href="${signedCopy}" target="_blank" rel="noopener">${esc(cur.file_name)}</a>`,
+          `Signed by ${esc(cur.signed_name || '')} · the signed copy is also under Documents on file`, '<span class="ep-status ep-status--on">Signed</span>') +
+        steps(step('Ready in their portal', '', 'done'), step('Signed', day(cur.signed_at), 'done'),
+          cur.emailed_at ? step('Their copy emailed', `${day(cur.emailed_at)} to ${esc(cur.emailed_to || '')}`, 'done') : step('Their copy emailed', 'Not sent', 'todo')) +
+        actions(`<a class="btn btn-ghost btn-sm" href="${signedCopy}" target="_blank" rel="noopener">Open the signed copy</a>` +
+          (cur.signed_doc_id ? `<button class="btn btn-sm${cur.emailed_at ? ' btn-ghost' : ' btn-primary'}" onclick="epEmailSigned(${empId},${cur.id})">${cur.emailed_at ? 'Email it to them again' : 'Email it to them'}</button>` : '') +
+          `${st.missing.length ? '' : `<button class="btn btn-ghost btn-sm" onclick="epSendTemplateContract(${empId})">Ask them to sign a new one</button>`}${upload('Send a different contract (PDF)')}`) +
+        (cur.emailed_at || st.email_on ? '' : '<div class="ep-note">Email is not set up yet, so their copy was not emailed. They can download it from My Profile in their portal.</div>');
     }
     box.innerHTML = html;
   } catch { box.innerHTML = '<div class="ep-empty">Could not load the contract.</div>'; }
 }
 
+// What happened to the email, as a message for the admin
+function epMailToast(data, sentText) {
+  if (data.emailed) showToast(`${sentText} ${data.emailed_to}`, 'success');
+  else showToast(`${data.email_problem || 'The email could not be sent'}.`, 'info', 6000);
+}
+
+// Emails them that their contract is waiting (or reminds them)
+async function epInviteContract(empId) {
+  const res = await fetch(`/api/employees/${empId}/contracts/invite`, { method: 'POST' }).catch(() => null);
+  const data = res ? await res.json().catch(() => ({})) : {};
+  if (!res || !res.ok) { showToast(data.error || 'Could not send it', 'error'); return; }
+  epMailToast(data, 'Emailed to');
+  loadEmpContract(empId);
+}
+
+// A ready-made message with the sign-in link, to paste into an email or chat
+async function epCopyInvite() {
+  const c = _epContract, first = String(c.name || '').trim().split(/\s+/)[0] || 'there';
+  const text = `Hi ${first}, your LPGP contract is ready to read and sign.\n\n1. Go to ${c.url}\n2. Choose "Staff Portal" and sign in with ${c.email || 'your email address'} and your 6-digit PIN (I will send that separately).\n3. Add your details, then read and sign your contract. It takes a few minutes.`;
+  try { await navigator.clipboard.writeText(text); showToast('Message copied. Paste it into an email or chat.', 'success'); }
+  catch { showToast('Could not copy it. Their sign-in page is ' + c.url, 'info', 8000); }
+}
+
+// Emails them their signed contract (again)
+async function epEmailSigned(empId, contractId) {
+  const res = await fetch(`/api/employees/${empId}/contracts/${contractId}/email`, { method: 'POST' }).catch(() => null);
+  const data = res ? await res.json().catch(() => ({})) : {};
+  if (!res || !res.ok) { showToast(data.error || 'Could not send it', 'error'); return; }
+  epMailToast(data, 'Signed copy emailed to');
+  loadEmpContract(empId);
+}
+
 // For someone who finished onboarding without one: puts the template contract in their checklist
 async function epSendTemplateContract(empId) {
-  if (!await showConfirm('Ask them to sign their employment contract? It appears in their profile checklist, made from the template and their record.')) return;
+  if (!await showConfirm('Ask them to sign their employment contract? It appears in their profile checklist, made from their record, and they are emailed about it when email is set up.')) return;
   const res = await fetch(`/api/employees/${empId}/contracts/generate`, { method: 'POST' }).catch(() => null);
   const data = res ? await res.json().catch(() => ({})) : {};
   if (!res || !res.ok) { showToast(data.error || 'Could not send it', 'error'); return; }
-  showToast('Sent. It is in their profile checklist to sign.', 'success');
+  showToast(data.emailed ? `Sent. It is in their profile checklist, and they were emailed at ${data.emailed_to}.` : 'Sent. It is in their profile checklist to sign.', 'success');
   loadEmpContract(empId);
   loadEmpOnboarding(empId);
 }
@@ -1968,7 +2037,7 @@ async function epUploadContract(empId, input) {
   const res = await fetch(`/api/employees/${empId}/contracts`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(doc) }).catch(() => null);
   const data = res ? await res.json().catch(() => ({})) : {};
   if (!res || !res.ok) { showToast(data.error || 'Upload failed', 'error'); return; }
-  showToast(data.replaced ? 'Contract replaced. They will sign the new version.' : 'Contract sent. It is now in their onboarding to sign.', 'success');
+  showToast((data.replaced ? 'Contract replaced. They will sign the new version.' : 'Contract sent. It is now in their onboarding to sign.') + (data.emailed ? ` They were emailed at ${data.emailed_to}.` : ''), 'success');
   loadEmpContract(empId);
   loadEmpOnboarding(empId);
 }
@@ -2063,9 +2132,10 @@ const OB_FILES = {
 };
 
 async function openOnboardingFiles() {
-  const res = await fetch('/api/onboarding/templates').catch(() => null);
+  const [res, mailRes] = await Promise.all([fetch('/api/onboarding/templates').catch(() => null), fetch('/api/email/status').catch(() => null)]);
   if (!res || !res.ok) { showToast('Could not load the onboarding files', 'error'); return; }
   const meta = await res.json();
+  const mail = mailRes && mailRes.ok ? await mailRes.json() : { configured: false };
   let m = document.getElementById('obFilesModal');
   if (!m) {
     m = document.createElement('div');
@@ -2097,9 +2167,30 @@ async function openOnboardingFiles() {
     ${slot('nda')}
     <div class="obf-slot"><div class="obf-head"><div><h3>New starter form</h3><small>Payroll staff added from now on</small></div><span class="ep-status ep-status--on">Built in</span></div>
       <p class="obf-empty">New payroll staff answer HMRC's starter checklist questions and give their bank details in onboarding. A PDF for your accountant is saved under Documents on file.</p></div>
+    <div class="obf-slot"><div class="obf-head"><div><h3>Emails to staff</h3><small>Their signed contract and agreement, sent to them the moment they sign</small></div>
+        ${mail.configured ? '<span class="ep-status ep-status--on">On</span>' : '<span class="ep-status ep-status--wait">Not set up</span>'}</div>
+      <p class="obf-empty">${mail.configured
+        ? `Sent from ${esc(mail.from || 'the site mailbox')}. ${mail.office ? `Notes for the office (someone signed, someone finished onboarding) go to ${esc(mail.office)}.` : 'No office address is set, so the office is not emailed when someone signs.'}`
+        : 'No mailbox is connected to the site yet, so nothing is emailed. Staff can still download their signed copies in their portal, and you can copy a ready-made message from their profile. To turn emails on, a mailbox to send from has to be added to the site settings.'}</p>
+      ${mail.configured ? '<div class="obf-actions"><button class="btn btn-sm" onclick="sendTestEmail(this)">Send a test email</button></div>' : ''}
+      <div class="obf-note" id="obfNote-email"></div></div>
     <div class="obf-foot">A new version applies to everyone who signs from now on. Copies people already signed stay on their files unchanged; to have someone sign the new version, open their profile and choose "Make them onboard again".</div>
   </div>`;
   openModal('obFilesModal');
+}
+
+// Proves the mailbox works: a test message to the office address
+async function sendTestEmail(btn) {
+  const note = document.getElementById('obfNote-email');
+  btn.disabled = true;
+  const res = await fetch('/api/email/test', { method: 'POST' }).catch(() => null);
+  const data = res ? await res.json().catch(() => ({})) : {};
+  btn.disabled = false;
+  if (!note) return;
+  const ok = !!(res && res.ok && data.sent);
+  note.className = 'obf-note ' + (ok ? 'is-ok' : 'is-bad');
+  note.textContent = ok ? `Test email sent to ${data.to}. Check that inbox (and the junk folder).`
+    : `${data.problem || data.error || 'The test email could not be sent'}${data.detail ? ': ' + data.detail : ''}.`;
 }
 
 async function uploadOnboardingFile(key, input) {
@@ -9273,6 +9364,7 @@ const obIsDone = k => !!OB.data.steps[k];
 // The ID upload can be skipped for now; it is asked for last
 const obFirstOpen = () => obKeys().find(k => !obIsDone(k) && !(k === 'id' && OB.idSkipped)) || null;
 const obFirstName = () => String(((window.currentUser || {}).name || '').split(' ')[0] || 'there');
+const obInitials = () => String((window.currentUser || {}).name || '').trim().split(/\s+/).filter(Boolean).map(w => w[0]).slice(0, 2).join('').toUpperCase() || '·';
 const obEl = id => document.getElementById(id);
 
 // Used on first sign-in: resolves once everything is done. Cannot be closed.
@@ -9298,7 +9390,7 @@ function obOpen(data, closable) {
   ov.innerHTML =
     '<div class="ob-wrap"><div class="ob-card">' +
       '<div class="ob-top">' +
-        '<div class="ob-hello"><span class="ob-wave" aria-hidden="true">👋</span><div>' +
+        '<div class="ob-hello"><span class="ob-avatar" aria-hidden="true">' + esc(obInitials()) + '</span><div>' +
           '<h1>' + (closable ? 'Complete your profile' : 'Welcome, ' + esc(obFirstName())) + '</h1>' +
           '<p id="obSub"></p></div></div>' +
         '<div class="ob-top-actions">' +
@@ -9345,6 +9437,7 @@ function obChrome() {
   const keys = obKeys(), done = keys.filter(obIsDone).length;
   obEl('obBar').style.width = Math.round(done / keys.length * 100) + '%';
   obEl('obSub').textContent = done === keys.length ? 'Everything is in. Thank you!'
+    : OB.key === 'done' ? 'Thank you. One thing is left for later.'
     : (done ? done + ' of ' + keys.length + ' steps done. ' : '') + 'It takes a few minutes and your progress is saved as you go.';
   const open = obFirstOpen();
   obEl('obSteps').innerHTML = keys.map((k, i) => {
@@ -9364,6 +9457,17 @@ function obGo(key) {
   body.classList.remove('ob-in'); void body.offsetWidth; body.classList.add('ob-in');
   obEl('obOverlay').querySelector('.ob-card').scrollIntoView({ block: 'start' });
   ({ details: obStepDetails, id: obStepId, starter: obStepStarter, nda: obStepDoc, contract: obStepDoc, done: obDone })[key](key);
+  if (OB.flash && OB.flash.key !== key) { body.insertAdjacentHTML('afterbegin', obFlashHtml(OB.flash)); OB.flash = null; }
+}
+
+// "Contract signed. A copy has been emailed to ..." with their copy to download
+function obFlashHtml(f) {
+  const what = { contract: 'Contract signed', nda: 'Agreement signed' }[f.key] || 'Signed';
+  const copy = f.emailed && f.emailed_to ? 'A copy has been emailed to ' + esc(f.emailed_to) + '.'
+    : OB.data.signed[f.key] ? 'Your signed copy is saved on your file and ready to download.' : 'It is saved on your file.';
+  return '<div class="ob-flash" role="status"><span class="ob-flash-tick">' + OB_ICON.check + '</span>' +
+    '<div class="ob-flash-text"><b>' + what + '</b><span>' + copy + '</span></div>' +
+    (OB.data.signed[f.key] ? '<a class="btn btn-ghost btn-sm" href="/api/employee/onboarding/signed/' + f.key + '?download=1">Download</a>' : '') + '</div>';
 }
 
 // Tiny helpers for inline validation
@@ -9555,31 +9659,53 @@ function loadPdfJs() {
 
 const OB_DOC = {
   nda: { url: '/api/onboarding/templates/nda/file', title: 'Team member agreement', icon: 'pen',
-         help: 'Everyone who joins the team signs this: it covers intellectual property, confidentiality and non-compete. Read it to the end to unlock signing.', cta: 'Sign the agreement' },
+         help: 'Everyone who joins the team signs this. It covers intellectual property, confidentiality and non-compete. Read it to the end, then sign.', cta: 'Sign the agreement' },
 };
-let _obPdf = { key: null, doc: null, info: null };
+let _obPdf = { key: null, doc: null, info: null, zoom: 0 };
+let _obPaintSeq = 0;
+const OB_ZOOMS = [1, 1.3, 1.6, 2];
+
+// Where their signed copy goes once they sign
+const obCopyNote = () => {
+  const m = OB.data.email || {};
+  return m.on && m.to ? 'Your signed copy is emailed to ' + esc(m.to) + ' straight away.' : 'You can download your signed copy straight away.';
+};
 
 // The contract is per person, so its address comes from their onboarding state
 function obDocMeta(key) {
-  if (key !== 'contract') return OB_DOC[key];
+  if (key !== 'contract') return { ...OB_DOC[key], help: OB_DOC[key].help + ' ' + obCopyNote() };
   const c = OB.data.documents.contract;
   return { url: '/api/contracts/' + c.id + '/file', title: 'Your contract', icon: 'doc',
-           help: (c.generated ? 'Your employment contract, prepared with your details. Check your name and address are right (you can change them in the previous step), then read it to the end to unlock signing.'
-                              : 'This is the contract prepared for you. Read it to the end to unlock signing.') + ' You can download your signed copy afterwards.', cta: 'Sign my contract' };
+           help: (c.summary ? 'Check the main points, read the contract to the end, then sign.' : 'This is the contract prepared for you. Read it to the end, then sign.') + ' ' + obCopyNote(), cta: 'Sign my contract' };
 }
 
-// Steps 3 and 4: read (and fill in) a company document, then sign it
+// The main points of a contract made from their record, in plain words above the document
+function obTermsCard(c) {
+  if (!c || !c.summary || !c.summary.length) return '';
+  return '<div class="ob-terms"><div class="ob-terms-head"><b>The main points</b><span>The full terms are in the contract below</span></div>' +
+    '<dl class="ob-terms-grid">' + c.summary.map(r => '<div><dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd></div>').join('') + '</dl>' +
+    '<p class="ob-terms-foot">Something not right? Do not sign yet. Tell the office and they will put it right. ' +
+    '<button type="button" class="ob-link" onclick="obGo(\'details\')">Change my address</button></p></div>';
+}
+
+// Read (and fill in) a company document, then sign it
 async function obStepDoc(key) {
   const meta = obDocMeta(key);
   const textMode = key === 'nda' && OB.data.documents.nda.mode === 'text';
   const prev = obKeys()[obKeys().indexOf(key) - 1];
+  const todayText = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+  const what = { nda: 'agreement', contract: 'contract' }[key] || 'declaration';
   obEl('obBody').innerHTML =
     '<h2>' + OB_ICON[meta.icon] + ' ' + meta.title + '</h2>' +
     '<p class="ob-help">' + meta.help + '</p>' +
+    (key === 'contract' ? obTermsCard(OB.data.documents.contract) : '') +
     '<div id="obDocTop"></div>' +
     '<div class="ob-doc">' +
       '<div class="ob-doc-bar"><span id="obDocPage">' + (textMode ? 'Agreement' : 'Loading the document…') + '</span>' +
-        (textMode ? '' : '<a class="ob-link" href="' + meta.url + '" target="_blank" rel="noopener">Open in a new tab</a>') + '</div>' +
+        (textMode ? '' : '<span class="ob-doc-tools">' +
+          '<button type="button" class="ob-zoom" id="obZoomOut" onclick="obZoom(-1)" aria-label="Make the text smaller" title="Smaller" disabled>−</button>' +
+          '<button type="button" class="ob-zoom" id="obZoomIn" onclick="obZoom(1)" aria-label="Make the text larger" title="Larger">+</button>' +
+          '<a class="ob-link" href="' + meta.url + '" target="_blank" rel="noopener">Open in a new tab</a></span>') + '</div>' +
       '<div class="ob-doc-scroll" id="obDocScroll">' +
         (textMode ? '<div class="ob-nda">' + esc(OB.data.nda.text) + '</div>' : '<div class="ob-doc-pages" id="obDocPages"><div class="ob-doc-loading"><span class="ob-spinner"></span></div></div>') +
       '</div>' +
@@ -9588,10 +9714,11 @@ async function obStepDoc(key) {
     '<div id="obAlt"></div>' +
     '<div class="ob-sign is-locked" id="obSignBox">' +
       '<div class="ob-lockmsg" id="obLockMsg">' + OB_ICON.lock + '<span>Read to the end of the document to unlock signing</span></div>' +
-      obField('obSignName', 'Type your full name', '<input id="obSignName" class="form-control" type="text" maxlength="120" autocomplete="name" value="' + esc((window.currentUser || {}).name || '') + '">') +
-      '<div class="ob-field" id="f-obSig"><label>Draw your signature <span class="ob-sigtools"><button type="button" class="ob-link" onclick="obUndoSig()">Undo</button><button type="button" class="ob-link" onclick="obClearSig()">Clear</button></span></label>' +
-        '<canvas id="obSig" class="ob-sig" height="150"></canvas><div class="ob-err" id="e-obSig"></div><small>Use your finger or mouse.</small></div>' +
-      '<label class="ob-agree" id="f-obAgree"><input id="obAgree" type="checkbox"> <span>I have read and agree to this ' + ({ nda: 'agreement', contract: 'contract' }[key] || 'declaration') + '.</span></label><div class="ob-err" id="e-obAgree"></div>' +
+      '<div class="ob-sign-head"><b>' + OB_ICON.pen + ' Sign the ' + what + '</b><span>' + esc(todayText) + '</span></div>' +
+      obField('obSignName', 'Your full name', '<input id="obSignName" class="form-control" type="text" maxlength="120" autocomplete="name" value="' + esc((window.currentUser || {}).name || '') + '">') +
+      obSignatureField() +
+      '<label class="ob-agree" id="f-obAgree"><input id="obAgree" type="checkbox"> <span>I have read and agree to this ' + what + '.</span></label><div class="ob-err" id="e-obAgree"></div>' +
+      '<p class="ob-legal">Signing here is as binding as signing on paper. The date and time are recorded with your signature.</p>' +
       '<div class="ob-actions">' + (prev ? '<button class="btn btn-ghost" onclick="obGo(\'' + prev + '\')">Back</button>' : '') +
       '<button class="btn btn-primary ob-primary" id="obSignBtn" onclick="obSubmitDoc(\'' + key + '\', this)">' + meta.cta + '</button></div>' +
     '</div>';
@@ -9607,7 +9734,7 @@ async function obStepDoc(key) {
     if (OB.key !== key) return;
     const buf = await (await fetch(meta.url)).arrayBuffer();
     const doc = await pdfjsLib.getDocument({ data: new Uint8Array(buf) }).promise;
-    _obPdf = { key, doc };
+    _obPdf = { key, doc, zoom: 0 };
     if (OB.key !== key) return;
     await obPaintPages();
   } catch (e) {
@@ -9618,18 +9745,23 @@ async function obStepDoc(key) {
   }
 }
 
-// Draw every page to a canvas at the available width
+// Draw every page to a canvas: at the width available, or larger when zoomed in
 async function obPaintPages() {
   const { key, doc } = _obPdf;
-  const host = obEl('obDocPages');
-  if (!host || OB.key !== key) return;
-  const width = Math.max(260, Math.floor(obEl('obDocScroll').clientWidth - 2));
-  _obLastWidth = obEl('obDocScroll').clientWidth;
+  const host = obEl('obDocPages'), sc = obEl('obDocScroll');
+  if (!host || !sc || OB.key !== key) return;
+  const seq = ++_obPaintSeq;
+  const stale = () => seq !== _obPaintSeq || OB.key !== key || !host.isConnected;
+  const fit = Math.max(260, Math.floor(sc.clientWidth - 2));
+  const width = Math.round(fit * OB_ZOOMS[_obPdf.zoom || 0]);
+  _obLastWidth = sc.clientWidth;
+  // Keep their place in the document when the size changes
+  const place = sc.scrollHeight > sc.clientHeight ? sc.scrollTop / (sc.scrollHeight - sc.clientHeight) : 0;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  host.innerHTML = '';
+  const frag = document.createDocumentFragment(), jobs = [];
   for (let n = 1; n <= doc.numPages; n++) {
     const page = await doc.getPage(n);
-    if (OB.key !== key) return;
+    if (stale()) return;
     const base = page.getViewport({ scale: 1 });
     const scale = width / base.width;
     const vp = page.getViewport({ scale: scale * dpr });
@@ -9641,10 +9773,32 @@ async function obPaintPages() {
     canvas.width = Math.round(vp.width); canvas.height = Math.round(vp.height);
     canvas.style.width = '100%'; canvas.style.height = '100%';
     wrap.appendChild(canvas);
-    host.appendChild(wrap);
-    await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+    frag.appendChild(wrap);
+    jobs.push([page, canvas, vp]);
   }
-  obEl('obDocScroll').dispatchEvent(new Event('scroll'));
+  host.innerHTML = '';
+  host.appendChild(frag);
+  host.classList.toggle('is-zoomed', (_obPdf.zoom || 0) > 0);
+  sc.style.scrollBehavior = 'auto';
+  sc.scrollTop = place * Math.max(0, sc.scrollHeight - sc.clientHeight);
+  sc.style.scrollBehavior = '';
+  for (const [page, canvas, vp] of jobs) {
+    if (stale()) return;
+    await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise.catch(() => {});
+  }
+  sc.dispatchEvent(new Event('scroll'));
+}
+
+// Larger or smaller text in the document (useful on a phone)
+function obZoom(step) {
+  if (!_obPdf.doc || _obPdf.key !== OB.key) return;
+  const z = Math.max(0, Math.min(OB_ZOOMS.length - 1, (_obPdf.zoom || 0) + step));
+  if (z === (_obPdf.zoom || 0)) return;
+  _obPdf.zoom = z;
+  const out = obEl('obZoomOut'), into = obEl('obZoomIn');
+  if (out) out.disabled = z === 0;
+  if (into) into.disabled = z === OB_ZOOMS.length - 1;
+  obPaintPages();
 }
 
 // Unlock signing once the end of the document has been reached
@@ -9682,11 +9836,26 @@ function obMarkRead(key, v) {
   if (v) { const m = obEl('obReadMsg'); if (m) m.textContent = 'You have reached the end'; }
 }
 
-// ── Signature pad ──
+// ── Signature: drawn, or their typed name in a handwriting style ──
+// The box every signing step uses (below the "Your full name" field, id obSignName)
+function obSignatureField() {
+  return '<div class="ob-field" id="f-obSig"><label><span>Your signature</span>' +
+      '<span class="ob-sigmode" role="group" aria-label="How to sign">' +
+        '<button type="button" id="obModeDraw" class="is-on" aria-pressed="true" onclick="obSigMode(\'draw\')">Draw</button>' +
+        '<button type="button" id="obModeType" aria-pressed="false" onclick="obSigMode(\'type\')">Type</button></span></label>' +
+    '<div class="ob-sig-wrap"><canvas id="obSig" class="ob-sig" height="150" aria-label="Your signature"></canvas><span class="ob-sig-line" aria-hidden="true"></span></div>' +
+    '<div class="ob-err" id="e-obSig"></div>' +
+    '<div class="ob-sig-foot"><small id="obSigHint">Draw with your finger or mouse.</small>' +
+      '<span class="ob-sigtools" id="obSigTools"><button type="button" class="ob-link" onclick="obUndoSig()">Undo</button><button type="button" class="ob-link" onclick="obClearSig()">Clear</button></span></div></div>';
+}
+
 function obInitSig() {
   const c = obEl('obSig');
   if (!c) return;
   OB.ink = [];
+  // Each signing step starts on Draw, whatever the last one used
+  OB.sigMode = 'draw';
+  obEl('obSignName')?.addEventListener('input', () => { if (OB.sigMode === 'type') { obDrawTyped(); obErr('obSig', ''); } });
   const ratio = window.devicePixelRatio || 1;
   const w = c.clientWidth || 500;
   c.width = w * ratio; c.height = 150 * ratio;
@@ -9694,19 +9863,52 @@ function obInitSig() {
   ctx.scale(ratio, ratio);
   const redraw = () => {
     ctx.clearRect(0, 0, c.width, c.height);
+    if (OB.sigMode === 'type') return obDrawTyped();
     ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#111';
     OB.ink.forEach(s => { ctx.beginPath(); s.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); if (s.length === 1) ctx.lineTo(s[0].x + 0.1, s[0].y); ctx.stroke(); });
   };
   OB._redrawSig = redraw;
   let drawing = false;
   const pos = e => { const r = c.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
-  c.addEventListener('pointerdown', e => { drawing = true; OB.ink.push([pos(e)]); c.setPointerCapture(e.pointerId); e.preventDefault(); });
+  c.addEventListener('pointerdown', e => { if (OB.sigMode === 'type') return; drawing = true; OB.ink.push([pos(e)]); c.setPointerCapture(e.pointerId); e.preventDefault(); });
   c.addEventListener('pointermove', e => { if (!drawing) return; OB.ink[OB.ink.length - 1].push(pos(e)); redraw(); obErr('obSig', ''); });
   const stop = () => { drawing = false; };
   c.addEventListener('pointerup', stop); c.addEventListener('pointercancel', stop);
 }
 function obClearSig() { OB.ink = []; OB._redrawSig && OB._redrawSig(); }
 function obUndoSig() { OB.ink.pop(); OB._redrawSig && OB._redrawSig(); }
+
+// Their typed name as the signature, sized to fit the box
+function obDrawTyped() {
+  const c = obEl('obSig');
+  if (!c) return;
+  const ctx = c.getContext('2d'), ratio = window.devicePixelRatio || 1;
+  const w = c.width / ratio, h = c.height / ratio;
+  ctx.clearRect(0, 0, c.width, c.height);
+  const name = obEl('obSignName').value.trim();
+  if (!name) return;
+  const family = '"Snell Roundhand", "Segoe Script", "Brush Script MT", "Lucida Handwriting", "Apple Chancery", cursive';
+  let size = 56;
+  do { size -= 2; ctx.font = 'italic ' + size + 'px ' + family; } while (ctx.measureText(name).width > w - 74 && size > 18);
+  ctx.fillStyle = '#111'; ctx.textBaseline = 'alphabetic';
+  ctx.fillText(name, 46, h * 0.68);
+}
+
+function obSigMode(mode) {
+  OB.sigMode = mode === 'type' ? 'type' : 'draw';
+  const typed = OB.sigMode === 'type';
+  obEl('obModeDraw').classList.toggle('is-on', !typed); obEl('obModeDraw').setAttribute('aria-pressed', String(!typed));
+  obEl('obModeType').classList.toggle('is-on', typed); obEl('obModeType').setAttribute('aria-pressed', String(typed));
+  obEl('obSig').classList.toggle('is-typed', typed);
+  obEl('obSigTools').hidden = typed;
+  obEl('obSigHint').textContent = typed ? 'Your name above is used as your signature.' : 'Draw with your finger or mouse.';
+  obErr('obSig', '');
+  OB._redrawSig && OB._redrawSig();
+}
+// Whether there is a signature to send, and the signature itself as a PNG
+const obHasSignature = () => (OB.sigMode === 'type' ? obEl('obSignName').value.trim().length >= 3 : OB.ink.length > 0);
+const obSignaturePng = () => { if (OB.sigMode === 'type') obDrawTyped(); return obEl('obSig').toDataURL('image/png'); };
+const obSignatureMissing = () => (OB.sigMode === 'type' ? 'Type your full name above' : 'Draw your signature in the box, or choose Type');
 
 // ── New starter form (payroll) ──
 // Drawn from the questions the server sends (starter-form.js): HMRC's starter checklist and
@@ -9755,9 +9957,8 @@ function obStepStarter() {
     '<div class="ob-secure">' + '<div class="ob-secure-hd">' + OB_ICON.lock + '<b>Your answers are kept private</b></div>' +
       '<ul><li>Your National Insurance number and bank details are encrypted when stored, and only the admin team and our accountant see them.</li></ul></div>' +
     '<div class="ob-sign" id="obSignBox">' +
-      obField('obSignName', 'Type your full name', '<input id="obSignName" class="form-control" type="text" maxlength="120" autocomplete="name" value="' + esc((window.currentUser || {}).name || '') + '">') +
-      '<div class="ob-field" id="f-obSig"><label>Draw your signature <span class="ob-sigtools"><button type="button" class="ob-link" onclick="obUndoSig()">Undo</button><button type="button" class="ob-link" onclick="obClearSig()">Clear</button></span></label>' +
-        '<canvas id="obSig" class="ob-sig" height="150"></canvas><div class="ob-err" id="e-obSig"></div><small>Use your finger or mouse.</small></div>' +
+      obField('obSignName', 'Your full name', '<input id="obSignName" class="form-control" type="text" maxlength="120" autocomplete="name" value="' + esc((window.currentUser || {}).name || '') + '">') +
+      obSignatureField() +
       '<label class="ob-agree" id="f-obAgree"><input id="obAgree" type="checkbox"> <span>I confirm that the information I have given on this form is correct.</span></label><div class="ob-err" id="e-obAgree"></div>' +
       '<div class="ob-actions">' + (prev ? '<button class="btn btn-ghost" onclick="obGo(\'' + prev + '\')">Back</button>' : '') +
       '<button class="btn btn-primary ob-primary" id="obSignBtn" onclick="obSubmitStarter(this)">Sign and submit</button></div>' +
@@ -9786,14 +9987,14 @@ async function obSubmitStarter(btn) {
   }));
   const signed_name = obEl('obSignName').value.trim();
   if (signed_name.length < 3) { obErr('obSignName', 'Type your full name'); bad = true; }
-  if (!OB.ink.length) { obErr('obSig', 'Draw your signature in the box'); bad = true; }
+  if (!obHasSignature()) { obErr('obSig', obSignatureMissing()); bad = true; }
   const agree = obEl('obAgree').checked;
   if (!agree) { obEl('e-obAgree').textContent = 'Tick the box to confirm'; bad = true; }
   if (bad) { if (first) first.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
   btn.disabled = true; btn.classList.add('is-busy');
   try {
     const res = await fetch('/api/employee/onboarding/starter', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ answers, signed_name, agree, signature: obEl('obSig').toDataURL('image/png') }) });
+      body: JSON.stringify({ answers, signed_name, agree, signature: obSignaturePng() }) });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       if (data.fields) Object.entries(data.fields).forEach(([k, m]) => flag(k, m));
@@ -9813,7 +10014,7 @@ async function obSubmitDoc(key, btn) {
   let bad = false;
   if (!OB.reads[key]) { showToast('Scroll to the end of the document first', 'info'); return; }
   if (signed_name.length < 3) { obErr('obSignName', 'Type your full name'); bad = true; }
-  if (!OB.ink.length) { obErr('obSig', 'Draw your signature in the box'); bad = true; }
+  if (!obHasSignature()) { obErr('obSig', obSignatureMissing()); bad = true; }
   const agree = obEl('obAgree').checked;
   if (!agree) { obEl('e-obAgree').textContent = 'Tick the box to confirm'; bad = true; } else obEl('e-obAgree').textContent = '';
 
@@ -9822,15 +10023,18 @@ async function obSubmitDoc(key, btn) {
 
   btn.disabled = true; btn.classList.add('is-busy');
   try {
-    // The drawn signature as a PNG
-    const sig = obEl('obSig');
-    payload.signature = sig.toDataURL('image/png');
+    // The signature as a PNG (the drawing, or their typed name)
+    payload.signature = obSignaturePng();
     const res = await fetch({ nda: '/api/employee/onboarding/sign', contract: '/api/employee/onboarding/contract' }[key], {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || 'Could not save your signature');
+    OB.flash = { key, emailed: !!data.emailed, emailed_to: data.emailed_to || '' };
     await obAfterStep();
   } catch (e) {
+    // The connection can drop after the signature was saved: check before asking them to sign again
+    await obRefresh().catch(() => {});
+    if (obIsDone(key)) { OB.flash = { key, emailed: false, emailed_to: '' }; obGo(obFirstOpen() || 'done'); return; }
     showToast(e.message, 'error');
     btn.disabled = false; btn.classList.remove('is-busy');
   }
@@ -9842,12 +10046,14 @@ function obDone() {
   const items = obKeys().map(k => obIsDone(k)
     ? '<li><span class="ob-tick-sm">' + OB_ICON.check + '</span>' + OB_STEP[k].label + '</li>'
     : '<li class="is-later"><span class="ob-tick-sm">…</span>' + OB_STEP[k].label + ' (add it later from My Profile)</li>').join('');
-  const links = [d.signed.nda ? '<a class="btn btn-ghost btn-sm" href="/api/employee/onboarding/signed/nda?download=1">Your signed agreement</a>' : '',
-                 d.signed.contract ? '<a class="btn btn-ghost btn-sm" href="/api/employee/onboarding/signed/contract?download=1">Your signed contract</a>' : '',
-                 d.signed.starter ? '<a class="btn btn-ghost btn-sm" href="/api/employee/onboarding/signed/starter?download=1">Your starter form</a>' : ''].join('');
+  const links = [d.signed.contract ? '<a class="btn btn-ghost btn-sm" href="/api/employee/onboarding/signed/contract?download=1">Download your signed contract</a>' : '',
+                 d.signed.nda ? '<a class="btn btn-ghost btn-sm" href="/api/employee/onboarding/signed/nda?download=1">Download your signed agreement</a>' : '',
+                 d.signed.starter ? '<a class="btn btn-ghost btn-sm" href="/api/employee/onboarding/signed/starter?download=1">Download your starter form</a>' : ''].join('');
   obEl('obBody').innerHTML =
     '<div class="ob-done"><div class="ob-tick"><svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="24" fill="none" stroke="currentColor" stroke-width="3"/><path d="M15 27l8 8 14-16" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg></div>' +
-    '<h2>You are all set, ' + esc(obFirstName()) + '</h2><p>Everything has been saved to your employee file.</p>' +
+    '<h2>You are all set, ' + esc(obFirstName()) + '</h2><p>Everything has been saved to your employee file.' +
+      ((d.documents.contract || {}).emailed_to ? ' Your signed contract was emailed to ' + esc(d.documents.contract.emailed_to) + '.' : '') +
+      (links ? ' Your signed copies are below, and always in My Profile.' : '') + '</p>' +
     '<ul class="ob-summary">' + items + '</ul>' + (links ? '<div class="ob-links">' + links + '</div>' : '') +
     '<button class="btn btn-primary ob-primary" onclick="obFinish()">Go to my portal</button></div>';
 }

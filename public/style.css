@@ -9102,3 +9102,93 @@ td .cbx, .pay-slip-row .cbx { min-width: 170px; }
 }
 .hint-touch { display: none; }
 @media (hover: none) and (pointer: coarse) { .hint-mouse { display: none; } .hint-touch { display: inline; } }
+
+/* ── A short note under a form field ── */
+.field-hint { margin-top: 6px; font: 400 12px/1.45 var(--font-sans); color: var(--muted); }
+.field-hint[hidden] { display: none; }
+.field-hint-link { border: 0; background: none; padding: 0; font: inherit; font-weight: 600; color: var(--accent); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+
+/* ══ Signing a contract or agreement (staff onboarding) ══ */
+.ob-avatar { flex: 0 0 44px; width: 44px; height: 44px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  background: var(--accent); color: #fff; font: 700 15px/1 var(--font-sans); letter-spacing: 0.02em; }
+
+/* The main points, in plain words, above the document */
+.ob-terms { margin: 0 0 16px; border: 1.5px solid var(--border); border-radius: 16px; background: var(--surface); overflow: hidden; }
+.ob-terms-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+.ob-terms-head b { font: 700 14px/1.3 var(--font-sans); color: var(--text); }
+.ob-terms-head span { font: 400 12.5px/1.3 var(--font-sans); color: var(--muted); }
+.ob-terms-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0; margin: 0; }
+.ob-terms-grid > div { padding: 11px 16px; border-bottom: 1px solid var(--border); min-width: 0; }
+.ob-terms-grid > div:nth-child(odd) { border-right: 1px solid var(--border); }
+.ob-terms-grid > div:nth-child(odd):last-child { grid-column: 1 / -1; border-right: none; }
+.ob-terms-grid dt { margin: 0 0 3px; font: 500 12px/1.3 var(--font-sans); color: var(--muted); }
+.ob-terms-grid dd { margin: 0; font: 600 14px/1.4 var(--font-sans); color: var(--text); overflow-wrap: anywhere; }
+.ob-terms-foot { margin: 0; padding: 10px 16px; font: 400 12.5px/1.5 var(--font-sans); color: var(--muted); background: var(--surface-2); }
+.ob-terms-foot .ob-link { font-size: 12.5px; }
+
+/* Larger or smaller text in the document */
+.ob-doc-tools { display: inline-flex; align-items: center; gap: 8px; }
+.ob-zoom { width: 28px; height: 28px; padding: 0; border: 1px solid var(--border-bright); border-radius: 8px; background: var(--surface); color: var(--text);
+  font: 600 16px/1 var(--font-sans); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.ob-zoom:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.ob-zoom:disabled { opacity: .4; cursor: default; }
+.ob-doc-tools .ob-link { margin-left: 4px; }
+.ob-doc-scroll { overflow-x: auto; }
+.ob-doc-pages.is-zoomed { align-items: flex-start; }
+
+/* The signing box */
+.ob-sign-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.ob-sign-head b { display: inline-flex; align-items: center; gap: 8px; font: 700 15px/1.3 var(--font-sans); color: var(--text); }
+.ob-sign-head b svg { width: 17px; height: 17px; color: var(--accent); }
+.ob-sign-head span { font: 500 12.5px/1.3 var(--font-sans); color: var(--muted); }
+.ob-sigmode { display: inline-flex; padding: 2px; border: 1px solid var(--border-bright); border-radius: 9px; background: var(--surface-2); }
+.ob-sigmode button { border: 0; background: none; padding: 5px 12px; border-radius: 7px; font: 600 12px/1.2 var(--font-sans); color: var(--muted); cursor: pointer; }
+.ob-sigmode button.is-on { background: var(--accent); color: #fff; }
+.ob-sigmode button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ob-sig-wrap { position: relative; line-height: 0; }
+.ob-sig.is-typed { cursor: default; }
+.ob-sig-line { position: absolute; left: 22px; right: 22px; bottom: 36px; border-bottom: 1.5px solid #c9ced8; pointer-events: none; }
+.ob-sig-line::before { content: '×'; position: absolute; left: 0; bottom: 4px; font: 400 15px/1 var(--font-sans); color: #9aa3b2; }
+.ob-sig-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 16px; }
+.ob-sigtools[hidden] { display: none; }
+.ob-legal { margin: 10px 0 0; font: 400 12px/1.5 var(--font-sans); color: var(--muted); }
+
+/* "Contract signed. A copy has been emailed to ..." on the next screen */
+.ob-flash { display: flex; align-items: center; gap: 12px; margin: 0 0 18px; padding: 12px 14px; border-radius: 14px; border: 1px solid rgb(22 163 74 / .35);
+  background: var(--positive-soft); animation: ob-rise .4s ease both; }
+.ob-flash-tick { flex: 0 0 30px; width: 30px; height: 30px; border-radius: 50%; background: var(--positive); color: #fff; display: inline-flex; align-items: center; justify-content: center; }
+.ob-flash-tick svg { width: 16px; height: 16px; }
+.ob-flash-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ob-flash-text b { font: 700 14px/1.3 var(--font-sans); color: var(--text); }
+.ob-flash-text span { font: 400 13px/1.4 var(--font-sans); color: var(--muted); overflow-wrap: anywhere; }
+.ob-done .ob-flash { text-align: left; }
+
+@media (max-width: 640px) {
+  .ob-terms-grid { grid-template-columns: 1fr; }
+  .ob-terms-grid > div:nth-child(odd) { border-right: none; }
+  .ob-avatar { flex-basis: 40px; width: 40px; height: 40px; font-size: 14px; }
+  .ob-flash { flex-wrap: wrap; }
+  .ob-flash .btn { width: 100%; }
+  .ob-doc-tools .ob-link { display: none; }
+  /* The card fills the phone screen, also on the short last screen */
+  .ob-wrap { align-items: stretch; }
+}
+
+/* ══ Contract on the employee profile: where it has got to ══ */
+.ep-steps { list-style: none; margin: 12px 0 2px; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.ep-steps li { display: flex; gap: 9px; align-items: flex-start; padding: 9px 10px; border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
+.ep-step-dot { flex: 0 0 20px; width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid var(--border-bright); display: inline-flex; align-items: center; justify-content: center;
+  font: 700 11px/1 var(--font-sans); color: #fff; }
+.ep-steps li.is-done .ep-step-dot { background: var(--positive); border-color: var(--positive); }
+.ep-step-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ep-step-text b { font: 600 12.5px/1.3 var(--font-sans); color: var(--text); }
+.ep-steps li.is-todo .ep-step-text b { color: var(--muted); font-weight: 500; }
+.ep-step-text small { font: 400 11.5px/1.35 var(--font-sans); color: var(--muted); overflow-wrap: anywhere; }
+.ep-note { margin-top: 10px; padding: 9px 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); font: 400 12.5px/1.5 var(--font-sans); color: var(--muted); }
+.obf-note.is-bad { color: var(--negative); }
+@media (max-width: 640px) { .ep-steps { grid-template-columns: 1fr; } }
+
+/* Links that look like buttons are not underlined */
+a.btn { text-decoration: none; }
+/* A step left for later on the last onboarding screen */
+.ob-summary .is-later .ob-tick-sm { background: var(--surface-3); color: var(--muted); }

@@ -33,7 +33,7 @@ function sections(c) {
     office: `The Employee’s normal place of work is the Company’s office in ${COMPANY.address}. The role may involve some business travel or temporary work at other locations.`,
     hybrid: `This is a hybrid position: the Employee will work partly from the Company’s office in ${COMPANY.address} and partly remotely, as agreed with the Company. When working remotely, reliable internet connectivity and electricity must be maintained.`,
   };
-  out.push(['Location of Employment', [where[c.work_arrangement] || where.remote]]);
+  out.push(['Location of Employment', [where[c.work_arrangement] || where.office]]);
   out.push(['Hours of Operation', [
     `The Employee is expected to work the following schedule: ${c.schedule.join(', ')}. ` +
     (c.flexible_hours

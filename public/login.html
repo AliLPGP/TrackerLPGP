@@ -124,6 +124,8 @@
       document.getElementById('tab-staff').classList.toggle('active', tab==='staff');
       document.getElementById('loginError').classList.add('hidden');
     }
+    // Links in emails to staff open straight on the Staff Portal sign-in
+    if (/[?&]staff\b/.test(location.search)) { switchTab('staff'); const e = document.getElementById('empEmail'); if (e) e.focus(); }
 
     async function doLogin(url, body, btn) {
       const err = document.getElementById('loginError');

@@ -10,6 +10,7 @@ const { STARTER_FORM, checkAnswers, starterDefaults } = require('./starter-form'
 const { renderStarterPdf } = require('./starter-pdf');
 const idCrypto = require('./id-crypto');
 const { readPayslip, figuresToKeep, matchPerson, nameKey } = require('./payslip-read');
+const { messages } = require('./mailer');
 
 /**
  * Everything the staff portal needs beyond the original day-off buttons.
@@ -72,7 +73,7 @@ function sniff(base64) {
 const byteLength = base64 => Math.floor(String(base64).length * 3 / 4) - (String(base64).endsWith('==') ? 2 : String(base64).endsWith('=') ? 1 : 0);
 const safeName = (name, fallback) => String(name || '').replace(/[^\x20-\x7E]/g, '_').replace(/["\\]/g, '').slice(0, 200) || fallback;
 
-function createPortalRouter({ q, requireAuth, requireAdmin, requireAdminOrManager, allowanceFor, notifyAdmin }) {
+function createPortalRouter({ q, requireAuth, requireAdmin, requireAdminOrManager, allowanceFor, notifyAdmin, mailer }) {
   const router = express.Router();
   const staffOnly = (req, res, next) => (req.user && req.user.role === 'employee'
     ? next() : res.status(403).json({ error: 'Employees only' }));
@@ -83,9 +84,43 @@ function createPortalRouter({ q, requireAuth, requireAdmin, requireAdminOrManage
       `SELECT id, name, email, phone, currency, employment_type, start_date::TEXT AS start_date,
               termination_date::TEXT AS termination_date, job_title, annual_salary, working_pattern,
               work_arrangement, country, starter_form_required,
-              probation_end_date::TEXT AS probation_end_date, probation_review_done_at::TEXT AS probation_review_done_at
+              probation_end_date::TEXT AS probation_end_date, probation_review_done_at::TEXT AS probation_review_done_at,
+              (portal_pin IS NOT NULL AND portal_pin <> '') AS has_pin
        FROM employees WHERE id = ?`, [id]);
     return rows[0] || null;
+  }
+
+  // ── Email to staff (mailer.js). With no mailbox set up nothing is sent and callers are told so. ──
+  const mail = mailer || { configured: () => false, fromAddress: () => '', adminAddress: () => '', send: async () => ({ sent: false, reason: 'not_set_up' }) };
+  // The site's own address, for links in emails
+  const siteUrl = req => {
+    const fixed = String(process.env.APP_URL || '').trim().replace(/\/+$/, '');
+    if (/^https?:\/\/[a-z0-9.-]+(:\d+)?$/i.test(fixed)) return fixed;
+    const host = String((req && req.get && req.get('host')) || '').trim();
+    if (!/^[a-z0-9.-]+(:\d+)?$/i.test(host)) return '';
+    return `${/^(localhost|127\.)/.test(host) ? 'http' : 'https'}://${host}`;
+  };
+  const portalLink = req => { const site = siteUrl(req); return site ? `${site}/login.html?staff` : ''; };
+  // Why an email did not go, in words for the screen
+  const MAIL_WHY = {
+    not_set_up: 'Email is not set up yet',
+    no_address: 'There is no email address on their record',
+    failed: 'The email could not be sent',
+  };
+  const mailOutcome = out => (out.sent ? { emailed: true, emailed_to: out.to }
+    : { emailed: false, emailed_to: null, email_problem: MAIL_WHY[out.reason] || MAIL_WHY.failed });
+
+  // Their signed copy, attached, to the address on their record
+  async function emailSignedCopy(req, emp, { docLabel, fileName, bytes, signedName, signedAt }) {
+    const m = messages.signedCopy({ name: emp.name, docLabel, signedName, signedAt, portalUrl: portalLink(req) });
+    return mail.send({ to: emp.email, subject: m.subject, html: m.html, text: m.text,
+      attachments: [{ filename: safeName(fileName, 'signed.pdf'), content: Buffer.from(bytes), contentType: 'application/pdf' }] });
+  }
+  // A note to the office that something was signed (never the document itself)
+  async function tellOfficeSigned(emp, docLabel, signedAt, mailed) {
+    if (!notifyAdmin) return;
+    const m = messages.officeSigned({ name: emp.name, docLabel, signedAt, emailedTo: mailed && mailed.sent ? mailed.to : '' });
+    await notifyAdmin(m.subject, m.html);
   }
 
   async function ndaText() {
@@ -490,7 +525,7 @@ function createPortalRouter({ q, requireAuth, requireAdmin, requireAdminOrManage
     return {
       job_title: contractPosition(emp.job_title),
       working_pattern: pattern,
-      work_arrangement: ['remote', 'office', 'hybrid'].includes(emp.work_arrangement) ? emp.work_arrangement : 'remote',
+      work_arrangement: ['remote', 'office', 'hybrid'].includes(emp.work_arrangement) ? emp.work_arrangement : 'office',
       // From the employment type: Self-Employed PHP staff work from the Philippines
       country: isPhpStaff(emp) ? 'Philippines' : (COUNTRY_BY_CURRENCY[currency] || 'United Kingdom'),
       schedule: scheduleFor(emp, pattern),
@@ -520,7 +555,7 @@ function createPortalRouter({ q, requireAuth, requireAdmin, requireAdminOrManage
   // what the person entered at onboarding. Only the employee signs.
   async function contractData(emp, row, f, { signedAt } = {}) {
     const fd = { ...defaultContractFields(emp), ...f };
-    const arrangement = { remote: 'Remote', office: 'Office-based', hybrid: 'Hybrid' }[fd.work_arrangement] || 'Remote';
+    const arrangement = { remote: 'Remote', office: 'Office-based', hybrid: 'Hybrid' }[fd.work_arrangement] || 'Office-based';
     return {
       employee_name: emp.name,
       employee_address: String((row && row.address) || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean).join(', '),
@@ -538,6 +573,23 @@ function createPortalRouter({ q, requireAuth, requireAdmin, requireAdminOrManage
       signed_date: signedAt ? longDate(isoDay(signedAt)) : '',
     };
   }
+  // The main points of their contract in plain words, shown above it on the signing screen
+  // (the contract itself is the full wording)
+  async function contractSummary(emp, row, fields) {
+    const fd = { ...defaultContractFields(emp), ...(fields || {}) };
+    const d = await contractData(emp, row, fd);
+    const place = { office: 'In the office', hybrid: 'Hybrid: partly in the office, partly remote', remote: 'Remote' }[fd.work_arrangement] || 'In the office';
+    return [
+      ['Role', d.position],
+      ['Start date', d.start_date],
+      ['Salary', `${d.annual_salary} a year, before tax`],
+      ['Hours', d.schedule.join(', ')],
+      ['Place of work', d.country ? `${place} (${d.country})` : place],
+      ['Holiday', `${fd.holiday_days} ${fd.employment_type === 'self_employed' ? 'paid leave days' : 'days paid holiday'} a year, plus UK bank holidays`],
+      ...(fd.probation === 'on' && d.probation.end ? [['Probation', `Until ${d.probation.end}`]] : []),
+    ].filter(r => r[1]);
+  }
+
   // `fields` is null until they sign: the contract then reads from their record as it is now
   async function renderTemplateContract(empId, fields, { signaturePng, signedAt } = {}) {
     const emp = await getEmployee(empId);
@@ -566,7 +618,8 @@ function createPortalRouter({ q, requireAuth, requireAdmin, requireAdminOrManage
   // The newest contract sent to this person to sign (without the file itself)
   async function latestContract(empId) {
     const { rows } = await q(
-      `SELECT id, file_name, file_size, uploaded_by, created_at, signed_at, signed_name, signed_doc_id, source, fields
+      `SELECT id, file_name, file_size, uploaded_by, created_at, signed_at, signed_name, signed_doc_id, source, fields,
+              emailed_at, emailed_to, invited_at
        FROM employee_contracts WHERE employee_id = ? ORDER BY id DESC LIMIT 1`, [empId]);
     return rows[0] || null;
   }
@@ -595,7 +648,7 @@ function createPortalRouter({ q, requireAuth, requireAdmin, requireAdminOrManage
     if (st.completed || !allStepsDone(st)) return st.completed;
     await q('UPDATE employee_onboarding SET completed_at = NOW(), updated_at = NOW() WHERE employee_id = ? AND completed_at IS NULL', [empId]);
     if (notifyAdmin) {
-      notifyAdmin(`${emp.name} completed onboarding`,
+      await notifyAdmin(`${emp.name} completed onboarding`,
         `<p><strong>${esc(emp.name)}</strong> has entered their details${st.steps.contract ? ', signed their contract' : ''}${st.needs_starter ? ', completed the starter sheet' : ''} and signed the team member agreement.${st.steps.id ? '' : ' They have not uploaded their ID yet.'}</p><p>The signed documents are in their file in the tracker.</p>`);
     }
     return true;
@@ -673,8 +726,13 @@ function createPortalRouter({ q, requireAuth, requireAdmin, requireAdminOrManage
         documents: {
           nda: tpl.nda ? { mode: 'pdf', file_name: tpl.nda.file_name } : { mode: 'text' },
           starter: st.needs_starter ? { form: STARTER_FORM, answers: { ...starterDefaults(emp, row), ...starterAnswers(row) } } : null,
-          contract: contract ? { id: contract.id, file_name: contract.file_name, sent_at: contract.created_at, signed_at: contract.signed_at, generated: contract.source === 'template' } : null,
+          contract: contract ? { id: contract.id, file_name: contract.file_name, sent_at: contract.created_at, signed_at: contract.signed_at, generated: contract.source === 'template',
+            // The main points, for a contract made from their record (an uploaded one is read as it is)
+            summary: contract.source === 'template' && !contract.signed_at ? await contractSummary(emp, row, contract.fields) : null,
+            emailed_to: contract.emailed_to || null } : null,
         },
+        // Whether their signed copies are emailed to them, and where
+        email: { on: mail.configured(), to: emp.email || '' },
         signed: { nda: !!(row && row.nda_doc_id), starter: !!(row && row.starter_doc_id), contract: !!(contract && contract.signed_doc_id) },
         nda: {
           text: row && row.nda_signed_at && row.nda_text ? row.nda_text : await ndaText(),
@@ -757,9 +815,9 @@ function createPortalRouter({ q, requireAuth, requireAdmin, requireAdminOrManage
       // If an NDA file has been uploaded, they sign that file: it is kept with a signature page
       // on their record. Otherwise they sign the NDA wording.
       const pdf = await templateBytes('nda');
-      let docId = null, text = null;
+      let docId = null, text = null, signed = null;
       if (pdf) {
-        const signed = await appendSignaturePage(pdf, { title: BUILTIN_AGREEMENT.title, signerName: sig.name, signaturePng: sig.signature, signedAt });
+        signed = await appendSignaturePage(pdf, { title: BUILTIN_AGREEMENT.title, signerName: sig.name, signaturePng: sig.signature, signedAt });
         docId = await storeEmployeeDoc(empId, 'nda', `Team Member Agreement (signed) - ${emp.name}.pdf`, signed, `${emp.name} (portal)`);
       } else {
         text = await ndaText();
@@ -770,8 +828,12 @@ function createPortalRouter({ q, requireAuth, requireAdmin, requireAdminOrManage
          ON CONFLICT (employee_id) DO UPDATE SET nda_text = EXCLUDED.nda_text, nda_signed_name = EXCLUDED.nda_signed_name,
            nda_signature = EXCLUDED.nda_signature, nda_signed_at = EXCLUDED.nda_signed_at, nda_doc_id = EXCLUDED.nda_doc_id, updated_at = NOW()`,
         [empId, text, sig.name, sig.signature, signedAt.toISOString(), docId]);
+      // Their signed copy goes to them by email as well (when email is set up)
+      const mailed = signed
+        ? await emailSignedCopy(req, emp, { docLabel: 'team member agreement', fileName: `Team Member Agreement (signed) - ${emp.name}.pdf`, bytes: signed, signedName: sig.name, signedAt })
+        : { sent: false, reason: 'not_set_up' };
       const completed = await finishIfDone(empId);
-      res.json({ ok: true, completed });
+      res.json({ ok: true, completed, ...mailOutcome(mailed) });
     } catch (e) { fail(res, e); }
   });
 
@@ -842,7 +904,8 @@ function createPortalRouter({ q, requireAuth, requireAdmin, requireAdminOrManage
   router.get('/employees/:id/contracts', requireAuth, requireAdmin, async (req, res) => {
     try {
       const { rows } = await q(
-        `SELECT id, file_name, file_size, uploaded_by, created_at, signed_at, signed_name, signed_doc_id, source, fields
+        `SELECT id, file_name, file_size, uploaded_by, created_at, signed_at, signed_name, signed_doc_id, source, fields,
+                emailed_at, emailed_to, invited_at
          FROM employee_contracts WHERE employee_id = ? ORDER BY id DESC`, [req.params.id]);
       res.json(rows);
     } catch (e) { fail(res, e); }
@@ -850,7 +913,18 @@ function createPortalRouter({ q, requireAuth, requireAdmin, requireAdminOrManage
 
   // Puts a contract in someone's onboarding to sign. Replaces one still waiting for a
   // signature; after a signed one it starts a new signing. Reopens their onboarding and lets them know.
-  async function sendContract(emp, c, by) {
+  // Emails someone that their contract is waiting (they need a portal PIN to sign in)
+  async function inviteToSign(req, emp, contractId, reminder) {
+    if (!emp.has_pin) return { sent: false, reason: 'no_pin' };
+    const m = messages.readyToSign({ name: emp.name, portalUrl: portalLink(req), signInEmail: emp.email, reminder });
+    const out = await mail.send({ to: emp.email, subject: m.subject, html: m.html, text: m.text });
+    if (out.sent) await q('UPDATE employee_contracts SET invited_at = NOW() WHERE id = ?', [contractId]);
+    return out;
+  }
+  const inviteOutcome = out => (out.sent ? { emailed: true, emailed_to: out.to }
+    : { emailed: false, emailed_to: null, email_problem: out.reason === 'no_pin' ? 'They have no portal PIN yet' : (MAIL_WHY[out.reason] || MAIL_WHY.failed) });
+
+  async function sendContract(req, emp, c, by) {
     const pending = await latestContract(emp.id);
     let id;
     if (pending && !pending.signed_at) {
@@ -869,7 +943,7 @@ function createPortalRouter({ q, requireAuth, requireAdmin, requireAdminOrManage
                completed_at = NULL, updated_at = NOW()`, [emp.id]);
     await q('INSERT INTO emp_notifications (employee_id, message, type) VALUES (?, ?, ?)',
       [emp.id, 'You have a new contract to sign. Open your profile checklist to read and sign it.', 'info']);
-    return { id, replaced: !!(pending && !pending.signed_at) };
+    return { id, replaced: !!(pending && !pending.signed_at), ...inviteOutcome(await inviteToSign(req, emp, id, false)) };
   }
 
   // Admin: whether their contract can be made automatically, and what is missing
@@ -878,7 +952,8 @@ function createPortalRouter({ q, requireAuth, requireAdmin, requireAdminOrManage
       const emp = await getEmployee(req.params.id);
       if (!emp) return res.status(404).json({ error: 'Employee not found' });
       const row = await onboardingRow(emp.id);
-      res.json({ missing: contractMissing(emp), onboarding_completed: !!(row && row.completed_at), fields: defaultContractFields(emp) });
+      res.json({ missing: contractMissing(emp), onboarding_completed: !!(row && row.completed_at), fields: defaultContractFields(emp),
+                 email_on: mail.configured(), email: emp.email || '', has_pin: !!emp.has_pin, sign_in_url: portalLink(req) });
     } catch (e) { fail(res, e); }
   });
 
@@ -898,7 +973,7 @@ function createPortalRouter({ q, requireAuth, requireAdmin, requireAdminOrManage
       if (!emp) return res.status(404).json({ error: 'Employee not found' });
       const missing = contractMissing(emp);
       if (missing.length) return res.status(400).json({ error: `Add their ${missing.join(', ')} first (Edit details)` });
-      const out = await sendContract(emp, { file_name: `Employment contract - ${emp.name}.pdf`, file_data: null, file_size: 0, source: 'template', fields: null }, req.admin.username);
+      const out = await sendContract(req, emp, { file_name: `Employment contract - ${emp.name}.pdf`, file_data: null, file_size: 0, source: 'template', fields: null }, req.admin.username);
       res.json({ ok: true, ...out });
     } catch (e) { fail(res, e); }
   });
@@ -917,8 +992,53 @@ function createPortalRouter({ q, requireAuth, requireAdmin, requireAdminOrManage
       if (size > MAX_FILE_BYTES) return res.status(413).json({ error: 'The PDF must be under 3 MB' });
       try { await PDFDocument.load(Buffer.from(file_data, 'base64')); }
       catch { return res.status(400).json({ error: 'That PDF could not be read. If it is password protected, remove the password and try again.' }); }
-      const out = await sendContract(emp, { file_name: safeName(file_name, 'contract.pdf'), file_data, file_size: size, source: 'upload', fields: null }, req.admin.username);
+      const out = await sendContract(req, emp, { file_name: safeName(file_name, 'contract.pdf'), file_data, file_size: size, source: 'upload', fields: null }, req.admin.username);
       res.json({ ok: true, ...out });
+    } catch (e) { fail(res, e); }
+  });
+
+  // Admin: email them that their contract is waiting (the first time, or as a reminder)
+  router.post('/employees/:id/contracts/invite', requireAuth, requireAdmin, async (req, res) => {
+    try {
+      const emp = await getEmployee(req.params.id);
+      if (!emp) return res.status(404).json({ error: 'Employee not found' });
+      if (!emp.has_pin) return res.status(400).json({ error: 'Give them a portal PIN first (Edit details), so they can sign in' });
+      // A new starter's contract is made when they first open onboarding; make it now so it can be tracked
+      await ensureContract(emp, await onboardingRow(emp.id));
+      const c = await latestContract(emp.id);
+      if (!c || c.signed_at) return res.status(400).json({ error: 'There is no contract waiting for their signature' });
+      res.json({ ok: true, ...inviteOutcome(await inviteToSign(req, emp, c.id, !!c.invited_at)) });
+    } catch (e) { fail(res, e); }
+  });
+
+  // Admin: email someone their signed contract again (a new address, or email was not set up then)
+  router.post('/employees/:id/contracts/:cid/email', requireAuth, requireAdmin, async (req, res) => {
+    try {
+      const emp = await getEmployee(req.params.id);
+      if (!emp) return res.status(404).json({ error: 'Employee not found' });
+      const { rows } = await q(
+        `SELECT c.id, c.signed_at, c.signed_name, c.source, d.file_name, d.file_data
+         FROM employee_contracts c JOIN employee_documents d ON d.id = c.signed_doc_id AND d.employee_id = c.employee_id
+         WHERE c.id = ? AND c.employee_id = ? AND c.signed_at IS NOT NULL`, [req.params.cid, emp.id]);
+      const c = rows[0];
+      if (!c) return res.status(404).json({ error: 'There is no signed copy of that contract on their file' });
+      const mailed = await emailSignedCopy(req, emp, { docLabel: c.source === 'template' ? 'employment contract' : 'contract',
+        fileName: c.file_name, bytes: idCrypto.open(c.file_data), signedName: c.signed_name, signedAt: c.signed_at });
+      if (mailed.sent) await q('UPDATE employee_contracts SET emailed_at = NOW(), emailed_to = ? WHERE id = ?', [mailed.to, c.id]);
+      res.json({ ok: true, ...mailOutcome(mailed) });
+    } catch (e) { fail(res, e); }
+  });
+
+  // Admin: whether email is set up, and a test message to prove it works
+  router.get('/email/status', requireAuth, requireAdmin, (req, res) => {
+    res.json({ configured: mail.configured(), from: mail.fromAddress(), office: mail.adminAddress() });
+  });
+  router.post('/email/test', requireAuth, requireAdmin, async (req, res) => {
+    try {
+      const to = mail.adminAddress() || mail.fromAddress();
+      const m = messages.test();
+      const out = await mail.send({ to, subject: m.subject, html: m.html, text: m.text });
+      res.json({ sent: out.sent, to: out.sent ? out.to : to, problem: out.sent ? null : (MAIL_WHY[out.reason] || MAIL_WHY.failed), detail: out.error || null });
     } catch (e) { fail(res, e); }
   });
 
@@ -963,8 +1083,15 @@ function createPortalRouter({ q, requireAuth, requireAdmin, requireAdminOrManage
       const docId = await storeEmployeeDoc(empId, 'contract_signed', `Contract (signed) - ${emp.name}.pdf`, signed, `${emp.name} (portal)`);
       await q('UPDATE employee_contracts SET signed_at = ?, signed_name = ?, signed_doc_id = ? WHERE id = ? AND signed_at IS NULL',
         [signedAt.toISOString(), sig.name, docId, c.id]);
+      // Their signed copy goes to them by email straight away, and the office is told
+      const docLabel = c.source === 'template' ? 'employment contract' : 'contract';
+      const mailed = await emailSignedCopy(req, emp, { docLabel, fileName: `Contract (signed) - ${emp.name}.pdf`, bytes: signed, signedName: sig.name, signedAt });
+      if (mailed.sent) await q('UPDATE employee_contracts SET emailed_at = NOW(), emailed_to = ? WHERE id = ?', [mailed.to, c.id]);
+      // (a mail server that just failed is not waited on twice)
+      const note = tellOfficeSigned(emp, docLabel, signedAt, mailed).catch(() => {});
+      if (mailed.reason !== 'failed') await note;
       const completed = await finishIfDone(empId);
-      res.json({ ok: true, completed });
+      res.json({ ok: true, completed, ...mailOutcome(mailed) });
     } catch (e) { fail(res, e); }
   });
 
