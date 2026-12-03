@@ -4,7 +4,7 @@
 // and Scotland), HMRC's worked examples, and made-up payslips.
 const assert = require('assert');
 const P = require('../paye');
-const { trackerGross, payslipDues, contractorMonths, contractorYear } = require('../pay-months');
+const { trackerGross, payslipDues, contractorMonths, contractorYear, statementMonths } = require('../pay-months');
 
 const near = (a, b, what) => assert.ok(Math.abs(a - b) < 0.0051, `${what}: got ${a}, expected ${b}`);
 const round2 = v => Math.round(v * 100) / 100;
@@ -608,6 +608,28 @@ function checkAccount(y, say) {
     assert.ok(Math.abs(y.remaining - p2(worth - paid - off - y.rounding)) < 0.011, `remaining ${y.remaining} against ${p2(worth - paid - off)} less ${y.rounding}: ` + say);
     checkAccount(y, say);
   }
+}
+
+// ── Self-employed as the page shows it: one figure owed now, on the month in hand ──
+{
+  const year = Array.from({ length: 12 }, (_, i) => ({ month: i + 1, due: 2000, whole: true }));
+  const pays = list => list.map(([payment_month, amount]) => ({ payment_month, amount }));
+  // Paid unevenly: months gone by show what was paid; what is owed is all on the month in hand
+  const a = contractorYear({ months: year, payments: pays([[1, 2000], [2, 1500], [3, 0.01], [4, 6000]]) });
+  const s = statementMonths(a.months, 6);
+  assert.deepStrictEqual(s.slice(0, 6).map(m => [m.status, m.left]), [['paid', 0], ['paid', 0], ['paid', 0], ['paid', 0], ['rolled', 0], ['due', 2499.99]]);
+  assert.deepStrictEqual([s[5].arrears, s[6].left, s.reduce((t, m) => t + m.left, 0)], [499.99, 2000, a.left]);
+  // Underpaid last month: nothing is called short, it rolls into this month
+  const b = statementMonths(contractorYear({ months: year, payments: pays([[1, 2000], [2, 1583.37]]) }).months, 3);
+  assert.deepStrictEqual([b[1].status, b[1].short, b[2].left, b[2].arrears], ['paid', 0, 2416.63, 416.63]);
+  // Paid ahead: the month in hand and the next are already paid
+  const c = statementMonths(contractorYear({ months: year, payments: pays([[1, 8000]]) }).months, 2);
+  assert.deepStrictEqual(c.slice(0, 5).map(m => [m.status, m.left, m.covered]), [['paid', 0, false], ['paid', 0, true], ['paid', 0, true], ['paid', 0, true], ['due', 2000, false]]);
+  // A year gone by: everything still owed is on December
+  const d = statementMonths(contractorYear({ months: year, payments: pays([[1, 2000]]) }).months, 13);
+  assert.deepStrictEqual([d[11].left, d[10].status, d[10].left], [22000, 'rolled', 0]);
+  // A year to come: each month its own pay
+  assert.deepStrictEqual(statementMonths(contractorYear({ months: year, payments: [] }).months, 0).map(m => m.left), Array(12).fill(2000));
 }
 
 console.log('pay calculator tests passed');

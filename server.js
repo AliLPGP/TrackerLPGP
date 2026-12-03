@@ -412,7 +412,7 @@ const DAY_OFF_ALLOWANCE = { payroll: 20, self_employed: 5 };
 
 const { allowanceFor: allowanceForYear } = require('./allowance');
 const { selfEmployedYearTarget, salaryOnDate, payBands, periodsFrom, payrollMonths, payrollYear } = require('./salary-periods');
-const { trackerGross, payslipDues, contractorYear } = require('./pay-months');
+const { trackerGross, payslipDues, contractorYear, statementMonths } = require('./pay-months');
 const { readPayslip, whosePayslip, matchPerson, figuresToKeep, nameKey } = require('./payslip-read');
 const allowanceFor = (emp, year) => allowanceForYear(emp, year, DAY_OFF_ALLOWANCE);
 
@@ -561,10 +561,12 @@ function yearOwed({ emp, year, history, annualSal, salaryTarget, startDateStr, t
   // unevenly, and a deduction can be worth more than the month it falls in): contractorYear
   const worth = annualSal > 0 ? payrollMonths({ history, year, startDate: startDateStr, endDate: terminationDateStr, annual: annualSal, netMonthly: a => a / 12 }) : [];
   const account = contractorYear({ months: worth, payments, deductions: deductionsByMonth, skips });
-  const monthRows = account.months;
+  // As the page shows it: what is owed now sits on the month in hand (statementMonths)
+  const today = new Date(), current = year < today.getFullYear() ? 13 : year === today.getFullYear() ? today.getMonth() + 1 : 0;
+  const monthRows = statementMonths(account.months, current);
   // Nothing is owed for a month marked 'none', so it comes off the year (and with no month
   // of work in the year at all, nothing is owed for it)
-  const notOwed = worth.filter(m => skips[m.month] === 'none' && !monthRows.find(r => r.month === m.month).logged).reduce((a, m) => a + m.due, 0);
+  const notOwed = worth.filter(m => skips[m.month] === 'none' && !account.months.find(r => r.month === m.month).logged).reduce((a, m) => a + m.due, 0);
   const target = worth.length ? Math.max(0, salaryTarget - notOwed) : 0;
   // What is left is what the months still owe, less anything paid or deducted over the
   // year's pay, so the year and its months can never disagree. It is the year's pay, less

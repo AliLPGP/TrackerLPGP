@@ -3237,9 +3237,10 @@ function payStaffMonthsHtml(s) {
     const got = m.logged > 0.005 ? payMoney(m.logged, cur) : '—';
     let chip, note = '';
     if (m.status === 'none') chip = '<span class="co-chip">Nothing due</span>';
+    else if (m.status === 'rolled') chip = '<span class="co-chip">Nothing paid</span>';
     else if (m.short > 0.005) { chip = `<span class="co-chip ${gone ? 'is-late' : 'is-soon'}">Part paid</span>`; note = `${payMoney(m.left, cur)} still to come`; }
     else if (m.paid) { chip = '<span class="co-chip is-ok">Paid</span>'; if (!(m.logged > 0.005)) note = 'covered by your other payments'; }
-    else { chip = `<span class="co-chip ${gone ? 'is-late' : 'is-soon'}">${gone ? 'Not paid yet' : 'To come'}</span>`; note = `${payMoney(m.left, cur)} due${m.left + 0.005 < m.due ? ' (the rest is already covered)' : ''}`; }
+    else { chip = `<span class="co-chip ${gone ? 'is-late' : 'is-soon'}">${gone ? 'Not paid yet' : 'To come'}</span>`; note = `${payMoney(m.left, cur)} due${m.arrears > 0.005 ? `, including ${payMoney(m.arrears, cur)} from earlier months` : ''}`; }
     return `<div class="emp-pay-month"><b>${MONTHS[m.month]}</b><span>${esc(note)}</span><strong>${got}</strong>${chip}</div>`;
   }).join('');
   return rows ? `<details class="emp-pay-months"><summary>Month by month</summary><div class="emp-pay-month emp-pay-month--head"><b>Month</b><span></span><strong>Received</strong><span>Pay for the month</span></div>${rows}</details>` : '';
@@ -3260,7 +3261,7 @@ function payMonthStory(row, m, cur, full) {
   // Pounds or pence still owed from earlier months: said where they are asked for or picked
   // up, not on every month they merely pass through
   const brought = m.brought || 0, passed = m.passed || 0;
-  if (brought > 0.005 && (open || (full && brought - passed > 0.005))) out.push(`includes ${payMoney(brought, cur)} still owed from ${payMonthNames(m.brought_from, 'earlier months')}`);
+  if (brought > 0.005 && (open || (full && brought - passed > 0.005))) out.push(`includes ${payMoney(brought, cur)} rolled over from ${payMonthNames(m.brought_from, 'earlier months')}`);
   // What the month did not need: part of a deduction, money paid over, or both. It goes to
   // older months still owing, then to later months; after their last month there are none,
   // and it is simply more than the year needed.
@@ -3281,8 +3282,8 @@ function payMonthStory(row, m, cur, full) {
   // Pounds or pence under: the month's own are asked for with a later month. After the last
   // month there is none, and they are let go, whether its own or brought to it from earlier.
   const own = Math.max(0, p2(passed - brought)), theirs = p2(passed - own);
-  if (full && last && theirs > 0.005) out.push(`${payMoney(theirs, cur)} still owed from ${payMonthNames(m.brought_from, 'earlier months')}, let go as a rounding difference`);
-  if (full && own > 0.005) out.push(`${payMoney(own, cur)} under, ${last ? 'let go as a rounding difference' : 'asked for with a later month'}`);
+  if (full && last && theirs > 0.005) out.push(`${payMoney(theirs, cur)} rolled over from ${payMonthNames(m.brought_from, 'earlier months')}, let go as a rounding difference`);
+  if (full && own > 0.005) out.push(last ? `${payMoney(own, cur)} under, let go as a rounding difference` : `${payMoney(own, cur)} rolled over to the next month`);
   return out;
 }
 
@@ -3313,10 +3314,9 @@ function payFilter(rows, tab = _pay.tab || 'all') {
 const paySince = () => (/^\d{4}-\d{2}$/.test(_pay.since || '') ? Number(_pay.since.slice(0, 4)) * 12 + Number(_pay.since.slice(5, 7)) : 0);
 // What someone who has left is still owed for `year`: months gone by (or this one) that the
 // page was keeping watch over, not paid and not marked nothing owed
-function payLeaverOwed(row, year) {
-  const now = payNow(), since = paySince();
-  return (row.months || []).filter(m => (year < now.year || m.month <= now.month) && year * 12 + m.month >= since && m.status !== 'none' && m.left > 0.005).reduce((a, m) => a + m.left, 0);
-}
+// (Everyone who has left has been paid what they were owed: the owner settles final pay when
+// they go. So nobody who has left is shown as owed anything, nor chased.)
+function payLeaverOwed() { return 0; }
 
 // What still needs dealing with as of today: months that have gone by unpaid, months set
 // aside to pay later, and months paid short or only in part. Newest first. Unpaid and short months are
@@ -3331,6 +3331,12 @@ function payAttention(overviews) {
     if (year > now.year) return;
     const recent = year === now.year || (year === now.year - 1 && now.month <= 3);
     (overviews[year] || []).filter(row => !payHasLeft(row)).forEach(row => (row.months || []).forEach(m => {
+      // (self-employed: one item, for what rolled over from months gone by onto the month in hand)
+      if (!payIsPayroll(row)) {
+        if (year === now.year && m.month === now.month && m.arrears > 0.005 && m.left > 0.005) items.push({ kind: 'behind', row, m, year, amount: m.arrears });
+        else if (year < now.year && recent && m.left > 0.005 && m.status !== 'none') items.push({ kind: 'missed', row, m, year, amount: m.left });
+        return;
+      }
       const past = year < now.year || m.month < now.month, unpaid = past && !m.paid && m.status !== 'none' && m.left > 0.005;
       const watched = recent && year * 12 + m.month >= since;
       // (someone self-employed is often paid a month in parts, so this month's is not chased
@@ -3645,9 +3651,9 @@ function payAttentionHtml(all) {
         <button class="btn btn-ghost btn-sm" onclick="payNothingMore(${id}, ${year}, ${m.month})" title="What was paid is right and nothing more is owed for this month">Nothing more owed</button>`;
     } else {
       // (a payment logged in the month may have gone to older months first)
-      text = it.kind === 'later' ? `${when}: set aside to pay later` : m.logged > 0.005 ? `${when}: the ${payMoney(m.logged, cur)} logged went to ${payMonthNames(m.back_to, 'earlier months')} first` : `${when}: no payment logged`;
-      btns = `<button class="btn btn-primary btn-sm" onclick="openPayModal({ id: ${id}, year: ${year}, month: ${m.month} })">Mark paid</button>
-        <button class="btn btn-ghost btn-sm" onclick="paySkip(${id}, ${year}, ${m.month}, 'none')">Nothing owed</button>`;
+      text = it.kind === 'behind' ? 'Owed from earlier months' : it.kind === 'later' ? `${when}: set aside to pay later` : !payIsPayroll(row) ? `Still owed for ${year}` : `${when}: no payment logged`;
+      btns = `<button class="btn btn-primary btn-sm" onclick="openPayModal({ id: ${id}, year: ${year}, month: ${m.month} })">${it.kind === 'behind' ? 'Pay now' : 'Mark paid'}</button>`
+        + (it.kind === 'behind' ? '' : `<button class="btn btn-ghost btn-sm" onclick="paySkip(${id}, ${year}, ${m.month}, 'none')">Nothing owed</button>`);
     }
     return `<div class="pay-att is-${it.kind}">
         <div class="pay-who"><button class="emp-link" onclick="openPayPerson(${id}, ${year})">${esc(row.name || '')}</button><small>${esc(text)}</small></div>
@@ -3725,7 +3731,39 @@ function payOverLastYear(row, year) {
 
 // One person's row for the month: who, how far through the year's pay they are, what is
 // still to send (or what was paid), and what can be done about it
+// Someone self-employed in the month list. Their pay is not a fixed amount a month, so a
+// month is not judged on its own: a month gone by shows what was paid in it, and the month in
+// hand shows everything owed now, including what rolled over from earlier months.
+function paySelfRowHtml(row, m, year, month) {
+  const cur = payCur(row), id = Number(row.employee_id), notes = [];
+  const mine = (row.payments || []).filter(p => Number(p.payment_month) === month);
+  const change = mine.length ? `<button class="btn btn-ghost btn-sm" onclick="${mine.length === 1 ? `openPayModal({ id: ${id}, year: ${year}, month: ${month}, editId: ${Number(mine[0].id)} })` : `_pay.open={m${month}:true};openPayPerson(${id}, ${year}, true)`}" title="Change or delete what was logged">Change</button>` : '';
+  const owing = m.status !== 'none' && m.left > 0.005;
+  let fig, chip, btns = '';
+  if (m.status === 'none') { fig = '—'; chip = '<span class="co-chip">Nothing owed</span>'; if (m.skip_note) notes.push(m.skip_note); btns = m.skip_id ? `<button class="btn btn-ghost btn-sm" onclick="payUnskip(${m.skip_id})">Undo</button>` : ''; }
+  else if (owing) {
+    fig = payMoney(m.left, cur);
+    chip = m.status === 'later' ? '<span class="co-chip is-soon">Pay later</span>' : '<span class="co-chip is-soon">To pay</span>';
+    if (m.arrears > 0.005) notes.push(`includes ${payMoney(m.arrears, cur)} from earlier months`);
+    if (m.logged > 0.005) notes.push(`${payMoney(m.logged, cur)} paid so far this month`);
+    if (m.skip_note && m.status === 'later') notes.push(m.skip_note);
+    btns = `<button class="btn btn-primary btn-sm" onclick="openPayModal({ id: ${id}, year: ${year}, month: ${month} })">Mark paid</button>`
+      + (m.status === 'later' ? `<button class="btn btn-ghost btn-sm" onclick="payUnskip(${m.skip_id})">Undo</button>` : `<button class="btn btn-ghost btn-sm" onclick="openPaySkip(${id}, ${year}, ${month})">Skip</button>`) + change;
+  } else if (m.logged > 0.005) { fig = payMoney(m.logged, cur); chip = '<span class="co-chip is-ok">Paid</span>'; btns = change; }
+  else if (m.status === 'rolled') { fig = '—'; chip = '<span class="co-chip">Nothing paid</span>'; }
+  else { fig = '—'; chip = '<span class="co-chip is-ok">Already paid</span>'; }
+  return `<div class="pay-row is-${owing ? 'due' : m.status === 'none' ? 'none' : 'paid'}">
+      <span class="pay-av" aria-hidden="true">${esc(payInitials(row.name))}</span>
+      <div class="pay-who"><button class="emp-link" onclick="openPayPerson(${id}, ${year})">${esc(row.name || '')}</button>${notes.length ? `<small>${notes.map(n => esc(n)).join(' · ')}</small>` : ''}</div>
+      <div class="pay-prog">${payBarHtml(payProgress(row, payAsOf(year)), cur, year)}</div>
+      <div class="pay-amt">${owing ? `<button class="pay-fig pay-copy" onclick="payCopy(${m.left})" title="Copy the amount">${fig}</button>` : `<strong class="pay-fig">${fig}</strong>`}
+        <div class="pay-state">${chip}</div></div>
+      <div class="pay-btns">${btns}</div>
+    </div>`;
+}
+
 function payRowHtml(row, m, year, month) {
+  if (!payIsPayroll(row)) return paySelfRowHtml(row, m, year, month);
   const cur = payCur(row), id = Number(row.employee_id), payroll = payIsPayroll(row);
   const ym = `${year}-${String(month).padStart(2, '0')}`, now = payNow(), gone = year < now.year || (year === now.year && month < now.month);
   const notes = [];
@@ -3832,8 +3870,9 @@ function payYearHtml(year) {
     const m = payMonthOf(r, i + 1), cur = payCur(r);
     const late = m && !m.paid && m.status !== 'none' && (year < now.year || (year === now.year && m.month < now.month));
     const part = m && m.short > 0.005;
-    const state = !m ? 'off' : m.status === 'none' ? 'off' : part ? 'late' : m.paid ? 'paid' : late ? 'late' : 'due';
-    const tip = !m ? `${name}: not on the books` : m.status === 'none' ? `${name}: nothing owed`
+    const state = !m ? 'off' : m.status === 'none' ? 'off' : m.status === 'rolled' ? 'due' : part ? 'late' : m.paid ? 'paid' : late ? 'late' : 'due';
+    const tip = !m ? `${name}: not on the books` : m.status === 'none' ? `${name}: nothing owed` : m.status === 'rolled' ? `${name}: nothing paid`
+      : !payIsPayroll(r) && m.paid ? `${name}: ${m.logged > 0.005 ? payMoney(m.logged, cur) + ' paid' : 'already paid'}`
       : part ? `${name}: ${payMoney(payIsPayroll(r) ? m.logged : m.applied ?? m.logged, cur)} paid, ${payMoney(m.short, cur)} ${payIsPayroll(r) ? 'short' : 'still to pay'}`
       : m.covered ? `${name}: nothing to pay, ${m.advance > 0.005 ? `covered from ${payMonthNames(m.from, 'earlier months')}` : m.made_up > 0.005 ? `made up in ${payMonthNames(m.made_up_in, 'later months')}` : 'covered by a deduction'}` : m.paid ? `${name}: ${payMoney(m.logged, cur)} paid`
       : `${name}: ${payMoney(m.left, cur)} to pay${m.status === 'later' ? ', set aside to pay later' : late ? ', no payment logged' : ''}`;
@@ -4179,7 +4218,7 @@ function openPayAll(groupKey) {
     <p class="pay-lead">These are logged as paid. Change any amount that was different this month, and untick anyone you have not paid.</p>
     <div><div class="bp-list">${items.map((x, i) => `<label class="bp-row"><input type="checkbox" class="bp-check" data-i="${i}" checked onchange="payAllTotal()">
         <div class="bp-who"><b>${esc(x.row.name || '')}</b><small>${payIsPayroll(x.row) && x.m.deduction > 0.005 ? `<span class="bp-ded">${payMoney(x.m.deduction, cur)} to take off <button type="button" class="dm-link" onclick="event.preventDefault();payAllTakeOff(${i})">take it off</button></span>`
-          : esc(payMoney(x.m.due, cur) + ' a month' + (payIsPayroll(x.row) ? '' : x.m.left + 0.005 < x.m.due ? `, ${payMoney(x.m.due - x.m.left, cur)} already covered or taken off` : x.m.left > x.m.due + 0.005 ? `, and ${payMoney(x.m.left - x.m.due, cur)} still owed from before` : ''))}</small></div>
+          : esc(payMoney(x.m.due, cur) + ' a month' + (payIsPayroll(x.row) ? '' : x.m.left + 0.005 < x.m.due ? `, ${payMoney(x.m.due - x.m.left, cur)} already covered or taken off` : x.m.left > x.m.due + 0.005 ? `, and ${payMoney(x.m.left - x.m.due, cur)} rolled over from before` : ''))}</small></div>
         <span class="bp-amt">${esc(currencySymbol(cur).trim())}<input type="number" min="0" step="0.01" inputmode="decimal" id="payAllAmt${i}" value="${x.m.left.toFixed(2)}" oninput="payAllTotal()"></span>
       </label>`).join('')}</div></div>
     <div class="form-group pay-note"><label>Note <span class="dm-opt">optional</span></label><input id="payAllNote" class="form-control" type="text" maxlength="200" placeholder="e.g. Paid via Wise"></div>
@@ -4558,24 +4597,32 @@ function renderPayPerson() {
         : [`Left in ${year}`, payMoney(Math.max(0, rem), cur), rem > 0.005 ? '' : 'is-none', ded > 0.005 ? `after ${payMoney(ded, cur)} of deductions` : rem > 0.005 ? 'still to pay' : 'nothing left'];
   const letGo = Math.abs(parseFloat(row.pay_rounding) || 0);
   const months = (row.months || []).map(m => {
-    const mine = pays.filter(p => Number(p.payment_month) === m.month), late = !m.paid && m.status !== 'none' && (year < now.year || (year === now.year && m.month < now.month));
+    const mine = pays.filter(p => Number(p.payment_month) === m.month), late = payroll && !m.paid && m.status !== 'none' && (year < now.year || (year === now.year && m.month < now.month));
     // (someone self-employed is often paid a month in parts: this month's part payment is not late)
     const part = m.short > 0.005, partLate = part && (payroll || year < now.year || (year === now.year && m.month < now.month));
-    const chip = m.status === 'none' ? '<span class="co-chip">Nothing owed</span>'
+    let chip = m.status === 'none' ? '<span class="co-chip">Nothing owed</span>'
       : part ? `<span class="co-chip ${partLate ? 'is-late' : 'is-soon'}">${payMoney(m.short, cur)} ${payroll ? 'short' : 'to pay'}</span>`
       : m.covered ? '<span class="co-chip is-ok">Covered</span>' : m.paid ? '<span class="co-chip is-ok">Paid</span>'
       : m.status === 'later' ? '<span class="co-chip is-soon">Pay later</span>' : late ? '<span class="co-chip is-late">Not paid</span>' : '<span class="co-chip is-soon">To pay</span>';
-    const fig = m.status === 'none' ? '—' : payMoney(m.covered ? 0 : m.paid ? m.logged : m.left, cur);
+    let fig = m.status === 'none' ? '—' : payMoney(m.covered ? 0 : m.paid ? m.logged : m.left, cur);
+    // Self-employed: what was paid each month, and on the month in hand what is owed now
+    const owingSelf = !payroll && m.status !== 'none' && m.left > 0.005;
+    if (!payroll) {
+      fig = m.status === 'none' ? '—' : owingSelf ? payMoney(m.left, cur) : m.logged > 0.005 ? payMoney(m.logged, cur) : '—';
+      chip = m.status === 'none' ? '<span class="co-chip">Nothing owed</span>' : owingSelf ? (m.status === 'later' ? '<span class="co-chip is-soon">Pay later</span>' : '<span class="co-chip is-soon">To pay</span>')
+        : m.logged > 0.005 ? '<span class="co-chip is-ok">Paid</span>' : m.status === 'rolled' ? '<span class="co-chip">Nothing paid</span>' : '<span class="co-chip is-ok">Already paid</span>';
+    }
     // Self-employed: how the month's pay was met, and where the account stood at the end of it
-    const story = payroll ? [] : [!m.paid && m.status !== 'none' && Math.abs(m.left - m.due) > 0.005 ? `${payMoney(m.due, cur)} a month` : '', part ? `${payMoney(payroll ? m.logged : m.applied ?? m.logged, cur)} of ${payMoney(m.due, cur)} paid` : '', ...payMonthStory(row, m, cur, true)].filter(Boolean);
+    const story = payroll ? [] : [m.arrears > 0.005 && owingSelf ? `includes ${payMoney(m.arrears, cur)} from earlier months` : '', owingSelf && m.logged > 0.005 ? `${payMoney(m.logged, cur)} paid so far this month` : ''].filter(Boolean);
     const come = year < now.year || (year === now.year && m.month <= now.month);
     const account = story.length ? `<div class="pay-how">${esc(story.join(' · '))}</div>` : '';
     // The month's pay as a small bar: paid in the month, met another way, still to pay
-    const met = m.due > 0.005 && m.status !== 'none' ? { own: Math.min((payroll ? m.logged : m.applied ?? m.logged) || 0, m.due), other: payroll ? (m.taken || 0) : (m.taken || 0) + (m.advance || 0) + (m.made_up || 0), left: m.left > 0.005 ? m.left : 0 } : null;
+    const met = payroll && m.due > 0.005 && m.status !== 'none' ? { own: Math.min((payroll ? m.logged : m.applied ?? m.logged) || 0, m.due), other: payroll ? (m.taken || 0) : (m.taken || 0) + (m.advance || 0) + (m.made_up || 0), left: m.left > 0.005 ? m.left : 0 } : null;
     const w = v => Math.max(0, Math.min(100, v / m.due * 100)).toFixed(1);
     if (met && met.other > 0.005) anyOther = true;
     const mini = met ? `<span class="pay-mini" aria-hidden="true">${met.own > 0.005 ? `<i class="is-paid" style="width:${w(met.own)}%"></i>` : ''}${met.other > 0.005 ? `<i class="is-ahead" style="width:${w(met.other)}%"></i>` : ''}${met.left > 0.005 && come ? `<i class="is-owed${late || partLate ? ' is-late' : ''}" style="width:${w(met.left)}%"></i>` : ''}</span>` : '<span class="pay-mini is-off" aria-hidden="true"></span>';
     const act = m.status === 'none' ? (m.skip_id ? `<button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();payUnskip(${m.skip_id})">Undo</button>` : '')
+      : !payroll ? (owingSelf ? `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();openPayModal({ id: ${id}, year: ${year}, month: ${m.month} })">Mark paid</button>` : '')
       : part ? `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();openPayModal({ id: ${id}, year: ${year}, month: ${m.month}, topUp: true })">Pay the rest</button>`
       : !m.paid ? `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();openPayModal({ id: ${id}, year: ${year}, month: ${m.month} })">Mark paid</button>` : '';
     const f = m.figures;
