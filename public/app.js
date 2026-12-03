@@ -3216,8 +3216,7 @@ function payBarHtml(p, cur, year, { staff = false } = {}) {
   const done = p.rem <= 0.005, to = payMonthNames(p.towards, 'the months to come');
   const flag = p.over > 0.005 ? (staff ? ['is-ahead', `${year} fully paid`] : p.overpaid ? ['is-over', `${payMoneyShort(p.over, cur)} overpaid`] : ['is-ahead', `${payMoneyShort(p.over, cur)} ahead for the year`])
     : p.ahead > 0.005 ? ['is-ahead', `${payMoneyShort(p.ahead, cur)} of ${to} already paid`]
-      : p.late > 0.005 ? ['is-late', `+ ${payMoneyShort(p.late, cur)} from ${payMonthNames(p.lateIn, 'earlier months')}`]
-        : p.pending > 0.005 ? ['is-over', `${payMoneyShort(p.pending, cur)} of deductions to take off`] : null;
+      : p.pending > 0.005 ? ['is-over', `${payMoneyShort(p.pending, cur)} of deductions to take off`] : null;
   const words = p.over > 0.005 && staff ? `${year} fully paid: ${payMoneyShort(p.paid, cur)} received` : p.over > 0.005 ? (p.overpaid ? `Paid ${payMoneyShort(p.paid, cur)}, ${payMoneyShort(p.over, cur)} more than the ${payMoneyShort(p.worth, cur)} that ${year} comes to`
       : `${payMoneyShort(p.paid, cur)} paid: with deductions, ${payMoneyShort(p.over, cur)} more than ${year} comes to`)
     : `${p.pct}% of ${year} paid: ${payMoneyShort(p.paid, cur)} of ${payMoneyShort(p.worth, cur)}${p.owed > 0.005 ? `, ${payMoneyShort(p.owed, cur)} owed now` : ''}${p.late > 0.005 ? `, ${payMoneyShort(p.late, cur)} of it from ${payMonthNames(p.lateIn, 'earlier months')}` : ''}${p.ahead > 0.005 ? `, ${payMoneyShort(p.ahead, cur)} of ${to} already paid` : ''}`;
@@ -3511,7 +3510,7 @@ function renderSalaryPage() {
       </div>
       <div class="pay-acts">
         <label class="btn btn-primary" ${PAY_PICK_KEYS}>Upload payslips<input type="file" accept=".pdf,application/pdf" multiple hidden onchange="payTakeFiles(this.files);this.value=''"></label>
-        ${Object.keys(bulk).sort().filter(c => bulk[c] > 1).map(c => `<button class="btn btn-ghost" onclick="openPayAll('cur:${c}')" title="Mark everyone paid in ${c} as paid for ${MONTHS[month]} in one go">Pay all ${c} <span class="pay-count">${bulk[c]}</span></button>`).join('')}
+        ${_pay.view === 'year' ? Object.keys(bulk).sort().filter(c => bulk[c] > 1).map(c => `<button class="btn btn-ghost" onclick="openPayAll('cur:${c}')">Pay all ${c} <span class="pay-count">${bulk[c]}</span></button>`).join('') : ''}
         <button class="btn btn-ghost" onclick="openPayModal({})">Log a payment</button>
         <button class="btn btn-ghost" onclick="exportPayrollCSV()" title="Download ${year} as a spreadsheet">Export</button>
       </div>
@@ -3597,41 +3596,50 @@ function payMonthHtml(year, month, attention, isNow) {
   const owed = totals(due, m => m.left), paidBy = totals(everyone.filter(x => x.m.logged > 0), m => m.logged);
   const gbp = Object.keys(owed).reduce((a, c) => a + salFxToGBP(owed[c], c), 0);
   const hero = !everyone.length ? 'Nobody to pay' : due.length ? money(owed).join('<i> + </i>') : later ? `All paid except ${later} set aside` : 'All paid';
-  // (what is owed from other months is not in the month's figure: say so beside it)
-  const older = isNow ? attention.filter(it => it.year !== year || it.m.month !== month) : [];
-  const olderSum = older.reduce((a, it) => a + salFxToGBP(it.amount, payCur(it.row)), 0), olderMixed = older.some(it => payCur(it.row) !== 'GBP');
   const sub = !everyone.length ? `Nobody is on the books for ${label}.`
     : [`${paidUp.length} of ${everyone.length} ${everyone.length === 1 ? 'person' : 'people'} paid`, part ? `${part} paid in part` : '', none ? `${none} with nothing owed` : '',
-      Object.keys(owed).length > 1 ? `about ${poundsWhole(gbp)} in all` : '',
-      older.length ? `plus ${olderMixed ? 'about ' : ''}${olderMixed ? poundsWhole(olderSum) : payMoney(olderSum, 'GBP')} from earlier months` : ''].filter(Boolean).join(' · ');
+      Object.keys(owed).length > 1 ? `about ${poundsWhole(gbp)} in all` : ''].filter(Boolean).join(' · ');
   const done = everyone.length ? Math.round(paidUp.length / everyone.length * 100) : 0;
-  // People who have left and are still owed something are not in the list: say so
-  const leavers = payRows(year).filter(payHasLeft).map(r => ({ r, owed: payLeaverOwed(r, year) })).filter(x => x.owed > 0.005);
-  const kpis = `<div class="db-kpis pay-kpis">
-      ${payKpi(`${due.length ? 'Still to pay for' : 'Pay for'} ${esc(label)}`, `<span class="pay-hero${due.length || later ? '' : ' is-done'}">${hero}</span>`, sub, { wide: true, bar: everyone.length ? done : null })}
-      ${payKpi('To pay', due.length, due.length ? 'Show only them' : 'Nobody waiting', { filter: "paySetStatus('due')", on: status === 'due', tone: due.length ? '' : 'is-good' })}
-      ${payKpi('Paid', paidUp.length, paidUp.length ? money(paidBy).join(' + ') : 'Nothing logged yet', { filter: "paySetStatus('paid')", on: status === 'paid' })}
-      ${payKpi('Set aside', later + none, later ? `${later} to pay later${none ? ` · ${none} nothing owed` : ''}` : none ? `${none} with nothing owed` : 'Nobody skipped', { filter: "paySetStatus('aside')", on: status === 'aside', tone: later ? 'is-alert' : '' })}
-    </div>`;
+  // The pay run: what is still to pay, and the steps to get there
+  const groupOf = key => everyone.filter(x => payGroupOf(x.row).key === key);
+  const isDone = x => x.m.status === 'none' || (x.m.paid && x.m.status !== 'short');
+  const keys = [...new Set(everyone.map(x => payGroupOf(x.row).key))].sort((a, b) => (payGroupOf(groupOf(a)[0].row).order - payGroupOf(groupOf(b)[0].row).order) || a.localeCompare(b));
+  const step = (n, done, title, sub, action = '') => `<li class="pay-step${done ? ' is-done' : ''}">
+      <span class="pay-step-n" aria-hidden="true">${done ? '✓' : n}</span>
+      <div class="pay-step-text"><b>${title}</b><small>${sub}</small></div>${action}
+    </li>`;
+  const steps = [];
+  if (isNow) steps.push(step(steps.length + 1, !attention.length, 'Earlier months', attention.length ? `${attention.length} ${attention.length === 1 ? 'thing' : 'things'} to sort out` : 'Nothing outstanding',
+    attention.length ? `<button class="btn btn-ghost btn-sm" onclick="document.getElementById('payAttention')?.scrollIntoView({ behavior: 'smooth', block: 'start' })">Review</button>` : ''));
+  keys.forEach(key => {
+    const items = groupOf(key), g = payGroupOf(items[0].row), left = items.filter(x => !isDone(x)), payroll = key.startsWith('payroll');
+    const toPay = items.filter(x => x.m.status === 'due' && x.m.left > 0.005 && !(x.m.logged > 0));
+    const title = `${g.label}${g.tag ? ' ' + esc(g.tag) : ''}`, sub = `${items.length - left.length} of ${items.length} paid`;
+    const action = !left.length ? '' : payroll
+      ? `<label class="btn btn-primary btn-sm" ${PAY_PICK_KEYS}>Upload payslips<input type="file" accept=".pdf,application/pdf" multiple hidden onchange="payTakeFiles(this.files);this.value=''"></label>`
+      : toPay.length > 1 ? `<button class="btn btn-primary btn-sm" onclick="openPayAll('${key}')">Pay ${toPay.length}</button>` : '';
+    steps.push(step(steps.length + 1, !left.length, title, sub + (payroll && left.length ? ' · or drop the PDFs anywhere' : ''), action));
+  });
+  const kpis = `<section class="card pay-run" id="payDrop">
+      <div class="pay-run-total">
+        <span class="pay-run-label">${due.length ? 'Still to pay for' : 'Pay for'} ${esc(label)}</span>
+        <div class="pay-run-amount${due.length || later ? '' : ' is-done'}">${hero}</div>
+        <span class="pay-run-meta">${sub}</span>
+        ${everyone.length ? `<span class="pay-run-bar" role="img" aria-label="${done}% of people paid"><span style="width:${done}%"></span></span>` : ''}
+      </div>
+      ${steps.length ? `<ol class="pay-steps">${steps.join('')}</ol>` : ''}
+    </section>`;
   const list = tab === 'left' ? [] : everyone.filter(x => payFilter([x.row], tab).length && payStatusOk(x.m));
   const main = tab === 'left' ? payLeftHtml(year, month)
     : list.length ? payGroupsHtml(list, year, month, status !== 'any' || !!_pay.emp || !!(_pay.q || '').trim())
       : `<div class="card pay-card ep-empty pay-empty">${!everyone.length ? `Nobody is on the books for ${esc(label)}.` : status === 'due' && !due.length ? `Everyone is paid for ${esc(label)}.` : 'Nobody here matches. Clear the search or choose another filter.'}</div>`;
-  const drop = `<section class="card pay-card pay-drop" id="payDrop">
-      <strong>Got payslips?</strong>
-      <span>Drop the PDFs anywhere on this page, or <label class="co-link" ${PAY_PICK_KEYS}>choose them<input type="file" accept=".pdf,application/pdf" multiple hidden onchange="payTakeFiles(this.files);this.value=''"></label>. Each one is matched to the right person and month, and logged as paid.</span>
-    </section>`;
-  const nudges = (leavers.length ? `<p class="pay-nudge"><b>${leavers.length}</b> ${leavers.length === 1 ? 'person who has left is' : 'people who have left are'} still owed final pay. <button class="co-link" onclick="paySetTab('left')">Show them</button></p>` : '')
-    + (!isNow && attention.length ? `<p class="pay-nudge"><b>${attention.length}</b> ${attention.length === 1 ? 'thing needs' : 'things need'} attention from other months. <button class="co-link" onclick="payGoNow()">Show ${attention.length === 1 ? 'it' : 'them'}</button></p>` : '');
-  const side = (isNow ? payAttentionHtml(attention) : '') + (nudges ? `<section class="card pay-card pay-nudges">${nudges}</section>` : '');
+  const nudge = !isNow && attention.length ? `<p class="pay-nudge"><b>${attention.length}</b> ${attention.length === 1 ? 'thing needs' : 'things need'} attention from other months. <button class="co-link" onclick="payGoNow()">Show ${attention.length === 1 ? 'it' : 'them'}</button></p>` : '';
   const feet = tab === 'left' ? '' : payNoSalaryHtml(year) + payDiffersHtml(year);
-  const body = `<div class="pay-layout${side ? '' : ' is-single'}">
-      <div class="pay-main">
-        ${main}
-        ${tab !== 'left' && list.length ? `<div class="pay-key">${PAY_BAR_KEY}<span class="pay-key-note">The bar is how much of each person’s ${year} pay has gone out.</span></div>` : ''}
-        ${feet ? `<div class="pay-feet">${feet}</div>` : ''}
-      </div>
-      <aside class="pay-side">${side}${drop}</aside>
+  const body = `<div class="pay-main">
+      ${isNow && tab !== 'left' ? payAttentionHtml(attention) : ''}${nudge}
+      ${main}
+      ${tab !== 'left' && list.length ? `<div class="pay-key">${PAY_BAR_KEY}<span class="pay-key-note">The bar is how much of each person’s ${year} pay has gone out.</span></div>` : ''}
+      ${feet ? `<div class="pay-feet">${feet}</div>` : ''}
     </div>`;
   return { kpis, body };
 }
@@ -3661,10 +3669,10 @@ function payAttentionHtml(all) {
         <div class="pay-btns">${btns}</div>
       </div>`;
   }).join('');
-  return `<section class="card pay-card pay-attention">
+  return `<section class="card pay-card pay-attention" id="payAttention">
       <h3>Needs attention <span class="ep-count">${all.length}</span></h3>
       ${_pay.undo ? `<p class="pay-undo">${esc(_pay.undo.text)} <button class="co-link" onclick="payUndoLast()">Undo</button></p>` : ''}
-      ${rows}
+      <div class="pay-att-grid">${rows}</div>
       ${items.length < all.length ? `<button class="co-refs-add" onclick="_pay.attAll=true;payDrawBody()">Show all ${all.length}</button>` : ''}
     </section>`;
 }
