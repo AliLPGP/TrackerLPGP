@@ -78,10 +78,10 @@ function _updateThemeBtn(theme) {
   if (!icon || !label) return;
   if (theme === 'dark') {
     icon.textContent  = '☀️';
-    label.textContent = 'Light Mode';
+    label.textContent = 'Light mode';
   } else {
     icon.textContent  = '🌙';
-    label.textContent = 'Dark Mode';
+    label.textContent = 'Dark mode';
   }
 }
 
@@ -158,7 +158,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Deep-link / PWA shortcut support: /?page=salary opens that page directly
   try {
     const startPage = new URLSearchParams(window.location.search).get('page');
-    const validPages = ['dashboard','tracking','salary','employees','reports','calendar','admins','hotels','expenses','subscriptions','portfolio','deals','eventkit','spending','companies'];
+    const validPages = ['dashboard','salary','employees','reports','calendar','admins','hotels','expenses','subscriptions','portfolio','deals','eventkit','spending','companies'];
     if (startPage && validPages.includes(startPage)) {
       navigate(startPage);
       // tidy the URL so a manual refresh doesn't re-trigger
@@ -254,6 +254,7 @@ function initSidebarCollapse() {
 const ACCOUNTS_PAGES = ['dashboard', 'calendar', 'deals', 'portfolio', 'expenses', 'subscriptions', 'hotels'];
 
 function navigate(page) {
+  if (page === 'tracking') page = 'dashboard'; // daily tracking was retired; old links land on the dashboard
   // Salary and Employees sections are admin-only
   if (['salary', 'employees', 'spending', 'companies'].includes(page) && currentUser?.role !== 'admin') return;
   if (currentUser?.role === 'accounts' && !ACCOUNTS_PAGES.includes(page)) return;
@@ -266,7 +267,25 @@ function navigate(page) {
   if (page !== 'employee' && _profileMode === 'page') { _profileEmpId = null; const pb = document.getElementById('empPageBody'); if (pb) pb.innerHTML = ''; }
   document.querySelector(`.nav-item[data-page="${navPage}"]`)?.classList.add('active');
   document.querySelector(`.bottom-nav-item[data-page="${navPage}"]`)?.classList.add('active');
-  const titles = { dashboard:'Dashboard', tracking:'Daily Tracking', salary:'Salary Tracker', employees:'Employees', reports:'Reports', calendar:'Calendar', admins:'Admin Users', hotels:'Hotel Expenses', expenses:'Expenses', subscriptions:'Subscriptions', portfolio:'Portfolio', deals:'Deal Tracker', eventkit:'Event Kit', employee:'Employee', spending:'Spending', companies:'Companies' };
+  const titles = { dashboard:'Dashboard', salary:'Salary', employees:'Employees', reports:'Reports', calendar:'Calendar', admins:'Admin', hotels:'Hotels', expenses:'Expenses', subscriptions:'Subscriptions', portfolio:'Portfolio', deals:'Deals', eventkit:'Event kit', employee:'Employee', spending:'Spending', companies:'Companies', mydeals:'My deals', profile:'My profile', payslips:'Payslips', directory:'Team' };
+  // One plain line under the page name saying what the page is for (the dashboard keeps its own look)
+  const subs = {
+    salary: 'Who to pay this month, and what has been paid',
+    employees: 'Everyone who works here, and their details',
+    reports: 'Pay and deductions for any dates, ready to download',
+    calendar: 'Days off, bank holidays and reminders',
+    admins: 'Who can sign in, and what they can do',
+    hotels: 'What each event costs, and what has been paid',
+    expenses: 'Company costs, receipts and invoices waiting to be paid',
+    subscriptions: 'What the company pays for regularly',
+    portfolio: 'The events programme, team by team',
+    deals: 'Sponsorship deals, invoices and what has been paid',
+    eventkit: 'What to pack and send for each event',
+    spending: 'The year\u2019s costs in one place',
+    companies: 'Filing deadlines for each company',
+  };
+  const subEl = document.getElementById('pageSub');
+  if (subEl) subEl.textContent = subs[page] || '';
   document.getElementById('pageTitle').textContent = titles[page] || page;
   // Opening a page always fetches it fresh, so what colleagues changed shows up
   if (page !== 'employee' && PAGE_LOADERS[page]) PAGE_LOADERS[page]();
@@ -645,8 +664,8 @@ async function loadEmployees() {
   ['trackEmp', 'repEmp', 'calEmpFilter'].forEach(id => {
     const sel = document.getElementById(id);
     const prev = sel.value;
-    if (id === 'trackEmp') sel.innerHTML = '<option value="">-- Select Employee --</option>';
-    else sel.innerHTML = '<option value="">All Employees</option>';
+    if (id === 'trackEmp') sel.innerHTML = '<option value="">Choose a person</option>';
+    else sel.innerHTML = '<option value="">Everyone</option>';
     employees.forEach(e => {
       const opt = document.createElement('option');
       opt.value = e.id; opt.textContent = e.name; sel.appendChild(opt);
@@ -839,7 +858,7 @@ function openEmpModal(emp = null) {
   const kindChange = document.querySelector('input[name="empSalaryKind"][value="change"]');
   if (kindChange) { kindChange.checked = true; empSalaryKindChanged(); }
   empProbationInit(emp);
-  document.getElementById('empModalTitle').textContent = emp ? 'Edit Employee' : 'Add Employee';
+  document.getElementById('empModalTitle').textContent = emp ? 'Edit employee' : 'Add employee';
   const prWrap = document.getElementById('empPortfolioWrap');
   if (prWrap) {
     const canSee = emp && ['admin', 'manager'].includes(currentUser && currentUser.role);
@@ -1379,7 +1398,7 @@ function renderDashOverview(o) {
   const owing = deals.map(d => ({ d, m: dashDealMoney(d), status: dashDealStatus(d) }))
     .filter(x => x.m.out > 0.5).sort((a, b) => b.m.out - a.m.out);
   const collectedPct = Math.min(100, pctCollected);
-  const collectCard = dashCard('Collections', { page: 'deals', label: 'Deal Tracker' }, deals.length ? `
+  const collectCard = dashCard('Collections', { page: 'deals', label: 'Deals' }, deals.length ? `
     <div class="db-coll-figs">
       <div><span>Received</span><strong>£${fmtK(totals.paid)}</strong><small>inc VAT</small></div>
       <div><span>Still to collect</span><strong class="db-coll-out">£${fmtK(totals.out)}</strong><small>ex VAT</small></div>
@@ -1397,7 +1416,7 @@ function renderDashOverview(o) {
 
   // ── Hotels still to pay, and contracts ending
   const hotelsOpen = (o.hotelData || []).filter(h => h.status !== 'paid');
-  const hotelsCard = dashCard('Hotels to pay', { page: 'hotels', label: 'Hotel Expenses' }, hotelsOpen.length ? `
+  const hotelsCard = dashCard('Hotels to pay', { page: 'hotels', label: 'Hotels' }, hotelsOpen.length ? `
     <ul class="db-list">
       ${hotelsOpen.slice(0, 5).map(h => `<li class="db-row">
         <span class="db-list-name">${esc(h.event_name || '')}<small>${esc(h.hotel || '')}</small></span>
@@ -1588,7 +1607,6 @@ async function openEmployeeProfile(empId, opts = {}) {
     </header>`;
   const actions = canManage ? `<div class="ep-actions">
       ${isAdmin ? `<button class="btn btn-sm" onclick="epEdit(${emp.id})">Edit details</button>` : ''}
-      ${asPage ? `<button class="btn btn-sm" onclick="goToTracking(${emp.id})">Daily tracking</button>` : ''}
       ${isAdmin ? `<button class="btn btn-sm" onclick="closeEmployeeProfile();openAddPinModal(${emp.id}, ${esc(JSON.stringify(emp.name))})">${emp.portal_pin ? 'Change PIN' : 'Add portal PIN'}</button>` : ''}
       ${isAdmin ? (emp.active
         ? `<button class="btn btn-sm ep-danger" onclick="closeEmployeeProfile();openTerminateModal(${emp.id}, ${esc(JSON.stringify(emp.name))})">Terminate</button>`
@@ -1690,7 +1708,7 @@ async function openEmployeeProfile(empId, opts = {}) {
     </section>` : '';
 
   body.innerHTML = asPage
-    ? `<button type="button" class="ep-back" onclick="closeEmployeePage()">← Back to ${esc(({ salary: 'Salary', employees: 'Employees', dashboard: 'Dashboard', deals: 'Deal Tracker', portfolio: 'Portfolio', eventkit: 'Event Kit', tracking: 'Daily Tracking', calendar: 'Calendar' })[_empPageReturn] || 'Employees')}</button>
+    ? `<button type="button" class="ep-back" onclick="closeEmployeePage()">← Back to ${esc(({ salary: 'Salary', employees: 'Employees', dashboard: 'Dashboard', deals: 'Deals', portfolio: 'Portfolio', eventkit: 'Event Kit', tracking: 'Daily Tracking', calendar: 'Calendar' })[_empPageReturn] || 'Employees')}</button>
       <div class="card ep-card ep-card--head">${head}${actions}</div>
       <div class="ep-cols">
         <div class="ep-col">
@@ -2435,8 +2453,8 @@ async function loadEmployeeRecords() {
       if (r.is_day_off > 0) tr.classList.add('day-off-row');
       const excessBreak = Math.max(0, r.break_minutes - ALLOWED_BREAK);
       const adjSign = r.manual_adj_minutes > 0 ? '+' : '';
-      const dayOffLabel = r.is_day_off === 1 ? '<span class="badge badge-red">Full Day</span>'
-                        : r.is_day_off === 0.5 ? '<span class="badge badge-yellow">Half Day</span>'
+      const dayOffLabel = r.is_day_off === 1 ? '<span class="badge badge-red">Full day</span>'
+                        : r.is_day_off === 0.5 ? '<span class="badge badge-yellow">Half day</span>'
                         : '—';
       const noDeductBadge = r.is_day_off > 0 && r.no_deduction
         ? ' <span class="badge badge-green" title="Logged as a day off, but never deducted from salary">No deduct</span>'
@@ -2484,7 +2502,7 @@ function openRecordModal() {
   document.getElementById('recNotes').value = '';
   document.getElementById('recFields').style.display = '';
   document.getElementById('recNoDeductRow').style.display = 'none';
-  document.getElementById('recordModalTitle').textContent = 'Add Daily Record';
+  document.getElementById('recordModalTitle').textContent = 'Add record';
   document.getElementById('recPreview').classList.add('hidden');
   updatePreview();
   openModal('recordModal');
@@ -2504,7 +2522,7 @@ function openEditRecord(id, empId, date, brk, phone, wasted, late, dayOff, notes
   document.getElementById('recNotes').value = notes;
   document.getElementById('recFields').style.display = dayOff > 0 ? 'none' : '';
   document.getElementById('recNoDeductRow').style.display = dayOff > 0 ? '' : 'none';
-  document.getElementById('recordModalTitle').textContent = 'Edit Record';
+  document.getElementById('recordModalTitle').textContent = 'Edit record';
   updatePreview();
   openModal('recordModal');
 }
@@ -2535,7 +2553,7 @@ function updatePreview() {
       ? ' (check year allowance — self-employed: 5 days a year, pro-rated in the year they start or leave)'
       : ' (check year allowance — payroll: 20 days a year, pro-rated in the year they start or leave)';
     const noDeduct = document.getElementById('recNoDeduction')?.checked;
-    html = `<h3>Day Off Note</h3>
+    html = `<h3>Day off note</h3>
       <div class="deduction-row"><span>${label}${typeNote}</span></div>
       <div class="deduction-row" style="font-size:0.8rem;color:var(--muted)">Day-off deductions are calculated at year level based on your allowance.</div>
       ${noDeduct ? `<div class="deduction-row" style="font-size:0.8rem;color:var(--positive);font-weight:600">✓ Not deducted: this day is logged and counts in the days-used total, but will never be deducted from salary.</div>` : ''}`;
@@ -2548,7 +2566,7 @@ function updatePreview() {
     const total = excessBreak + phone + wasted + late;
     if (total === 0) { box.classList.add('hidden'); return; }
 
-    html = `<h3>Reference Preview <span style="font-size:0.72rem;font-weight:500;opacity:0.7">(for your records — not deducted from salary)</span></h3>`;
+    html = `<h3>Reference preview <span style="font-size:0.72rem;font-weight:500;opacity:0.7">(for your records — not deducted from salary)</span></h3>`;
     if (excessBreak > 0) html += `<div class="deduction-row"><span>Excess break (${brk}m – ${ALLOWED_BREAK}m)</span><span>${excessBreak}m / £${(excessBreak*ratePerMin).toFixed(2)}</span></div>`;
     if (phone > 0)  html += `<div class="deduction-row"><span>Phone time</span><span>${phone}m / £${(phone*ratePerMin).toFixed(2)}</span></div>`;
     if (wasted > 0) html += `<div class="deduction-row"><span>Wasted time</span><span>${wasted}m / £${(wasted*ratePerMin).toFixed(2)}</span></div>`;
@@ -2686,7 +2704,7 @@ async function loadPaymentsSection(empId, emp) {
         if (pr) {
           proRatedHtml = `
           <div style="margin-top:14px;background:var(--positive-soft);border:1px solid rgba(22,163,74,0.30);border-radius:10px;padding:14px 16px">
-            <div style="font-size:0.72rem;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:var(--positive);margin-bottom:8px">Pro-Rated Reference · Started ${pr.start_date}</div>
+            <div style="font-size:0.72rem;font-weight:700;color:var(--positive);margin-bottom:8px">Pro-Rated Reference · Started ${pr.start_date}</div>
             <div style="font-size:0.85rem;display:flex;justify-content:space-between;font-weight:600">
               <span style="color:var(--muted)">Expected to date</span>
               <span style="color:#059669;font-weight:800">${sym}${pr.total_expected.toLocaleString('en-GB',{minimumFractionDigits:2})}</span>
@@ -2700,13 +2718,13 @@ async function loadPaymentsSection(empId, emp) {
   const remaining = salaryTargetForYear - totalPaid - dayOffDeduct - officeDeduct;
 
   document.getElementById('salaryInfo').innerHTML = `
-    <div class="stat-card blue"><div class="stat-label">Annual Salary</div><div class="stat-value">${sym}${annual.toLocaleString('en-GB',{minimumFractionDigits:2})}</div></div>
+    <div class="stat-card blue"><div class="stat-label">Annual salary</div><div class="stat-value">${sym}${annual.toLocaleString('en-GB',{minimumFractionDigits:2})}</div></div>
     ${startedThisYear ? `<div class="stat-card yellow"><div class="stat-label">Target for ${year}</div><div class="stat-value">${sym}${salaryTargetForYear.toLocaleString('en-GB',{minimumFractionDigits:2})}</div></div>` : ''}
-    ${startDate ? `<div class="stat-card blue"><div class="stat-label">Start Date</div><div class="stat-value" style="font-size:1.1rem">${startDate}</div></div>` : ''}
-    <div class="stat-card green"><div class="stat-label">Paid This Year</div><div class="stat-value">${sym}${totalPaid.toLocaleString('en-GB',{minimumFractionDigits:2})}</div></div>
-    ${dayOffDeduct > 0 ? `<div class="stat-card red"><div class="stat-label">Day-Off Deductions</div><div class="stat-value">−${sym}${dayOffDeduct.toLocaleString('en-GB',{minimumFractionDigits:2})}</div></div>` : ''}
-    ${officeDeduct > 0 ? `<div class="stat-card red"><div class="stat-label">Office Items</div><div class="stat-value">−${sym}${officeDeduct.toLocaleString('en-GB',{minimumFractionDigits:2})}</div></div>` : ''}
-    <div class="stat-card ${remaining < 0 ? 'green' : 'red'}"><div class="stat-label">Remaining to Pay</div><div class="stat-value">${remaining < 0 ? '+' : ''}${sym}${Math.abs(remaining).toLocaleString('en-GB',{minimumFractionDigits:2})}</div></div>
+    ${startDate ? `<div class="stat-card blue"><div class="stat-label">Start date</div><div class="stat-value" style="font-size:1.1rem">${startDate}</div></div>` : ''}
+    <div class="stat-card green"><div class="stat-label">Paid this year</div><div class="stat-value">${sym}${totalPaid.toLocaleString('en-GB',{minimumFractionDigits:2})}</div></div>
+    ${dayOffDeduct > 0 ? `<div class="stat-card red"><div class="stat-label">Day off deductions</div><div class="stat-value">−${sym}${dayOffDeduct.toLocaleString('en-GB',{minimumFractionDigits:2})}</div></div>` : ''}
+    ${officeDeduct > 0 ? `<div class="stat-card red"><div class="stat-label">Office items</div><div class="stat-value">−${sym}${officeDeduct.toLocaleString('en-GB',{minimumFractionDigits:2})}</div></div>` : ''}
+    <div class="stat-card ${remaining < 0 ? 'green' : 'red'}"><div class="stat-label">Remaining to pay</div><div class="stat-value">${remaining < 0 ? '+' : ''}${sym}${Math.abs(remaining).toLocaleString('en-GB',{minimumFractionDigits:2})}</div></div>
   `;
 
   // Append pro-rated block below stats
@@ -2768,7 +2786,7 @@ async function deletePayment(id) {
 // ─── REPORTS ─────────────────────────────────────────────────────────────────
 function _repTile(label, value, sub, color) {
   return '<div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px 22px;display:flex;flex-direction:column;gap:8px">' +
-    '<div style="font:600 10px/1 var(--font-mono);text-transform:uppercase;letter-spacing:1.2px;color:var(--muted)">' + label + '</div>' +
+    '<div style="font:600 10px/1 var(--font-mono);color:var(--muted)">' + label + '</div>' +
     '<div style="font:700 30px/1 var(--font-mono);color:' + color + ';letter-spacing:-1px">' + value + '</div>' +
     '<div style="font:500 11px/1 var(--font-mono);color:var(--muted)">' + sub + '</div>' +
   '</div>';
@@ -2782,7 +2800,7 @@ async function loadReport() {
 
   if (!from || !to) return showToast('Please select a date range', 'info');
 
-  container.innerHTML = '<div class="empty-state"><div class="icon">⏳</div><div>Generating report…</div></div>';
+  container.innerHTML = '<div class="empty-state"><div class="empty-title">Building the report…</div></div>';
 
   try {
     const params = new URLSearchParams({ from, to });
@@ -2801,7 +2819,7 @@ async function loadReport() {
     const filtered   = empId ? summary.filter(e => e.employee_id === parseInt(empId)) : summary;
 
     if (!filtered.length) {
-      container.innerHTML = '<div class="empty-state"><div class="icon">📋</div><div>No records found for the selected range.</div></div>';
+      container.innerHTML = '<div class="empty-state"><div class="empty-title">Nothing in those dates</div><div class="empty-hint">Try a wider range, or a different person.</div></div>';
       return;
     }
 
@@ -2864,7 +2882,7 @@ async function loadReport() {
 
     // Payroll trend chart
     html += '<div class="card">';
-    html += '<div class="card-header"><span class="card-title">Payroll Trend</span>' +
+    html += '<div class="card-header"><span class="card-title">Payroll trend</span>' +
             '<span style="font:500 11px/1 var(--font-mono);color:var(--muted)">' + year + ' · monthly</span></div>';
     html += '<div style="display:flex;align-items:flex-end;gap:6px;height:150px;padding:4px 4px 0">';
     chartLabels.forEach(function(m, i) {
@@ -2883,7 +2901,7 @@ async function loadReport() {
 
     // Deductions breakdown
     html += '<div class="card">';
-    html += '<div class="card-header"><span class="card-title">Deductions Breakdown</span></div>';
+    html += '<div class="card-header"><span class="card-title">Deductions breakdown</span></div>';
     var deductBase = timeDeduct + dayDeduct || 1;
     var cats = [
       { label: 'Time deductions', val: timeDeduct, color: 'var(--primary)' },
@@ -2903,12 +2921,12 @@ async function loadReport() {
 
     // Payroll ledger table
     html += '<div class="card">';
-    html += '<div class="card-header"><span class="card-title">Payroll Ledger YTD</span>' +
+    html += '<div class="card-header"><span class="card-title">Payroll so far this year</span>' +
             '<span style="font:500 11px/1 var(--font-mono);color:var(--muted)">' + year + '</span></div>';
     html += '<div class="table-wrap"><table><thead><tr>';
     html += '<th>Employee</th><th>Type</th>';
     chartLabels.forEach(function(m) { html += '<th style="text-align:right">' + m + '</th>'; });
-    html += '<th style="text-align:right;color:var(--primary)">YTD Total</th>';
+    html += '<th style="text-align:right;color:var(--primary)">Total so far</th>';
     html += '</tr></thead><tbody>';
 
     relSalary.forEach(function(emp) {
@@ -2960,7 +2978,7 @@ async function loadAdmins() {
   const managerCount = admins.filter(a => a.role === 'manager').length;
   const accountsCount = admins.filter(a => a.role === 'accounts').length;
   const adminSub = document.getElementById('adminSub');
-  if (adminSub) adminSub.textContent = `// ${adminCount} account${adminCount !== 1 ? 's' : ''} · ${adminRoleCount} admin · ${managerCount} manager` + (accountsCount ? ` · ${accountsCount} accounts` : '');
+  if (adminSub) adminSub.textContent = `${adminCount} account${adminCount !== 1 ? 's' : ''} · ${adminRoleCount} admin · ${managerCount} manager` + (accountsCount ? ` · ${accountsCount} accounts` : '');
 
   const tbody = document.getElementById('adminTable');
   tbody.innerHTML = '';
@@ -2974,64 +2992,32 @@ async function loadAdmins() {
           <strong>${esc(a.username)}</strong>
         </div>
       </td>
-      <td><span class="badge ${a.role==='admin'?'badge-green':a.role==='accounts'?'badge-teal':'badge-blue'}">${a.role.toUpperCase()}</span></td>
-      <td>${a.created_at.slice(0,10)}</td>
+      <td><span class="badge ${a.role==='admin'?'badge-green':a.role==='accounts'?'badge-teal':'badge-blue'}">${a.role.charAt(0).toUpperCase() + a.role.slice(1)}</span></td>
+      <td>${fmtDateShort(a.created_at)}</td>
       <td style="text-align:right">
-        <button class="btn btn-ghost btn-sm" onclick="resetPw(${a.id})">Reset PW</button>
+        <button class="btn btn-ghost btn-sm" onclick="resetPw(${a.id})">Reset password</button>
         <button class="btn btn-danger btn-sm" onclick="deleteAdmin(${a.id})">Remove</button>
       </td>`;
     tbody.appendChild(tr);
   });
 
-  // Append roles + recent sign-ins section (remove old one if present)
+  // What each kind of account can do (redrawn each time the list loads)
   const oldExtra = document.getElementById('adminExtraSection');
   if (oldExtra) oldExtra.remove();
-
-  const signinRows = admins.map(a => {
-    const initials = (a.username || '?').slice(0, 2).toUpperCase();
-    return `
-      <div style="display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--border)">
-        <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--positive);flex-shrink:0"></span>
-        <div style="width:28px;height:28px;border-radius:7px;background:var(--accent-soft);border:1px solid var(--accent-line);color:var(--accent);font:700 10px/1 var(--font-mono);display:grid;place-items:center;flex-shrink:0">${initials}</div>
-        <div style="flex:1;min-width:0">
-          <div style="font:600 12.5px/1 var(--font-mono);color:var(--text)">${esc(a.username)}</div>
-          <div style="font:400 10.5px/1 var(--font-mono);color:var(--muted);margin-top:3px">${a.created_at.slice(0,10)}</div>
-        </div>
-        <span class="badge ${a.role==='admin'?'badge-green':'badge-blue'}" style="font-size:0.65rem">${a.role.toUpperCase()}</span>
-      </div>`;
-  }).join('');
-
+  const role = (cls, name, line, detail) => `
+    <div class="role-item">
+      <span class="badge ${cls}">${name}</span>
+      <div><strong>${line}</strong><span>${detail}</span></div>
+    </div>`;
   const extraSection = document.createElement('div');
   extraSection.id = 'adminExtraSection';
   extraSection.innerHTML = `
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px">
-      <div class="card" style="margin-bottom:0">
-        <div class="card-header">
-          <span class="card-title">Roles</span>
-        </div>
-        <div style="padding:16px">
-          <div style="margin-bottom:14px">
-            <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
-              <span class="badge badge-green">ADMIN</span>
-              <span style="font:600 12.5px/1 var(--font-sans);color:var(--text)">Full access</span>
-            </div>
-            <div style="font:400 11.5px/1.5 var(--font-mono);color:var(--muted)">Manage admins, delete records, terminate employees, all exports.</div>
-          </div>
-          <div>
-            <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
-              <span class="badge badge-blue">MANAGER</span>
-              <span style="font:600 12.5px/1 var(--font-sans);color:var(--text)">Day-to-day</span>
-            </div>
-            <div style="font:400 11.5px/1.5 var(--font-mono);color:var(--muted)">Add records, log payments, edit employees · no admin or termination.</div>
-          </div>
-        </div>
-      </div>
-      <div class="card" style="margin-bottom:0">
-        <div class="card-header">
-          <span class="card-title">Recent sign-ins</span>
-          <span style="font:600 10px/1 var(--font-mono);color:var(--muted);text-transform:uppercase;letter-spacing:0.6px">Last 7 days</span>
-        </div>
-        <div id="adminSignins">${signinRows || '<div style="padding:16px;color:var(--muted);font-size:0.85rem">No accounts yet.</div>'}</div>
+    <div class="card role-card">
+      <div class="card-header"><span class="card-title">What each role can do</span></div>
+      <div class="role-list">
+        ${role('badge-green', 'Admin', 'Everything', 'Salaries, staff records, spending, companies and who can sign in.')}
+        ${role('badge-blue', 'Manager', 'Day-to-day', 'Calendar, events, hotels, deals and expenses. No salaries or sign-ins.')}
+        ${role('badge-teal', 'Accounts', 'The money pages', 'Deals, portfolio, expenses, subscriptions and hotels. No staff records.')}
       </div>
     </div>`;
 
@@ -5058,11 +5044,11 @@ async function renderCalSummary(byDate, empFilter) {
 
   upcoming.innerHTML = `
     <div class="cal-upcoming-section">
-      <div class="cal-upcoming-head"><span class="cal-upcoming-icon">🏖</span> Upcoming Days Off</div>
+      <div class="cal-upcoming-head"><span class="cal-upcoming-icon">🏖</span> Upcoming days off</div>
       ${dayOffItems}
     </div>
     <div class="cal-upcoming-section">
-      <div class="cal-upcoming-head"><span class="cal-upcoming-icon">🔔</span> Upcoming Expenses</div>
+      <div class="cal-upcoming-head"><span class="cal-upcoming-icon">🔔</span> Upcoming expenses</div>
       ${remItems}
     </div>`;
 }
@@ -5111,7 +5097,7 @@ function renderDayOffRequestsBanner(pending) {
   banner.innerHTML =
     '<div class="card" style="margin-bottom:16px;border:1px solid var(--warning)">' +
       '<div class="card-header" style="background:var(--warning)22">' +
-        '<span class="card-title">Pending Day-Off Requests</span>' +
+        '<span class="card-title">Day off requests waiting</span>' +
         '<span style="font:700 11px/1 var(--font-mono);color:var(--muted)">' + pending.length + ' pending</span>' +
       '</div>' +
       '<div>' + rows + '</div>' +
@@ -5146,7 +5132,7 @@ function openDayModal(dateStr, entries, remindersToday = []) {
 
   if (remindersToday.length) {
     content += `<div style="margin-bottom:14px">
-      <div style="font-size:0.72rem;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:var(--warning);margin-bottom:8px">Expense Reminders</div>
+      <div style="font-size:0.72rem;font-weight:700;color:var(--warning);margin-bottom:8px">Expense reminders</div>
       ${remindersToday.map(r => `
         <div class="cal-reminder-entry">
           <span style="font-size:1.1rem;flex-shrink:0">${CAT_ICONS[r.category] || '📌'}</span>
@@ -5162,7 +5148,7 @@ function openDayModal(dateStr, entries, remindersToday = []) {
   _dayModalEntries = entries;
   const canEdit = ['admin', 'manager'].includes(currentUser.role);   // "Not deducted" itself only reaches an admin
   if (entries.length) {
-    content += `<div style="font-size:0.72rem;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:var(--muted);margin-bottom:8px">Days Off</div>`;
+    content += `<div style="font-size:0.72rem;font-weight:700;color:var(--muted);margin-bottom:8px">Days off</div>`;
     content += entries.map((r, i) => {
       const label = parseFloat(r.is_day_off) === 1 ? 'Full Day' : 'Half Day';
       const cls   = parseFloat(r.is_day_off) === 1 ? 'chip-full' : 'chip-half';
@@ -5214,12 +5200,12 @@ function openRecordModalForDate(dateStr) {
   document.getElementById('recNotes').value = '';
   document.getElementById('recFields').style.display = 'none';
   document.getElementById('recNoDeductRow').style.display = '';
-  document.getElementById('recordModalTitle').textContent = 'Book Day Off – ' + dateStr;
+  document.getElementById('recordModalTitle').textContent = 'Book a day off – ' + dateStr;
 
   // Show employee selector and populate it
   const empRow = document.getElementById('recEmpRow');
   const empSel = document.getElementById('recEmpSelect');
-  empSel.innerHTML = '<option value="">-- Select Employee --</option>';
+  empSel.innerHTML = '<option value="">Choose a person</option>';
   employees.forEach(e => {
     const opt = document.createElement('option');
     opt.value = e.id; opt.textContent = e.name;
@@ -5442,7 +5428,7 @@ function renderUpcomingWidget(upcoming) {
   widget.id = 'upcomingWidget';
   widget.className = 'dashboard-widget';
   widget.innerHTML = `
-    <div class="dashboard-widget-header">Upcoming Reminders (next 7 days)</div>
+    <div class="dashboard-widget-header">Reminders in the next 7 days</div>
     <div class="dashboard-widget-body">
       ${upcoming.map(r => `
         <div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--border)">
@@ -5737,7 +5723,7 @@ async function saveHotelNotes(id) {
 
 function openHotelModal(id) {
   const r = id ? hotelData.find(x => x.id === id) : null;
-  document.getElementById('hotelModalTitle').textContent = r ? 'Edit Hotel Expense' : 'Add Hotel Expense';
+  document.getElementById('hotelModalTitle').textContent = r ? 'Edit hotel event' : 'Add hotel event';
   document.getElementById('hotelEditId').value = r ? r.id : '';
   document.getElementById('hotelEventName').value  = r ? r.event_name : '';
   document.getElementById('hotelHotelName').value  = r ? (r.hotel || '') : '';
@@ -6163,20 +6149,20 @@ function renderExpSummary() {
   const cards = Object.entries(byCur).map(([cur, s]) => `
     <div class="hotel-fin-card">
       <div class="hotel-fin-currency">${cur}</div>
-      <div class="hotel-fin-row"><span class="hotel-fin-lbl">Vatable Expenses</span><span class="hotel-fin-val">${expCurSymbol(cur)}${fmtN(s.vat)}</span></div>
-      <div class="hotel-fin-row"><span class="hotel-fin-lbl">of which VAT</span><span class="hotel-fin-val hotel-fin-green">${expCurSymbol(cur)}${fmtN(s.vatPortion)}</span></div>
-      <div class="hotel-fin-row hotel-fin-total-row"><span class="hotel-fin-lbl">Total Expenses</span><span class="hotel-fin-val hotel-fin-blue">${expCurSymbol(cur)}${fmtN(s.total)}</span></div>
+      <div class="hotel-fin-row"><span class="hotel-fin-lbl">Vatable expenses</span><span class="hotel-fin-val">${expCurSymbol(cur)}${fmtN(s.vat)}</span></div>
+      <div class="hotel-fin-row"><span class="hotel-fin-lbl">Of which VAT</span><span class="hotel-fin-val hotel-fin-green">${expCurSymbol(cur)}${fmtN(s.vatPortion)}</span></div>
+      <div class="hotel-fin-row hotel-fin-total-row"><span class="hotel-fin-lbl">Total expenses</span><span class="hotel-fin-val hotel-fin-blue">${expCurSymbol(cur)}${fmtN(s.total)}</span></div>
     </div>`).join('');
   const qLabel = _expQuarter !== 'all' ? ` · ${_expQuarter}` : '';
   const vLabel = _expVat !== 'all' ? ` · ${_expVat === 'vat' ? 'VAT' : 'Non-VAT'}` : '';
   document.getElementById('expSummary').innerHTML = `
     <div class="hotel-fin-strip">
-      ${cards || '<div class="hotel-fin-card"><div class="hotel-fin-currency">TOTALS${qLabel}${vLabel}</div><div class="hotel-fin-row"><span class="hotel-fin-lbl">No expenses in this filter</span></div></div>'}
+      ${cards || `<div class="hotel-fin-card"><div class="hotel-fin-currency">Totals${qLabel}${vLabel}</div><div class="hotel-fin-row"><span class="hotel-fin-lbl">Nothing logged for this filter yet</span></div></div>`}
       <div class="hotel-fin-card hotel-fin-card--status">
-        <div class="hotel-fin-currency">STATUS${qLabel}${vLabel}</div>
-        <div class="hotel-fin-row"><span class="hotel-fin-lbl">Line Items</span><span class="hotel-fin-val">${rows.length}</span></div>
-        <div class="hotel-fin-row"><span class="hotel-fin-lbl">With Receipt</span><span class="hotel-fin-val hotel-fin-green">${rows.filter(r=>r.has_receipt).length}</span></div>
-        <div class="hotel-fin-row hotel-fin-total-row"><span class="hotel-fin-lbl">Missing Receipt</span><span class="hotel-fin-val hotel-fin-red">${rows.filter(r=>!r.has_receipt).length}</span></div>
+        <div class="hotel-fin-currency">Receipts${qLabel}${vLabel}</div>
+        <div class="hotel-fin-row"><span class="hotel-fin-lbl">Line items</span><span class="hotel-fin-val">${rows.length}</span></div>
+        <div class="hotel-fin-row"><span class="hotel-fin-lbl">With receipt</span><span class="hotel-fin-val hotel-fin-green">${rows.filter(r=>r.has_receipt).length}</span></div>
+        <div class="hotel-fin-row hotel-fin-total-row"><span class="hotel-fin-lbl">Missing receipt</span><span class="hotel-fin-val hotel-fin-red">${rows.filter(r=>!r.has_receipt).length}</span></div>
       </div>
     </div>`;
 }
@@ -6210,7 +6196,7 @@ function renderExpTable() {
 function expVatToggle() {
   const isVat = document.getElementById('expVatStatus').value === 'vat';
   document.getElementById('expVatAmountRow').classList.toggle('hidden', !isVat);
-  document.getElementById('expAmountLbl').textContent = isVat ? 'Total Amount (inc VAT)' : 'Amount';
+  document.getElementById('expAmountLbl').textContent = isVat ? 'Total amount (inc VAT)' : 'Amount';
   if (!isVat) document.getElementById('expVatAmount').value = '';
 }
 
@@ -6223,8 +6209,8 @@ function openExpModal(id, mode) {
   document.getElementById('expModalTitle').textContent = isPending
     ? (r ? 'Edit Invoice to Pay' : 'Add Invoice to Pay')
     : (r ? 'Edit Expense' : 'Add Expense');
-  document.getElementById('expDateLbl').textContent = isPending ? 'Due Date *' : 'Date *';
-  document.getElementById('expReceiptLbl').textContent = isPending ? 'Invoice File' : 'Receipt';
+  document.getElementById('expDateLbl').textContent = isPending ? 'Due date *' : 'Date *';
+  document.getElementById('expReceiptLbl').textContent = isPending ? 'Invoice file' : 'Receipt';
   document.getElementById('expEditId').value = r ? r.id : '';
   document.getElementById('expDate').value = r
     ? ((isPending ? r.due_date : r.expense_date) || r.expense_date || '').slice(0,10)
@@ -6366,20 +6352,12 @@ function renderSubTotals() {
   const active = activeOnly ? filtered.filter(s => s.active) : filtered;
   const perMonth = active.reduce((a, s) => a + subToGBPPerMonth(s), 0);
   const perYear = active.reduce((a, s) => a + subToGBPPerYear(s), 0);
+  const tile = (label, value, sub) => `<div class="deal-stat-card"><div class="deal-stat-label">${label}</div><div class="deal-stat-value">${value}</div><div class="deal-stat-sub">${sub}</div></div>`;
   document.getElementById('subTotals').innerHTML = `
-    <div style="display:flex;gap:14px;flex-wrap:wrap">
-      <div class="dash-mini-card dash-mini--indigo" style="flex:1;min-width:160px">
-        <div class="dash-mini-label">Total / Month (GBP)</div>
-        <div class="dash-mini-value">£${fmt(perMonth)}</div>
-      </div>
-      <div class="dash-mini-card dash-mini--green" style="flex:1;min-width:160px">
-        <div class="dash-mini-label">Total / Year (GBP)</div>
-        <div class="dash-mini-value">£${fmt(perYear)}</div>
-      </div>
-      <div class="dash-mini-card" style="flex:1;min-width:160px">
-        <div class="dash-mini-label">Active Subscriptions</div>
-        <div class="dash-mini-value">${active.length}</div>
-      </div>
+    <div class="deal-stat-cards hotel-stat-cards">
+      ${tile('Cost a month', '£' + fmt(perMonth), 'In pounds, all currencies added up')}
+      ${tile('Cost a year', '£' + fmt(perYear), 'If nothing changes')}
+      ${tile(activeOnly ? 'Active subscriptions' : 'Subscriptions', active.length, _subCycleFilter === 'all' ? 'All billing cycles' : 'In this filter')}
     </div>`;
 }
 
@@ -6452,7 +6430,7 @@ function renderSubTable() {
 
 function openSubModal(id) {
   document.getElementById('subEditId').value = id || '';
-  document.getElementById('subModalTitle').textContent = id ? 'Edit Subscription' : 'Add Subscription';
+  document.getElementById('subModalTitle').textContent = id ? 'Edit subscription' : 'Add subscription';
   if (id) {
     const s = subsData.find(x => x.id === id);
     if (!s) return;
@@ -6747,7 +6725,7 @@ function renderPortfolioGrid() {
       `<span style="flex:1"></span>` +
       `<button class="btn btn-ghost btn-sm" onclick="togglePortfolioProgramme()">${_portShowProgramme ? 'Hide' : 'Show'} 2027 programme</button>` +
       `<button class="btn btn-ghost btn-sm" onclick="openPortTeamModal(null)">+ New team</button>` +
-      `<button class="btn btn-primary btn-sm" onclick="openPortfolioModal()">+ Add Event</button>` +
+      `<button class="btn btn-primary btn-sm" onclick="openPortfolioModal()">+ Add event</button>` +
     `</div>`;
 
   const programmeHtml = _portShowProgramme ? renderProgrammePanel() : renderProgrammeNotice();
@@ -7086,7 +7064,7 @@ async function savePortTeam() {
   _portTeams = _portTeams.filter(t => t.key !== saved.key && t.key !== portGroupKey(oldName)).concat(saved);
   closeModal('portTeamModal');
   if (body.create) {
-    showToast(`Team ${saved.name} created. Add events to it from Add Event.`, 'success');
+    showToast(`Team ${saved.name} created. Add events to it from Add event.`, 'success');
   } else if (saved.renamed_from) {
     portfolioData.forEach(e => { if (portGroupKey(e.producer) === portGroupKey(oldName)) e.producer = saved.name; });
     showToast(`Team saved · events moved to ${saved.name}`, 'success');
@@ -7348,7 +7326,7 @@ async function pfToggleEventDeals(btn, eventId) {
         <span class="pf-st-prog pf-st-status" data-l="Status"><span class="db-tag ${paid >= amt && amt > 0 ? 'is-ok' : paid > 0 ? 'is-warn' : ''}">${paid >= amt && amt > 0 ? 'Paid' : paid > 0 ? 'Part paid' : 'Awaiting payment'}</span></span>
       </div>`;
     }).join('') : '<div class="pf-st-dmsg">No deals on this event yet.</div>') +
-      `<div class="pf-st-dmsg"><button type="button" class="pf-st-link" onclick="viewEventDeals(${eventId}, ${esc(JSON.stringify(ev.name || ''))})">Open in Deal Tracker →</button></div>`;
+      `<div class="pf-st-dmsg"><button type="button" class="pf-st-link" onclick="viewEventDeals(${eventId}, ${esc(JSON.stringify(ev.name || ''))})">Open in Deals →</button></div>`;
   } catch { box.innerHTML = '<div class="pf-st-dmsg">Could not load the deals.</div>'; }
 }
 
@@ -7740,7 +7718,7 @@ function portDateChanged() {
 
 function openPortfolioModal(id, presetProducer) {
   document.getElementById('portEditId').value = id || '';
-  document.getElementById('portfolioModalTitle').textContent = id ? 'Edit Event' : 'Add Event';
+  document.getElementById('portfolioModalTitle').textContent = id ? 'Edit event' : 'Add event';
   const producerSel = document.getElementById('portProducer');
   const ev = id ? portfolioData.find(x => x.id === id) : null;
   if (id && !ev) return;
@@ -7876,7 +7854,7 @@ async function loadDeals() {
       const evtMap = {};
       dealsData.forEach(d => (d.events||[]).forEach(ev => { if (ev.event_id) evtMap[ev.event_id] = ev.event_name; }));
       const current = evtSel.value;
-      evtSel.innerHTML = '<option value="">All Events</option>' +
+      evtSel.innerHTML = '<option value="">All events</option>' +
         Object.entries(evtMap).map(([id,name]) => `<option value="${id}"${String(id)===current?'selected':''}>${esc(name)}</option>`).join('');
     }
     const invData = await invRes.json();
@@ -8068,7 +8046,7 @@ function renderDealsTable() {
   if (byEl) {
     const currentBy = byEl.value;
     const allInitials = [...new Set(dealsData.map(d => (d.initials||'').toUpperCase()).filter(Boolean))].sort();
-    byEl.innerHTML = '<option value="">All Reps</option>' +
+    byEl.innerHTML = '<option value="">All reps</option>' +
       allInitials.map(i => `<option value="${esc(i)}"${i === currentBy ? ' selected' : ''}>${esc(i)}</option>`).join('');
   }
 
@@ -8374,7 +8352,7 @@ function openDealInvoicePanel(dealId) {
       : "Upload the countersigned copy once it comes back";
     return `<div id="dealInvSlot${n}" style="border:1px solid ${name ? 'rgba(95,211,150,0.35)' : 'var(--border)'};background:${name ? 'var(--positive-soft)' : 'transparent'};border-radius:10px;padding:14px 16px">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
-        <div style="font:700 12px/1 var(--font-mono);text-transform:uppercase;letter-spacing:0.5px;color:var(--muted)">${label}</div>
+        <div style="font:700 12px/1 var(--font-mono);color:var(--muted)">${label}</div>
         ${name ? '<span style="font:700 10px/1.6 var(--font-mono);color:var(--positive);background:rgba(95,211,150,0.18);padding:2px 8px;border-radius:20px">✓ ON FILE</span>' : ''}
       </div>
       ${name
@@ -8650,9 +8628,12 @@ async function initEmployeePortal(user) {
     const pageEl = document.getElementById('page-' + page);
     if (pageEl) pageEl.classList.add('active');
     document.querySelectorAll('[data-page="' + page + '"]').forEach(n => n.classList.add('active'));
-    const empTitles = { dashboard: 'Dashboard', calendar: 'Calendar', portfolio: 'Portfolio', eventkit: 'Event Kit', mydeals: 'My Deals', profile: 'My Profile', payslips: 'Payslips', directory: 'Team' };
+    const empTitles = { dashboard: 'Dashboard', calendar: 'Calendar', portfolio: 'Portfolio', eventkit: 'Event kit', mydeals: 'My deals', profile: 'My profile', payslips: 'Payslips', directory: 'Team' };
+    const empSubs = { calendar: 'Your days off and the team\u2019s', portfolio: 'The events you are working on', eventkit: 'What to pack and send for each event', mydeals: 'Deals you have brought in', profile: 'Your details and pay', payslips: 'Your payslips, month by month', directory: 'Everyone on the team' };
     const titleEl = document.getElementById('pageTitle');
     if (titleEl) titleEl.textContent = empTitles[page] || page;
+    const subEl = document.getElementById('pageSub');
+    if (subEl) subEl.textContent = empSubs[page] || '';
     if (page === 'dashboard')  loadEmployeeDashboard(user);
     if (page === 'calendar')   loadEmployeeCalendar();
     if (page === 'portfolio')  loadEmployeePortfolio();
@@ -8735,7 +8716,7 @@ function openEmpNotificationsModal(notifs) {
           unreadDot +
           '<div style="flex:1">' +
             '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">' +
-              '<span style="font:700 11px/1 var(--font-mono);text-transform:uppercase;color:' + color + '">' + icon + ' ' + n.type + '</span>' +
+              '<span style="font:700 11px/1 var(--font-mono);color:' + color + '">' + icon + ' ' + n.type + '</span>' +
               '<span style="font:500 10px/1 var(--font-mono);color:var(--muted)">' + d + '</span>' +
             '</div>' +
             '<div style="font:500 13px/1.5 var(--font-sans);color:var(--text)">' + esc(n.message) + '</div>' +
@@ -8860,7 +8841,7 @@ async function loadEmployeeDashboard(user) {
       const bonusesHtml = bonuses.length
         ? '<div style="padding:16px 20px;border-top:1px solid var(--border)">' +
             '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">' +
-              '<span style="font:600 10px/1 var(--font-mono);text-transform:uppercase;letter-spacing:1px;color:var(--muted)">🎁 Bonuses (' + bonuses.length + ')</span>' +
+              '<span style="font:600 10px/1 var(--font-mono);color:var(--muted)">🎁 Bonuses (' + bonuses.length + ')</span>' +
               '<span style="font:700 12px/1 var(--font-mono);color:var(--positive)">+' + sSym + totalBonuses.toLocaleString('en-GB',{minimumFractionDigits:2}) + '</span>' +
             '</div>' +
             bonuses.map(b => '<div style="display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--border);font:500 12px/1 var(--font-mono);color:var(--muted)">' +
@@ -8879,7 +8860,7 @@ async function loadEmployeeDashboard(user) {
       const deductionsHtml = totalDeds > 0
         ? '<div style="padding:16px 20px;border-top:1px solid var(--border)">' +
             '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">' +
-              '<span style="font:600 10px/1 var(--font-mono);text-transform:uppercase;letter-spacing:1px;color:var(--muted)">Deductions</span>' +
+              '<span style="font:600 10px/1 var(--font-mono);color:var(--muted)">Deductions</span>' +
               '<span style="font:700 12px/1 var(--font-mono);color:var(--negative)">−' + sSym + totalDeds.toLocaleString('en-GB',{minimumFractionDigits:2}) + '</span>' +
             '</div>' +
             officeDeds.map(d => '<div style="display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--border);font:500 12px/1 var(--font-mono);color:var(--muted)">' +
@@ -8927,13 +8908,13 @@ async function loadEmployeeDashboard(user) {
           // Stat row
           '<div class="emp-pay-stats" style="display:flex;border-bottom:1px solid var(--border)">' +
             '<div style="flex:1;padding:16px 20px;border-right:1px solid var(--border)">' +
-              '<div style="font:600 9px/1 var(--font-mono);text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin-bottom:8px">' + monthlyLbl + '</div>' +
+              '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:8px">' + monthlyLbl + '</div>' +
               '<div style="font:700 22px/1 var(--font-mono);color:var(--text)">' + sSym + monthlyVal.toLocaleString('en-GB',{maximumFractionDigits:0}) + '</div>' +
               '<div style="font:500 10px/1 var(--font-mono);color:var(--muted);margin-top:6px">' + monthlySub + '</div>' +
             '</div>' +
             (showFM
               ? '<div style="flex:1;padding:16px 20px;border-right:1px solid var(--border);background:rgba(251,191,36,0.05)">' +
-                  '<div style="font:600 9px/1 var(--font-mono);text-transform:uppercase;letter-spacing:1px;color:#f59e0b;margin-bottom:8px">1st Month Due</div>' +
+                  '<div style="font:600 9px/1 var(--font-mono);color:#f59e0b;margin-bottom:8px">1st month due</div>' +
                   '<div style="font:700 22px/1 var(--font-mono);color:#f59e0b">' + sSym + Math.round(sugFirstMonthNet).toLocaleString('en-GB') + '</div>' +
                   '<div style="font:500 10px/1 var(--font-mono);color:var(--muted);margin-top:6px">' + fmMeta2.daysWorked + ' of ' + fmMeta2.daysTotal + ' days · ' + fmMeta2.monthName + '</div>' +
                 '</div>'
@@ -8954,12 +8935,12 @@ async function loadEmployeeDashboard(user) {
               const remSub   = done2 ? 'fully settled' : 'left this year';
               const remColor = done2 ? 'var(--positive)' : left2 === 0 ? 'var(--muted)' : outColor;
               return '<div style="flex:1;padding:16px 20px;border-left:1px solid var(--border)">' +
-                  '<div style="font:600 9px/1 var(--font-mono);text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin-bottom:8px">Last Payment</div>' +
+                  '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:8px">Last payment</div>' +
                   '<div style="font:700 22px/1 var(--font-mono);color:' + (lastPay2 ? 'var(--positive)' : 'var(--muted)') + '">' + lp2Amt + '</div>' +
                   '<div style="font:500 10px/1 var(--font-mono);color:var(--muted);margin-top:6px">' + lp2Date + '</div>' +
                 '</div>' +
                 '<div style="flex:1;padding:16px 20px;border-left:1px solid var(--border)">' +
-                  '<div style="font:600 9px/1 var(--font-mono);text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin-bottom:8px">Remaining</div>' +
+                  '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:8px">Remaining</div>' +
                   '<div style="font:700 22px/1 var(--font-mono);color:' + remColor + '">' + remAmt + '</div>' +
                   '<div style="font:500 10px/1 var(--font-mono);color:var(--muted);margin-top:6px">' + remSub + '</div>' +
               '</div>';
@@ -8968,17 +8949,17 @@ async function loadEmployeeDashboard(user) {
           // PAYE breakdown (if applicable)
           (paye ? '<div class="emp-paye-grid" style="padding:16px 20px;border-bottom:1px solid var(--border);display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px">' +
               '<div style="text-align:center">' +
-                '<div style="font:600 9px/1 var(--font-mono);text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin-bottom:6px">Income Tax</div>' +
+                '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">Income tax</div>' +
                 '<div style="font:700 16px/1 var(--font-mono);color:var(--text)">' + sSym + paye.income_tax.toLocaleString('en-GB',{minimumFractionDigits:0}) + '</div>' +
                 '<div style="font:500 10px/1 var(--font-mono);color:var(--muted);margin-top:4px">per year</div>' +
               '</div>' +
               '<div style="text-align:center;border-left:1px solid var(--border);border-right:1px solid var(--border)">' +
-                '<div style="font:600 9px/1 var(--font-mono);text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin-bottom:6px">National Ins.</div>' +
+                '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">National Insurance</div>' +
                 '<div style="font:700 16px/1 var(--font-mono);color:var(--text)">' + sSym + paye.national_insurance.toLocaleString('en-GB',{minimumFractionDigits:0}) + '</div>' +
                 '<div style="font:500 10px/1 var(--font-mono);color:var(--muted);margin-top:4px">per year</div>' +
               '</div>' +
               '<div style="text-align:center">' +
-                '<div style="font:600 9px/1 var(--font-mono);text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin-bottom:6px">Take-home</div>' +
+                '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">Take-home</div>' +
                 '<div style="font:700 16px/1 var(--font-mono);color:var(--positive)">' + sSym + paye.net_annual.toLocaleString('en-GB',{minimumFractionDigits:0}) + '</div>' +
                 '<div style="font:500 10px/1 var(--font-mono);color:var(--muted);margin-top:4px">per year</div>' +
               '</div>' +
@@ -8986,7 +8967,7 @@ async function loadEmployeeDashboard(user) {
           : '') +
           // Payments list
           '<div style="padding:16px 20px">' +
-            '<div style="font:600 10px/1 var(--font-mono);text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin-bottom:12px">Payments (' + payments.length + ')</div>' +
+            '<div style="font:600 10px/1 var(--font-mono);color:var(--muted);margin-bottom:12px">Payments (' + payments.length + ')</div>' +
             paymentsHtml +
           '</div>' +
           bonusesHtml +
@@ -9007,7 +8988,7 @@ async function loadEmployeeDashboard(user) {
               '</div>' +
             '</div>' +
             (profile.start_date ? '<div style="font:500 11px/1 var(--font-mono);color:var(--muted);margin-bottom:16px">Since ' + fmtDateShort(profile.start_date) + '</div>' : '') +
-            '<div style="font:600 10px/1 var(--font-mono);text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin-bottom:8px">Days Off ' + (profile.year||new Date().getFullYear()) + '</div>' +
+            '<div style="font:600 10px/1 var(--font-mono);color:var(--muted);margin-bottom:8px">Days Off ' + (profile.year||new Date().getFullYear()) + '</div>' +
             '<div style="display:flex;justify-content:space-between;gap:10px;font:600 12px/1.4 var(--font-mono);color:var(--muted);margin-bottom:6px">' +
               '<span style="white-space:nowrap">' + daysUsed + ' used</span>' +
               (excessDays > 0
@@ -9028,7 +9009,7 @@ async function loadEmployeeDashboard(user) {
         '</div>' +
         // My Reminders card
         '<div class="card" id="empRemindersCard">' +
-          '<div class="card-header"><span class="card-title">My Reminders</span>' +
+          '<div class="card-header"><span class="card-title">My reminders</span>' +
             '<span style="font:700 11px/1 var(--font-mono);color:var(--muted)">' + ((window._empReminders||[]).filter(r=>!r.is_done).length||'') + (((window._empReminders||[]).filter(r=>!r.is_done).length) ? ' pending' : 'PERSONAL') + '</span>' +
           '</div>' +
           '<div style="padding:4px 18px 14px">' + remindersCardHtml() + '</div>' +
@@ -9074,7 +9055,7 @@ async function loadEmployeeProfile() {
       '</div>';
 
     el.innerHTML =
-      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">' +
+      '<div class="stack-on-phone" style="display:grid;grid-template-columns:1fr 1fr;gap:16px">' +
         // Details card
         '<div class="card" style="padding:24px">' +
           '<div style="display:flex;align-items:center;gap:16px;margin-bottom:20px">' +
@@ -9082,7 +9063,7 @@ async function loadEmployeeProfile() {
             '<div><div style="font:700 18px/1 var(--font-sans);color:var(--text)">' + esc(p.name || '') + '</div>' +
               '<div style="font:500 12px/1 var(--font-mono);color:var(--muted);margin-top:5px">' + esc([p.job_title, p.department].filter(Boolean).join(' · ')) + '</div></div>' +
           '</div>' +
-          '<div style="font:600 10px/1 var(--font-mono);text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin-bottom:6px">My Details</div>' +
+          '<div style="font:600 10px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">My details</div>' +
           detail('Email', p.email) +
           detail('Job title', p.job_title) +
           detail('Department', p.department) +
@@ -9923,15 +9904,14 @@ async function loadEmployeeDirectory() {
     el.innerHTML =
       '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px">' +
         '<div>' +
-          '<h2 style="font:700 20px/1 var(--font-sans);color:var(--text);margin:0">Team Directory</h2>' +
-          '<div style="font:500 12px/1 var(--font-mono);color:var(--muted);margin-top:4px">' + active.length + ' active team members · ' + depts.length + ' department' + (depts.length !== 1 ? 's' : '') + '</div>' +
+          '<div style="font:400 14px/1.4 var(--font-sans);color:var(--muted)">' + active.length + ' active team members · ' + depts.length + ' department' + (depts.length !== 1 ? 's' : '') + '</div>' +
         '</div>' +
       '</div>' +
       depts.map(dept => {
         const members = deptMap[dept];
         return '<div class="card" style="padding:20px 24px;margin-bottom:16px">' +
           '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px">' +
-            '<div style="font:700 13px/1 var(--font-sans);text-transform:uppercase;letter-spacing:.08em;color:var(--accent)">' + esc(dept) + '</div>' +
+            '<div style="font:700 13px/1 var(--font-sans);color:var(--accent)">' + esc(dept) + '</div>' +
             '<div style="font:600 11px/1 var(--font-mono);color:var(--muted)">' + members.length + ' member' + (members.length !== 1 ? 's' : '') + '</div>' +
           '</div>' +
           '<div>' + members.map(card).join('') + '</div>' +
@@ -10026,7 +10006,7 @@ function renderDealTracker() {
   const colH = ['Month','Company','Paid inc VAT','Deal','Tax/VAT','Invoice Date','Date Paid','Bank','Invoice Number','Notes','Sent','Signed','Init'];
   const headerCols =
     '<div style="width:36px;min-width:36px;border-right:1px solid var(--border);flex-shrink:0"></div>' +
-    colH.map((h,i) => '<div style="width:' + colW[i] + ';min-width:' + colW[i] + ';padding:8px 10px;font:700 10px/1 var(--font-mono);color:var(--muted);letter-spacing:.5px;text-transform:uppercase;border-right:1px solid var(--border);flex-shrink:0">' + h + '</div>').join('');
+    colH.map((h,i) => '<div style="width:' + colW[i] + ';min-width:' + colW[i] + ';padding:8px 10px;font:700 10px/1 var(--font-mono);color:var(--muted);border-right:1px solid var(--border);flex-shrink:0">' + h + '</div>').join('');
 
   const buildRows = list => list.map(r => {
     const effectiveColor = r.is_flagged ? 'yellow' : (r.row_color || 'none');
@@ -10072,30 +10052,30 @@ function renderDealTracker() {
       '<h2 style="font:700 20px/1 var(--font-sans);color:var(--text);flex:1">Deal Tracker</h2>' +
       '<button class="btn btn-ghost btn-sm" onclick="dealAutoColour()" title="Set green where paid, no colour where unpaid">Auto-colour rows</button>' +
       '<button class="btn btn-ghost btn-sm" onclick="accOpenDealImport()" style="gap:6px"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg> Import Excel / CSV</button>' +
-      '<button class="btn btn-primary btn-sm" onclick="accOpenDealModal(null)">+ Add Deal</button>' +
+      '<button class="btn btn-primary btn-sm" onclick="accOpenDealModal(null)">+ Add deal</button>' +
     '</div>' +
 
     // Summary cards
     '<div style="padding:16px 24px;display:flex;gap:12px;flex-wrap:wrap">' +
       '<div style="flex:1;min-width:140px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px 16px">' +
-        '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);letter-spacing:.5px;text-transform:uppercase;margin-bottom:6px">Total Paid</div>' +
+        '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">Total paid</div>' +
         '<div style="font:700 18px/1 var(--font-sans);color:var(--positive)">' + fmtTotal(totalPaid) + '</div>' +
       '</div>' +
       '<div style="flex:1;min-width:140px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px 16px">' +
-        '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);letter-spacing:.5px;text-transform:uppercase;margin-bottom:6px">Total Deal Value</div>' +
+        '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">Total deal value</div>' +
         '<div style="font:700 18px/1 var(--font-sans);color:var(--text)">' + fmtTotal(totalDeal) + '</div>' +
       '</div>' +
       '<div style="flex:1;min-width:140px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px 16px">' +
-        '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);letter-spacing:.5px;text-transform:uppercase;margin-bottom:6px">Tax / VAT</div>' +
+        '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">Tax / VAT</div>' +
         '<div style="font:700 18px/1 var(--font-sans);color:var(--text)">' + fmtTotal(totalVat) + '</div>' +
       '</div>' +
       '<div style="flex:1;min-width:140px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px 16px">' +
-        '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);letter-spacing:.5px;text-transform:uppercase;margin-bottom:6px">Remaining</div>' +
+        '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">Remaining</div>' +
         '<div style="font:700 18px/1 var(--font-sans);color:' + (remaining > 0 ? 'var(--negative)' : 'var(--positive)') + '">' + fmtTotal(remaining) + '</div>' +
       '</div>' +
       (_lastInvNum ? (
         '<div style="flex:1;min-width:180px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px 16px">' +
-          '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);letter-spacing:.5px;text-transform:uppercase;margin-bottom:6px">Last Invoice</div>' +
+          '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">Last invoice</div>' +
           '<div style="font:600 11px/1.3 var(--font-mono);color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + esc(_lastInvNum) + '">' + esc(_lastInvNum) + '</div>' +
           '<div style="font:500 10px/1 var(--font-mono);color:var(--primary);margin-top:8px">Next → ' + esc(_nextInvNum) + '</div>' +
         '</div>'
@@ -10165,23 +10145,23 @@ function renderDealTracker() {
               '<div style="width:200px;min-width:200px;border-right:1px solid var(--border);flex-shrink:0"></div>' +
               // Paid inc VAT
               '<div style="width:110px;min-width:110px;padding:8px 10px;border-right:1px solid var(--border);flex-shrink:0">' +
-                '<div style="font:600 8px/1 var(--font-mono);color:var(--muted);letter-spacing:.6px;text-transform:uppercase;margin-bottom:5px">Paid Amount</div>' +
+                '<div style="font:600 8px/1 var(--font-mono);color:var(--muted);margin-bottom:5px">Paid amount</div>' +
                 '<div style="font:800 12px/1 var(--font-mono);color:var(--text)">' + fmtTotal(totalPaid) + '</div>' +
               '</div>' +
               // Deal Amount
               '<div style="width:110px;min-width:110px;padding:8px 10px;border-right:1px solid var(--border);flex-shrink:0">' +
-                '<div style="font:600 8px/1 var(--font-mono);color:var(--muted);letter-spacing:.6px;text-transform:uppercase;margin-bottom:5px">Deal Amount</div>' +
+                '<div style="font:600 8px/1 var(--font-mono);color:var(--muted);margin-bottom:5px">Deal amount</div>' +
                 '<div style="font:800 12px/1 var(--font-mono);color:var(--text)">' + fmtTotal(totalDeal) + '</div>' +
               '</div>' +
               // VAT
               '<div style="width:90px;min-width:90px;padding:8px 10px;border-right:1px solid var(--border);flex-shrink:0">' +
-                '<div style="font:600 8px/1 var(--font-mono);color:var(--muted);letter-spacing:.6px;text-transform:uppercase;margin-bottom:5px">VAT Amount</div>' +
+                '<div style="font:600 8px/1 var(--font-mono);color:var(--muted);margin-bottom:5px">VAT amount</div>' +
                 '<div style="font:800 12px/1 var(--font-mono);color:var(--text)">' + fmtTotal(totalVat) + '</div>' +
               '</div>' +
               // Remaining spans the rest
               '<div style="flex:1;padding:8px 16px;display:flex;align-items:center">' +
                 '<div>' +
-                  '<div style="font:600 8px/1 var(--font-mono);color:var(--muted);letter-spacing:.6px;text-transform:uppercase;margin-bottom:5px">Remaining</div>' +
+                  '<div style="font:600 8px/1 var(--font-mono);color:var(--muted);margin-bottom:5px">Remaining</div>' +
                   '<div style="font:800 15px/1 var(--font-mono);color:' + (remaining>0?'var(--negative)':'var(--positive)') + '">' + fmtTotal(remaining) + '</div>' +
                 '</div>' +
               '</div>' +
@@ -10197,7 +10177,7 @@ function renderDealTracker() {
         '<details>' +
           '<summary style="cursor:pointer;list-style:none;display:flex;align-items:center;gap:10px;padding:12px 16px;border:1px solid var(--border);border-radius:10px;background:var(--surface);font:600 13px/1 var(--font-sans);color:var(--muted);user-select:none">' +
             '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>' +
-            '<span style="flex:1">Cancelled Deals</span>' +
+            '<span style="flex:1">Cancelled deals</span>' +
             '<span style="font:700 11px/1 var(--font-mono);background:rgba(239,68,68,0.12);color:var(--negative);padding:3px 8px;border-radius:20px">' + cancelled.length + '</span>' +
           '</summary>' +
           '<div style="margin-top:8px;border:1px solid var(--border);border-radius:10px;overflow:hidden">' +
@@ -10260,8 +10240,8 @@ function accOpenDealModal(id) {
 
   const colorOpts = [
     { val:'green',  label:'Green — Paid' },
-    { val:'orange', label:'Orange — Partial / Incomplete' },
-    { val:'red',    label:'Red — Overdue / Problem' },
+    { val:'orange', label:'Orange — partial / incomplete' },
+    { val:'red',    label:'Red — overdue / problem' },
     { val:'none',   label:'No colour' },
   ];
   const colorSel = colorOpts.map(o => '<option value="' + o.val + '"' + (v('row_color')===o.val||(!v('row_color')&&o.val==='green')?' selected':'') + '>' + o.label + '</option>').join('');
@@ -10273,7 +10253,7 @@ function accOpenDealModal(id) {
     '<div class="modal-overlay active" id="accDealModal" onclick="if(event.target===this)accCloseDealModal()">' +
     '<div class="modal" style="max-width:680px;width:95vw">' +
     '<div class="modal-header">' +
-      '<h2>' + (deal ? 'Edit Deal' : 'Add Deal') + '</h2>' +
+      '<h2>' + (deal ? 'Edit deal' : 'Add deal') + '</h2>' +
       '<button class="modal-close" onclick="accCloseDealModal()">✕</button>' +
     '</div>' +
     '<div style="padding:20px;display:grid;grid-template-columns:1fr 1fr;gap:14px">' +
@@ -10282,11 +10262,11 @@ function accOpenDealModal(id) {
         '<input id="dlCompany" class="form-control" value="' + esc(v('company')) + '" placeholder="Company name">' +
       '</div>' +
       '<div class="form-group">' +
-        '<label class="form-label">Month Label</label>' +
+        '<label class="form-label">Month label</label>' +
         '<input id="dlMonth" class="form-control" value="' + esc(v('month_label')) + '" placeholder="e.g. 26-Jan">' +
       '</div>' +
       '<div class="form-group">' +
-        '<label class="form-label">Row Colour</label>' +
+        '<label class="form-label">Row colour</label>' +
         '<select id="dlColor" class="form-control">' + colorSel + '</select>' +
       '</div>' +
       '<div class="form-group">' +
@@ -10294,7 +10274,7 @@ function accOpenDealModal(id) {
         '<select id="dlStatus" class="form-control">' + statusSel + '</select>' +
       '</div>' +
       '<div class="form-group">' +
-        '<label class="form-label">Deal Amount (£)</label>' +
+        '<label class="form-label">Deal amount (£)</label>' +
         '<input id="dlDeal" class="form-control" type="number" step="0.01" value="' + esc(v('deal_amount')) + '" placeholder="0.00">' +
       '</div>' +
       '<div class="form-group">' +
@@ -10306,11 +10286,11 @@ function accOpenDealModal(id) {
         '<input id="dlVat" class="form-control" type="number" step="0.01" value="' + esc(v('tax_vat')) + '" placeholder="0.00">' +
       '</div>' +
       '<div class="form-group">' +
-        '<label class="form-label">Invoice Date</label>' +
+        '<label class="form-label">Invoice date</label>' +
         '<input id="dlInvDate" class="form-control" type="date" value="' + esc(fmtDateInput(v('date_invoice_issued'))) + '">' +
       '</div>' +
       '<div class="form-group">' +
-        '<label class="form-label">Date Paid</label>' +
+        '<label class="form-label">Date paid</label>' +
         '<input id="dlPaidDate" class="form-control" type="date" value="' + esc(fmtDateInput(v('date_paid'))) + '">' +
       '</div>' +
       '<div class="form-group">' +
@@ -10318,15 +10298,15 @@ function accOpenDealModal(id) {
         '<input id="dlBank" class="form-control" value="' + esc(v('bank')) + '" placeholder="HSBC / Stripe / etc.">' +
       '</div>' +
       '<div class="form-group">' +
-        '<label class="form-label">Invoice Number</label>' +
+        '<label class="form-label">Invoice number</label>' +
         '<input id="dlInvNum" class="form-control" value="' + esc(v('invoice_number')) + '" placeholder="LPGPCONNECTCOMLTD…">' +
       '</div>' +
       '<div class="form-group">' +
-        '<label class="form-label">Invoice &amp; Agreement Sent</label>' +
+        '<label class="form-label">Invoice &amp; agreement sent</label>' +
         '<select id="dlSent" class="form-control">' + sentOpts + '</select>' +
       '</div>' +
       '<div class="form-group">' +
-        '<label class="form-label">Signature Received</label>' +
+        '<label class="form-label">Signature received</label>' +
         '<select id="dlSig" class="form-control">' + sigOpts + '</select>' +
       '</div>' +
       '<div class="form-group">' +
@@ -10531,7 +10511,7 @@ async function openInvoiceModal(dealId, event) {
     '<div class="modal" style="max-width:520px;width:95vw">' +
     '<div class="modal-header">' +
       '<div>' +
-        '<h2 style="margin:0">Invoice Documents</h2>' +
+        '<h2 style="margin:0">Invoice documents</h2>' +
         (deal && deal.invoice_number ? '<div style="font:500 11px/1 var(--font-mono);color:var(--muted);margin-top:4px">' + esc(deal.invoice_number) + '</div>' : '') +
       '</div>' +
       '<button class="modal-close" onclick="closeInvoiceModal()">✕</button>' +
@@ -10539,7 +10519,7 @@ async function openInvoiceModal(dealId, event) {
     '<div style="padding:20px">' +
       '<div id="invoiceDocList"><div style="text-align:center;padding:20px;color:var(--muted);font:500 12px/1 var(--font-mono)">Loading…</div></div>' +
       '<div style="margin-top:18px;padding-top:18px;border-top:1px solid var(--border)">' +
-        '<div style="font:600 11px/1 var(--font-mono);color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:10px">Upload</div>' +
+        '<div style="font:600 11px/1 var(--font-mono);color:var(--muted);margin-bottom:10px">Upload</div>' +
         '<div style="display:flex;gap:10px;flex-wrap:wrap">' +
           '<label style="flex:1;min-width:140px;display:flex;align-items:center;justify-content:center;gap:8px;padding:12px;border:2px dashed var(--border);border-radius:8px;cursor:pointer;font:600 12px/1 var(--font-sans);color:var(--text);transition:border-color .2s" onmouseenter="this.style.borderColor=\'var(--primary)\'" onmouseleave="this.style.borderColor=\'\'">' +
             '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>' +
@@ -10941,7 +10921,7 @@ async function openDealModal(id, defaultStage) {
   _dealPackageMode = false;
   _dealPackages = {};
   document.getElementById('dealEditId').value = id || '';
-  document.getElementById('dealModalTitle').textContent = id ? 'Edit Deal' : 'Add Deal';
+  document.getElementById('dealModalTitle').textContent = id ? 'Edit deal' : 'Add deal';
   document.querySelector('#dealModal .modal').classList.toggle('deal-modal-editing', !!id);
   document.getElementById('dealInv1Preview').textContent = '';
   document.getElementById('dealInv2Preview').textContent = '';
@@ -10954,7 +10934,7 @@ async function openDealModal(id, defaultStage) {
   document.getElementById('dealPackageLabel').value = '';
   document.getElementById('dealPackageDetails').value = '';
   const pkgBtn = document.getElementById('dealPackageToggleBtn');
-  if (pkgBtn) { pkgBtn.textContent = 'Custom Package Split'; pkgBtn.classList.remove('active'); }
+  if (pkgBtn) { pkgBtn.textContent = 'Custom package split'; pkgBtn.classList.remove('active'); }
 
   // Load events into checkbox picker
   let _evs = [];
@@ -11385,7 +11365,7 @@ function toggleDealPackageMode() {
       if (details && !_dealPackages[evId].details) _dealPackages[evId].details = details;
       if ((_dealPackages[evId].amount == null || _dealPackages[evId].amount === '') && share > 0) _dealPackages[evId].amount = share;
     });
-    btn.textContent = 'Use Even Split';
+    btn.textContent = 'Use even split';
     btn.classList.add('active');
     rows.classList.remove('hidden');
     preview.classList.add('hidden');
@@ -11397,7 +11377,7 @@ function toggleDealPackageMode() {
     if (labels.length === 1) singleInput.value = labels[0];
     const detailSets = [...new Set(Object.values(_dealPackages).map(p => (p.details || '').trim()).filter(Boolean))];
     if (detailSets.length === 1) document.getElementById('dealPackageDetails').value = detailSets[0];
-    btn.textContent = 'Custom Package Split';
+    btn.textContent = 'Custom package split';
     btn.classList.remove('active');
     rows.classList.add('hidden');
     preview.classList.remove('hidden');
@@ -11632,7 +11612,7 @@ function previewDealImport(input) {
       <div style="max-height:160px;overflow-y:auto;border:1px solid var(--border);border-radius:8px;font-size:0.75rem">
         <table style="width:100%"><thead><tr style="background:var(--bg-2)">
           <th style="padding:4px 8px">Company</th><th style="padding:4px 8px">Amount</th>
-          <th style="padding:4px 8px">Invoice #</th><th style="padding:4px 8px">Invoice Date</th><th style="padding:4px 8px">By</th>
+          <th style="padding:4px 8px">Invoice #</th><th style="padding:4px 8px">Invoice date</th><th style="padding:4px 8px">By</th>
         </tr></thead><tbody>
           ${_importRows.slice(0,20).map(r=>`<tr>
             <td style="padding:3px 8px">${esc(r.company||'')}</td>
@@ -11834,27 +11814,27 @@ function renderPortfolioPage() {
     <div style="padding:24px">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px">
         <div>
-          <h2 style="font:700 20px/1 var(--font-sans);color:var(--text);margin:0">My Portfolio</h2>
+          <h2 style="font:700 20px/1 var(--font-sans);color:var(--text);margin:0">My portfolio</h2>
           <div style="font:500 11px/1 var(--font-mono);color:var(--muted);margin-top:6px">${_portfolioEvents.length} event${_portfolioEvents.length!==1?'s':''} total</div>
         </div>
-        <button class="btn btn-primary" onclick="openAddPortfolioEvent()">+ Add Event</button>
+        <button class="btn btn-primary" onclick="openAddPortfolioEvent()">+ Add event</button>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px">${yearTabs}</div>
-      ${allCards || `<div style="text-align:center;padding:40px 20px;color:var(--muted);font:500 12px/1.6 var(--font-mono)">No events in ${_portfolioYear}.<br>Click <strong>+ Add Event</strong> to log one.</div>`}
+      ${allCards || `<div style="text-align:center;padding:40px 20px;color:var(--muted);font:500 12px/1.6 var(--font-mono)">No events in ${_portfolioYear}.<br>Click <strong>+ Add event</strong> to log one.</div>`}
     </div>
     <!-- Add Event Modal -->
     <div id="portfolioModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:1000;align-items:center;justify-content:center">
       <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:16px;padding:28px;width:100%;max-width:440px;margin:16px">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px">
-          <h3 style="font:700 16px/1 var(--font-sans);color:var(--text);margin:0">Add Portfolio Event</h3>
+          <h3 style="font:700 16px/1 var(--font-sans);color:var(--text);margin:0">Add portfolio event</h3>
           <button onclick="closePortfolioModal()" style="background:none;border:none;color:var(--muted);font-size:18px;cursor:pointer;padding:0">✕</button>
         </div>
         <div class="form-group" style="margin-bottom:14px">
-          <label class="form-label">Event Name *</label>
+          <label class="form-label">Event name *</label>
           <input id="pfEventName" class="form-control" type="text" placeholder="e.g. CFO NYC 2026">
         </div>
         <div class="form-group" style="margin-bottom:14px">
-          <label class="form-label">Event Date</label>
+          <label class="form-label">Event date</label>
           <input id="pfEventDate" class="form-control" type="date">
         </div>
         <div class="form-group" style="margin-bottom:20px">
@@ -11863,7 +11843,7 @@ function renderPortfolioPage() {
         </div>
         <div style="display:flex;gap:10px;justify-content:flex-end">
           <button class="btn btn-ghost" onclick="closePortfolioModal()">Cancel</button>
-          <button class="btn btn-primary" onclick="saveEmpPortfolioEvent()">Save Event</button>
+          <button class="btn btn-primary" onclick="saveEmpPortfolioEvent()">Save event</button>
         </div>
       </div>
     </div>`;
@@ -11924,8 +11904,8 @@ async function loadEmployeeCalendar() {
     if (!page) return;
     page.innerHTML =
       '<div class="page-head">' +
-        '<div><h1>My Calendar</h1><div class="sub">// Your days off &amp; team bookings</div></div>' +
-        '<button class="btn btn-primary" onclick="openEmpDayOffModal()">+ Request Day Off</button>' +
+        '<div class="page-head-note">Click a date to ask for it off, or drag across several.</div>' +
+        '<button class="btn btn-primary" onclick="openEmpDayOffModal()">+ Request a day off</button>' +
       '</div>' +
       '<div id="empCalContainer"></div>';
     container = document.getElementById('empCalContainer');
@@ -11938,7 +11918,7 @@ async function loadEmployeeCalendar() {
     m.id = 'empDayOffModal';
     m.innerHTML =
       '<div class="modal" style="max-width:460px">' +
-        '<div class="modal-header"><span class="modal-title" id="empReqTitle">Request Time Off</span>' +
+        '<div class="modal-header"><span class="modal-title" id="empReqTitle">Request time off</span>' +
           '<button class="modal-close" onclick="closeModal(\'empDayOffModal\')">×</button></div>' +
         '<div style="padding:20px;display:flex;flex-direction:column;gap:14px">' +
           '<div class="form-row" style="display:flex;gap:10px">' +
@@ -11949,7 +11929,7 @@ async function loadEmployeeCalendar() {
             '<select id="empDayOffType" onchange="empRequestPreview()"><option value="1">Full days</option><option value="0.5">Half days</option></select></div>' +
           '<div id="empReqPreview" class="hr-preview"></div>' +
           '<div class="form-group"><label>Reason <span style="color:var(--muted);font-weight:400">(required)</span></label><textarea id="empDayOffReason" class="form-control" rows="3" placeholder="e.g. Annual leave, medical appointment…"></textarea></div>' +
-          '<button class="btn btn-primary" id="empReqSubmit" style="width:100%" onclick="submitEmpDayOff()">Submit Request</button>' +
+          '<button class="btn btn-primary" id="empReqSubmit" style="width:100%" onclick="submitEmpDayOff()">Submit request</button>' +
         '</div>' +
       '</div>';
     m.addEventListener('click', function(e) { if (e.target === m) closeModal('empDayOffModal'); });
@@ -12008,9 +11988,9 @@ async function loadEmployeeCalendar() {
     let startDow = firstDay.getDay();
     startDow = startDow === 0 ? 6 : startDow - 1;
 
-    let gridHtml = '<div style="display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-bottom:8px">';
+    let gridHtml = '<div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin-bottom:8px">';
     DAYS.forEach(day => { gridHtml += '<div style="text-align:center;font:700 11px/1 var(--font-mono);color:var(--text-2);padding:6px 0;letter-spacing:.5px">' + day + '</div>'; });
-    gridHtml += '</div><div style="display:grid;grid-template-columns:repeat(7,1fr);gap:6px">';
+    gridHtml += '</div><div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px">';
 
     for (let i = 0; i < startDow; i++) gridHtml += '<div></div>';
 
@@ -12104,14 +12084,14 @@ async function loadEmployeeCalendar() {
         '<div style="flex:1;text-align:center;font:700 16px/1 var(--font-sans);color:var(--text)">' + MONTHS_FULL[empCalMonth-1] + ' ' + empCalYear + '</div>' +
         '<button class="btn btn-ghost" onclick="empCalNext()">Next ›</button>' +
       '</div>' +
-      '<div style="display:grid;grid-template-columns:3fr 2fr;gap:16px">' +
+      '<div class="stack-on-phone" style="display:grid;grid-template-columns:3fr 2fr;gap:16px">' +
         '<div class="card">' +
-          '<div class="card-header"><span class="card-title">Team Calendar</span>' +
+          '<div class="card-header"><span class="card-title">Team calendar</span>' +
             '<span style="font:700 11px/1 var(--font-mono);color:var(--muted)">' + myRequests.length + ' request' + (myRequests.length!==1?'s':'') + ' this month</span></div>' +
           '<div style="padding:16px">' + gridHtml + '</div>' +
           '<div style="padding:0 16px 12px;font:500 11px/1 var(--font-mono);color:var(--muted)">Click a date for details, or click-and-drag across multiple dates to request them all at once</div>' +
         '</div>' +
-        '<div class="card"><div class="card-header"><span class="card-title">What\'s Coming Up</span><span style="font:700 11px/1 var(--font-mono);color:var(--muted)">NEXT 60D</span></div>' +
+        '<div class="card"><div class="card-header"><span class="card-title">What\'s coming up</span><span style="font:400 12.5px/1 var(--font-sans);color:var(--muted)">Next 60 days</span></div>' +
           '<div style="padding:4px 16px 12px">' + (remHtml || '<div style="color:var(--muted);font-size:0.82rem;padding:12px 0">No upcoming team events or days off</div>') + '</div>' +
         '</div>' +
       '</div>' + requestsCard;
@@ -12175,14 +12155,14 @@ function empDayClick(dateStr) {
   // Actions
   let actions = '';
   if (!isPast && !rec && !nonWorking) {
-    actions = `<button class="btn btn-primary" style="width:100%;margin-top:4px" onclick="closeEmpDayModal();openEmpDayOffModalDate('${dateStr}')">+ Request Day Off</button>`;
+    actions = `<button class="btn btn-primary" style="width:100%;margin-top:4px" onclick="closeEmpDayModal();openEmpDayOffModalDate('${dateStr}')">+ Request a day off</button>`;
   } else if (status === 'pending' && grp && grp.can_edit) {
     actions = `<div style="display:flex;gap:8px;margin-top:4px">` +
       `<button class="btn btn-ghost" style="flex:1" onclick="closeEmpDayModal();editEmpRequest('${grp.key}')">Edit request</button>` +
       `<button class="btn btn-danger" style="flex:1" onclick="closeEmpDayModal();cancelEmpRequest('${grp.key}')">Cancel request</button></div>` +
       (grp.dates.length > 1 ? `<div style="font:500 11px/1.4 var(--font-sans);color:var(--muted);margin-top:8px">This is part of a request for ${grp.dates.length} days (${grp.dates[0]} → ${grp.dates[grp.dates.length - 1]}).</div>` : '');
   } else if (status === 'pending') {
-    actions = `<button class="btn btn-danger" style="width:100%;margin-top:4px" onclick="closeEmpDayModal();cancelEmpDayOff('${dateStr}')">Cancel My Request</button>`;
+    actions = `<button class="btn btn-danger" style="width:100%;margin-top:4px" onclick="closeEmpDayModal();cancelEmpDayOff('${dateStr}')">Cancel my request</button>`;
   }
 
   if (!rec && !team.length && !nonWorking) {
@@ -12227,10 +12207,10 @@ function showEmpDeclineReason(reason) {
   modal.className = 'modal-overlay';
   modal.innerHTML =
     '<div class="modal" style="max-width:360px">' +
-      '<div class="modal-header"><span class="modal-title" style="color:var(--negative)">✕ Request Declined</span>' +
+      '<div class="modal-header"><span class="modal-title" style="color:var(--negative)">✕ Request declined</span>' +
         '<button class="modal-close" onclick="document.getElementById(\'empDeclineReasonModal\').remove()">×</button></div>' +
       '<div style="padding:20px">' +
-        '<div style="font:500 11px/1 var(--font-mono);color:var(--muted);margin-bottom:8px;text-transform:uppercase;letter-spacing:1px">Reason</div>' +
+        '<div style="font:500 11px/1 var(--font-mono);color:var(--muted);margin-bottom:8px;">Reason</div>' +
         '<div style="font:500 14px/1.5 var(--font-sans);color:var(--text)">' + esc(reason) + '</div>' +
       '</div>' +
       '<div style="padding:0 20px 16px">' +
@@ -12259,8 +12239,8 @@ async function empBankHolidays(year) {
 
 function empOpenRequestModal(start, end, opts = {}) {
   _empReqEditKey = opts.key || null;
-  document.getElementById('empReqTitle').textContent = opts.key ? 'Edit Request' : 'Request Time Off';
-  document.getElementById('empReqSubmit').textContent = opts.key ? 'Save Changes' : 'Submit Request';
+  document.getElementById('empReqTitle').textContent = opts.key ? 'Edit request' : 'Request time off';
+  document.getElementById('empReqSubmit').textContent = opts.key ? 'Save changes' : 'Submit request';
   document.getElementById('empDayOffDate').value = start;
   document.getElementById('empDayOffEndDate').value = end || start;
   document.getElementById('empDayOffType').value = String(opts.type || 1);
@@ -12384,7 +12364,7 @@ function empRequestsCard(groups) {
         (g.can_cancel ? '<button class="btn btn-ghost btn-sm hr-cancel" onclick="cancelEmpRequest(\'' + g.key + '\')">Cancel</button>' : '') +
       '</div></div>';
   }).join('');
-  return '<div class="card" style="margin-top:16px"><div class="card-header"><span class="card-title">My Requests</span>' +
+  return '<div class="card" style="margin-top:16px"><div class="card-header"><span class="card-title">My requests</span>' +
     '<span style="font:700 11px/1 var(--font-mono);color:var(--muted)">' + groups.length + ' total</span></div>' +
     '<div style="padding:4px 16px 12px">' + (rows || '<div style="color:var(--muted);font-size:0.85rem;padding:14px 0">You have not requested any time off yet. Click a date, or drag across several, to start.</div>') + '</div></div>';
 }
@@ -12580,9 +12560,9 @@ const loadEmployeeKitPage = loadEventKitPage;
 function ekRender() {
   const root = document.getElementById('ekRoot');
   if (!_ek.events.length) {
-    root.innerHTML = `<div class="ek-blank">${_ek.office
-      ? 'No events yet. Add events on the Portfolio page and they appear here.'
-      : 'You are not on any event team yet. When the office adds you to an event, its kit appears here.'}</div>`;
+    root.innerHTML = _ek.office
+      ? `<div class="empty-state"><div class="empty-title">No events yet</div><div class="empty-hint">Events are added on the Portfolio page. Each one gets its kit here.</div><button class="btn btn-primary btn-sm" onclick="navigate('portfolio')">Go to Portfolio</button></div>`
+      : `<div class="empty-state"><div class="empty-title">You are not on an event team yet</div><div class="empty-hint">When the office adds you to an event, its kit appears here.</div></div>`;
     return;
   }
   root.innerHTML = `<div class="ek-layout">
@@ -13575,7 +13555,7 @@ function igPaidChanged() {
   document.getElementById('igPaidBox').classList.toggle('is-on', on);
   if (on && !document.getElementById('igPaidDate').value) document.getElementById('igPaidDate').value = today();
   const btn = document.getElementById('igGenerateBtn');
-  if (btn && !btn.disabled) btn.textContent = on ? 'Generate paid copy' : 'Generate & Download';
+  if (btn && !btn.disabled) btn.textContent = on ? 'Generate paid copy' : 'Generate and download';
 }
 
 // "2026-10-12" → "12/10/2026", the date style the invoice uses.

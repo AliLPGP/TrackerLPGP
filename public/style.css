@@ -8755,3 +8755,140 @@ div.pay-kpi:hover { border-color: var(--border); box-shadow: var(--shadow-card);
   :root .pay-run { grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 18px; }
   .pay-run-amount { font-size: 28px; }
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   Platform polish: one look on every page (the dashboard keeps its own).
+   Plain sentence-case labels, the same toolbars, tiles, tables and empty states.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* The page name, with one plain line under it saying what the page is for */
+.page-sub { margin-top: 3px; font: 400 13.5px/1.4 var(--font-sans); color: var(--muted); }
+.page-sub:empty { display: none; }
+@media (max-width: 768px) { .page-sub { display: none; } }
+
+/* Labels: readable sentence case instead of small tracked capitals */
+:root .page:not(#page-dashboard) :is(.hotel-fin-currency, .sp-eyebrow, .pf-eyebrow, .sal-ov-eyebrow, .co-group, .pf-group-name, .pa-head, .pf-st-head,
+  .cal-sum-section-title, .pb-title, .pb-section-title, .salary-annual-label, .salary-stat-label, .salary-net-remaining-label, .soc-title, .soc-hero-label,
+  .sr-section-title, .ri-title, .ri-donut-label, .ri-metric-label, .ri-expiry-title, .ri-evt-section-title, .ri-evt-stat-label, .sc-paye-lbl,
+  .sc-breakdown-title, .sub-inactive-tag, .port-sum-label, .psb-lbl, .pec-stat-lbl, .sal-summary-tbl th, .pf-prog-table thead th, .deduction-box h3,
+  .section-title, .stat-label, .sal-ov-chip, .cal-chip, .dss-label, .pf-prog-unlink, .es-last-pay-date),
+:root .modal :is(.section-title, .stat-label, .deal-modal-sec-label, .deduction-box h3, .ri-title, .pb-title, .pb-section-title) {
+  text-transform: none; letter-spacing: 0; font-family: var(--font-sans);
+}
+:root .page:not(#page-dashboard) :is(.hotel-fin-currency, .sp-eyebrow, .pf-eyebrow, .sal-ov-eyebrow, .ri-title, .ri-expiry-title, .section-title, .soc-title,
+  .sr-section-title, .cal-sum-section-title, .pb-title, .pb-section-title, .sc-breakdown-title, .deduction-box h3) {
+  font-size: 13px; font-weight: 600; line-height: 1.3; color: var(--text-2);
+}
+:root .page:not(#page-dashboard) :is(.stat-label, .salary-stat-label, .salary-annual-label, .soc-hero-label, .ri-metric-label, .ri-donut-label,
+  .ri-evt-section-title, .ri-evt-stat-label, .port-sum-label, .psb-lbl, .pec-stat-lbl, .sc-paye-lbl, .dss-label) {
+  font-size: 12.5px; font-weight: 500; line-height: 1.3; color: var(--muted);
+}
+:root .badge { text-transform: none; }
+
+/* Toolbars: one flat row above the page, never a boxed strip */
+:root .filter-bar {
+  display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap;
+  background: none; border: 0; border-radius: 0; box-shadow: none; padding: 0; margin: 0 0 16px;
+}
+:root .deal-filter-card { gap: 10px; margin-bottom: 12px; }
+:root .deal-filter-actions { margin-bottom: 16px; }
+:root :is(.filter-bar, .deal-filter-card, .cal-controls) :is(select, input[type="search"], input[type="text"], input[type="date"], input[type="month"]),
+:root .deal-search-input, :root .deal-select, :root .deal-range-input {
+  height: 38px; padding: 0 12px !important; border-radius: 10px !important; border: 1px solid var(--border-bright) !important;
+  background-color: var(--surface) !important; color: var(--text); font: 400 13.5px/1 var(--font-sans) !important; outline: none;
+}
+:root :is(.filter-bar, .deal-filter-card, .cal-controls) :is(select, input):focus,
+:root .deal-search-input:focus, :root .deal-select:focus, :root .deal-range-input:focus {
+  border-color: var(--accent) !important; box-shadow: 0 0 0 3px var(--accent-soft);
+}
+:root .filter-bar .form-group label { margin-bottom: 6px; font: 500 12.5px/1.2 var(--font-sans); color: var(--muted); }
+:root :is(.filter-bar, .deal-filter-card, .emp-head-actions, .cal-controls) > .btn,
+:root .filter-bar > div > .btn { height: 38px; padding: 0 15px; border-radius: 10px; font: 500 13.5px/1 var(--font-sans); }
+:root .deal-q-sep { height: 22px; margin: 0 2px; background: var(--border); }
+
+/* Choosing one of a few: the same grouped buttons everywhere, the choice shown in the accent colour */
+:root .deal-q-filters, :root .emp-seg {
+  display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: 11px;
+  background: var(--surface-2); border: 1px solid var(--border);
+}
+:root .deal-q-btn, :root .emp-seg button {
+  height: 30px; padding: 0 12px; border: 0 !important; border-radius: 8px; background: none;
+  font: 500 13px/1 var(--font-sans); color: var(--muted); white-space: nowrap; cursor: pointer; box-shadow: none;
+}
+:root .deal-q-btn:hover, :root .emp-seg button:hover { color: var(--text); background: var(--surface-3); }
+:root .deal-q-btn.active, :root .emp-seg button.active,
+[data-theme="dark"] .emp-seg button.active { background: var(--accent); color: #fff !important; box-shadow: none; }
+:root .deal-q-add { color: var(--dim) !important; }
+
+/* Tiles: what it is, the figure, one line of context */
+:root .page:not(#page-dashboard) .deal-stat-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin-bottom: 16px; }
+:root .page:not(#page-dashboard) .deal-stat-card { display: flex; flex-direction: column; gap: 6px; padding: 16px 18px; border-radius: 14px; }
+
+/* Cards with a title row: the count sits quietly beside the title, actions on the right */
+.page-count { margin-left: 10px; font: 400 13px/1.3 var(--font-sans); color: var(--muted); }
+.card-actions { margin-left: auto; display: inline-flex; gap: 8px; }
+:root .page:not(#page-dashboard) .card-header { display: flex; align-items: center; gap: 8px; }
+:root .page:not(#page-dashboard) .card-header > .card-title { margin-right: auto; }
+:root #page-admins .card-header > .card-title { margin-right: 0; }
+
+/* Nothing here yet: say so, and say what to do next */
+:root .empty-state {
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  padding: 44px 20px; text-align: center; color: var(--muted);
+}
+:root .empty-state.hidden { display: none; }
+:root .empty-state .icon { display: none; }
+:root .empty-state .empty-title, :root .empty-state > div:first-child { font: 600 15px/1.35 var(--font-sans); color: var(--text); }
+:root .empty-state .empty-hint, :root .empty-state > div + div { max-width: 420px; font: 400 13.5px/1.5 var(--font-sans); color: var(--muted); }
+:root .empty-state .btn { margin-top: 10px; }
+
+/* Admin: what each role can do */
+.role-card { margin-top: 16px; }
+.role-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0; }
+.role-item { display: flex; align-items: flex-start; gap: 12px; padding: 16px 20px; }
+.role-item + .role-item { border-left: 1px solid var(--line, var(--border)); }
+.role-item .badge { flex: none; margin-top: 1px; }
+.role-item strong { display: block; font: 600 13.5px/1.3 var(--font-sans); color: var(--text); }
+.role-item span:not(.badge) { display: block; margin-top: 3px; font: 400 13px/1.45 var(--font-sans); color: var(--muted); }
+@media (max-width: 800px) { .role-item + .role-item { border-left: 0; border-top: 1px solid var(--line, var(--border)); } }
+
+/* The menu: every page on one line on an ordinary laptop */
+@media (min-width: 769px) and (max-width: 1560px) {
+  .sidebar .nav-item { padding: 6px 10px !important; }
+  .sidebar .nav-section-label { margin: 0 6px !important; }
+}
+@media (min-width: 769px) and (max-width: 1280px) {
+  .sidebar .nav-item { padding: 6px 7px !important; font-size: 12.5px; }
+  .sidebar .nav-section-label { margin: 0 3px !important; }
+}
+
+/* Admin: the count sits beside the title */
+:root #page-admins .card-header { justify-content: flex-start; }
+:root .deal-hint { margin: 10px 2px 0; font: 400 12.5px/1.4 var(--font-sans); color: var(--muted); }
+:root .page#page-admins .card-header > .card-title { margin-right: 0; }
+
+/* Tiles are the same frosted panel as cards, in both themes */
+:root .page:not(#page-dashboard) .deal-stat-card {
+  background: var(--glass); border: 1px solid var(--glass-line);
+  box-shadow: inset 0 1px 0 var(--glass-shine), 0 10px 30px -18px rgba(0, 0, 0, 0.5);
+}
+
+/* Phone: toolbars line up on the left, nothing is cut off, and the bottom bar is readable */
+@media (max-width: 768px) {
+  :root .filter-bar, :root .deal-filter-card { align-items: stretch; }
+  :root .filter-bar > *, :root .deal-filter-card > * { margin-left: 0 !important; }
+  :root .deal-q-sep { display: none; }
+  :root .deal-q-filters, :root .emp-seg { align-self: flex-start; max-width: 100%; }
+  :root .filter-bar > .btn-primary, :root .deal-filter-card > .btn-primary { width: 100%; justify-content: center; }
+  :root .page:not(#page-dashboard) .deal-stat-cards { grid-template-columns: 1fr 1fr; gap: 10px; }
+  :root .page:not(#page-dashboard) .deal-stat-card:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  :root .cal-controls { flex-wrap: wrap; }
+  :root .cal-controls select { flex: 1 1 100%; }
+  :root .bottom-nav { background: color-mix(in srgb, var(--bg) 92%, transparent) !important; }
+  :root .bottom-nav-label { text-transform: none; letter-spacing: 0; font: 500 11px/1.2 var(--font-sans); }
+  .role-item { padding: 14px 16px; }
+}
+.page-head-note { align-self: center; font: 400 14px/1.4 var(--font-sans); color: var(--muted); }
+:root .page-head { align-items: center; margin-bottom: 16px; }
+/* Side-by-side panels become one column on a phone */
+@media (max-width: 768px) { .stack-on-phone { grid-template-columns: 1fr !important; } }
