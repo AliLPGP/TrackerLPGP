@@ -153,6 +153,10 @@
         <div id="pageSub" class="page-sub"></div>
       </div>
       <div class="topbar-right">
+        <button type="button" class="qs-btn" id="qsBtn" onclick="qsOpen()" aria-label="Quick search" title="Search pages, people and things to do">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <span class="qs-btn-text">Search</span><kbd id="qsBtnKeys">Ctrl K</kbd>
+        </button>
         <div class="topbar-date">
           <span class="topbar-pulse"></span>
           <span id="todayDate"></span>
@@ -333,7 +337,7 @@
           <div class="form-group"><label>To</label><input type="date" id="repTo"></div>
           <div class="form-group" style="min-width:160px">
             <label>Person</label>
-            <select id="repEmp"><option value="">Everyone</option></select>
+            <select id="repEmp" data-search="person"><option value="">Everyone</option></select>
           </div>
           <div style="display:flex;gap:8px;margin-top:auto">
             <button class="btn btn-primary" onclick="loadReport()">Generate</button>
@@ -356,11 +360,12 @@
             </div>
           </div>
           <div class="cal-controls">
-            <select id="calEmpFilter" onchange="loadCalendar()">
+            <select id="calEmpFilter" data-search="person" aria-label="Show one person" onchange="loadCalendar()">
               <option value="">Everyone</option>
             </select>
             <button class="btn btn-ghost btn-sm" onclick="openBankHolidaysModal()">Bank holidays</button>
-            <button class="btn btn-primary btn-sm" onclick="openCalReminderModal()">+ Reminder</button>
+            <button class="btn btn-ghost btn-sm" onclick="openCalReminderModal()">+ Reminder</button>
+            <button class="btn btn-primary btn-sm" onclick="openTimeOff({ employeeId: document.getElementById('calEmpFilter').value })">+ Book time off</button>
           </div>
         </div>
 
@@ -368,7 +373,8 @@
           <span><i class="cal-key cal-key--full"></i>Day off</span>
           <span><i class="cal-key cal-key--half"></i>Half day off</span>
           <span><i class="cal-key cal-key--rem"></i>Reminder</span>
-          <span class="cal-legend-hint">Click a day to view or book</span>
+          <span><i class="cal-key cal-key--bh"></i>Bank holiday</span>
+          <span class="cal-legend-hint"><span class="hint-mouse">Click a day to open it. Drag across days to book time off.</span><span class="hint-touch">Tap a day to open it. Press and hold, then drag, to book time off.</span></span>
         </div>
 
         <!-- Calendar grid -->
@@ -600,7 +606,7 @@
     <select id="dealByFilter" class="deal-select" onchange="renderDealsTable()">
       <option value="">All reps</option>
     </select>
-    <select id="dealEventFilter" class="deal-select" onchange="setDealEvent(this.value)">
+    <select id="dealEventFilter" class="deal-select" data-search aria-label="Event" onchange="setDealEvent(this.value)">
       <option value="">All events</option>
     </select>
     <button class="btn btn-ghost" onclick="selectAllDeals()">Select all</button>
@@ -719,7 +725,7 @@
     <input type="hidden" id="recEmpId">
     <div id="recEmpRow" class="form-group hidden" style="margin-bottom:16px">
       <label>Employee</label>
-      <select id="recEmpSelect" onchange="document.getElementById('recEmpId').value=this.value;updatePreview()">
+      <select id="recEmpSelect" data-search="person" onchange="document.getElementById('recEmpId').value=this.value;updatePreview()">
         <option value="">Choose a person</option>
       </select>
     </div>
@@ -1182,7 +1188,7 @@
     <div id="dayModalContent" style="margin-bottom:20px"></div>
     <div style="display:flex;gap:10px;justify-content:flex-end">
       <button class="btn btn-ghost" onclick="closeModal('dayModal')">Close</button>
-      <button class="btn btn-primary" id="dayModalBookBtn">+ Book day off</button>
+      <button class="btn btn-primary" id="dayModalBookBtn">+ Book time off</button>
     </div>
   </div>
 </div>
@@ -1625,22 +1631,22 @@
       <div class="pt-grid">
         <div class="form-group">
           <label for="portTeam_producer_sel">Producer</label>
-          <select id="portTeam_producer_sel" onchange="portTeamPick('producer')"></select>
+          <select id="portTeam_producer_sel" data-search="person" onchange="portTeamPick('producer')"></select>
           <input type="text" id="portTeam_producer" class="pt-other hidden" maxlength="80" placeholder="Their name" oninput="portTeamAutoName()">
         </div>
         <div class="form-group">
           <label for="portTeam_co_producer_sel">Co-producer</label>
-          <select id="portTeam_co_producer_sel" onchange="portTeamPick('co_producer')"></select>
+          <select id="portTeam_co_producer_sel" data-search="person" onchange="portTeamPick('co_producer')"></select>
           <input type="text" id="portTeam_co_producer" class="pt-other hidden" maxlength="80" placeholder="Their name" oninput="portTeamAutoName()">
         </div>
         <div class="form-group">
           <label for="portTeam_sales_sel">Sales</label>
-          <select id="portTeam_sales_sel" onchange="portTeamPick('sales')"></select>
+          <select id="portTeam_sales_sel" data-search="person" onchange="portTeamPick('sales')"></select>
           <input type="text" id="portTeam_sales" class="pt-other hidden" maxlength="80" placeholder="Their name" oninput="portTeamAutoName()">
         </div>
         <div class="form-group">
           <label for="portTeam_delegates_sel">Delegates</label>
-          <select id="portTeam_delegates_sel" onchange="portTeamPick('delegates')"></select>
+          <select id="portTeam_delegates_sel" data-search="person" onchange="portTeamPick('delegates')"></select>
           <input type="text" id="portTeam_delegates" class="pt-other hidden" maxlength="80" placeholder="Their name" oninput="portTeamAutoName()">
         </div>
       </div>
@@ -1753,7 +1759,7 @@
           </div>
           <div class="dm-field">
             <label for="dealSoldBy">Sold by</label>
-            <select id="dealSoldBy" onchange="dealSoldByChanged()"><option value="">Not set</option></select>
+            <select id="dealSoldBy" data-search="person" onchange="dealSoldByChanged()"><option value="">Not set</option></select>
           </div>
           <div class="dm-field">
             <label for="dealInitials">Rep</label>

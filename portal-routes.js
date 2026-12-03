@@ -198,6 +198,123 @@ function createPortalRouter({ q, requireAuth, requireAdmin, requireAdminOrManage
     return { year, allowed, used: usedN, pending, remaining: allowed - usedN - pending };
   }
 
+  // ═══ THE OFFICE BOOKS TIME OFF FOR SOMEONE ════════════════════════════════
+  // A run of days in one go (dragging across the calendar). Weekends and that person's
+  // bank holidays are left out, exactly as when staff ask for time off themselves.
+  const officeOnly = (req, res, next) => (req.user && req.user.role !== 'employee'
+    ? next() : res.status(403).json({ error: 'Not available in the staff portal' }));
+  const dayLabel = d => new Date(d + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+
+  router.get('/time-off/preview', requireAuth, officeOnly, async (req, res) => {
+    try {
+      const empId = parseInt(req.query.employee_id, 10);
+      const emp = Number.isInteger(empId) ? await getEmployee(empId) : null;
+      if (!emp) return res.status(404).json({ error: 'Choose a person' });
+      const plan = await planRequest(emp, { start: req.query.start, end: req.query.end, is_day_off: req.query.is_day_off });
+      if (plan.error) return res.status(400).json({ error: plan.error });
+      const { rows: already } = plan.working.length ? await q(
+        `SELECT record_date::TEXT AS d FROM daily_records
+         WHERE employee_id = ? AND is_day_off > 0 AND record_date BETWEEN ? AND ?`,
+        [emp.id, plan.working[0], plan.working[plan.working.length - 1]]) : { rows: [] };
+      const booked = new Set(already.map(r => r.d));
+      const allowance = await allowanceSummary(emp, Number(plan.start.slice(0, 4)));
+      res.json({
+        working_days: plan.working, skipped: plan.skipped, days: plan.working.length * plan.perDay,
+        already_off: plan.working.filter(d => booked.has(d)), allowance,
+      });
+    } catch (e) { fail(res, e); }
+  });
+
+  router.post('/time-off', requireAuth, officeOnly, async (req, res) => {
+    try {
+      const empId = parseInt(req.body.employee_id, 10);
+      const emp = Number.isInteger(empId) ? await getEmployee(empId) : null;
+      if (!emp) return res.status(400).json({ error: 'Choose a person' });
+      const plan = await planRequest(emp, req.body);
+      if (plan.error) return res.status(400).json({ error: plan.error });
+      if (!plan.working.length) return res.status(400).json({ error: 'There are no working days in those dates' });
+      if (plan.working.length > 120) return res.status(400).json({ error: 'That is more than 120 working days. Book it in shorter runs.' });
+      // Whether a day comes off their pay is the admin's call alone. Anyone else books an
+      // ordinary day off, and a day already on record keeps what the admin set.
+      const isAdmin = req.user.role === 'admin';
+      const noDeduct = isAdmin && req.body.no_deduction === true;
+      const notes = String(req.body.notes || '').trim().slice(0, 300);
+      // What was there before, so the booking can be undone exactly
+      const marks = plan.working.map(() => '?').join(', ');
+      const { rows: before } = await q(
+        `SELECT id, is_day_off, notes, no_deduction FROM daily_records
+         WHERE employee_id = ? AND record_date::TEXT IN (${marks})`, [emp.id, ...plan.working]);
+      const values = plan.working.map(() => '(?, ?, ?, ?, ?, ?)').join(', ');
+      const params = plan.working.flatMap(d => [emp.id, d, plan.perDay, notes, noDeduct, req.user.id || null]);
+      const { rows } = await q(
+        `INSERT INTO daily_records (employee_id, record_date, is_day_off, notes, no_deduction, created_by)
+         VALUES ${values}
+         ON CONFLICT (employee_id, record_date) DO UPDATE SET
+           is_day_off = EXCLUDED.is_day_off,
+           no_deduction = ${isAdmin ? 'EXCLUDED.no_deduction' : 'daily_records.no_deduction'},
+           notes = CASE WHEN EXCLUDED.notes <> '' THEN EXCLUDED.notes ELSE daily_records.notes END,
+           updated_at = NOW()
+         RETURNING id, record_date::TEXT AS d, (xmax = 0) AS created`, params);
+      // A request they had waiting for one of these days is now answered
+      const { rows: answered } = await q(
+        `UPDATE day_off_requests SET status = 'approved', reviewed_at = NOW(), reviewed_by = ?
+         WHERE employee_id = ? AND status = 'pending' AND request_date::TEXT IN (${marks}) RETURNING id`,
+        [req.user.username || 'office', emp.id, ...plan.working]);
+      const n = plan.working.length, first = plan.working[0], last = plan.working[n - 1];
+      const when = n === 1 ? dayLabel(first) : `${dayLabel(first)} to ${dayLabel(last)}`;
+      const { rows: note } = await q('INSERT INTO emp_notifications (employee_id, message, type) VALUES (?, ?, ?) RETURNING id',
+        [emp.id, `Time off booked for you: ${when} (${n * plan.perDay} day${n * plan.perDay === 1 ? '' : 's'}).`, 'approved']).catch(() => ({ rows: [] }));
+      const createdIds = rows.filter(r => r.created).map(r => r.id);
+      res.json({
+        name: emp.name, days: n * plan.perDay, working_days: plan.working, skipped: plan.skipped,
+        created_ids: createdIds,
+        changed: rows.filter(r => !r.created).map(r => r.d),
+        // Handed back to /time-off/undo if they change their mind straight away
+        undo: {
+          employee_id: emp.id, created_ids: createdIds,
+          restore: before.map(r => ({ id: r.id, is_day_off: parseFloat(r.is_day_off), notes: r.notes || '', no_deduction: r.no_deduction === true })),
+          request_ids: answered.map(r => r.id), notification_id: note[0] ? note[0].id : null,
+        },
+      });
+    } catch (e) { fail(res, e); }
+  });
+
+  // Undo a booking just made: the days it added go, the days it changed go back to how
+  // they were, a request it answered is waiting again, and the notice to them is removed.
+  // (only what was booked in the last few minutes: this is an undo, not a way to edit old days)
+  const JUST_NOW = col => `${col} > NOW() - INTERVAL '15 minutes'`;
+  router.post('/time-off/undo', requireAuth, officeOnly, async (req, res) => {
+    try {
+      const u = req.body || {};
+      const empId = parseInt(u.employee_id, 10);
+      if (!empId) return res.status(400).json({ error: 'Nothing to undo' });
+      const ids = list => (Array.isArray(list) ? list.map(Number).filter(Number.isInteger).slice(0, 400) : []);
+      const created = ids(u.created_ids), requests = ids(u.request_ids);
+      const restore = (Array.isArray(u.restore) ? u.restore : []).slice(0, 400)
+        .filter(r => r && Number.isInteger(Number(r.id)) && [0, 0.5, 1].includes(Number(r.is_day_off)));
+      if (created.length) {
+        await q(`DELETE FROM daily_records WHERE employee_id = ? AND is_day_off > 0 AND ${JUST_NOW('updated_at')}
+                 AND id IN (${created.map(() => '?').join(', ')})`, [empId, ...created]);
+      }
+      const isAdmin = req.user.role === 'admin';
+      for (const r of restore) {
+        // Whether a day comes off their pay stays the admin's call here too
+        await q(
+          `UPDATE daily_records SET is_day_off = ?, notes = ?, updated_at = NOW()${isAdmin ? ', no_deduction = ?' : ''}
+           WHERE id = ? AND employee_id = ? AND ${JUST_NOW('updated_at')}`,
+          [Number(r.is_day_off), String(r.notes || '').slice(0, 300), ...(isAdmin ? [r.no_deduction === true && Number(r.is_day_off) > 0] : []), Number(r.id), empId]);
+      }
+      if (requests.length) {
+        await q(`UPDATE day_off_requests SET status = 'pending', reviewed_at = NULL, reviewed_by = NULL
+                 WHERE employee_id = ? AND status = 'approved' AND ${JUST_NOW('reviewed_at')}
+                   AND id IN (${requests.map(() => '?').join(', ')})`, [empId, ...requests]);
+      }
+      const noteId = parseInt(u.notification_id, 10);
+      if (noteId) await q('DELETE FROM emp_notifications WHERE id = ? AND employee_id = ?', [noteId, empId]).catch(() => {});
+      res.json({ success: true, removed: created.length, restored: restore.length });
+    } catch (e) { fail(res, e); }
+  });
+
   router.get('/employee/holiday-preview', requireAuth, staffOnly, async (req, res) => {
     try {
       const emp = await getEmployee(req.user.employee_id);

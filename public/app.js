@@ -2301,12 +2301,16 @@ async function addBankHoliday() {
   const res = await fetch('/api/bank-holidays', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ date, name, region }) }).catch(() => null);
   if (!res || !res.ok) { showToast('Could not add', 'error'); return; }
   showToast('Bank holiday added', 'success');
+  _calHolidays = {};
+  if (document.getElementById('page-calendar')?.classList.contains('active')) loadCalendar();
   openBankHolidaysModal(Number(date.slice(0, 4)));
 }
 
 async function deleteBankHoliday(id) {
   const res = await fetch(`/api/bank-holidays/${id}`, { method: 'DELETE' }).catch(() => null);
   if (!res || !res.ok) { showToast('Could not remove', 'error'); return; }
+  _calHolidays = {};
+  if (document.getElementById('page-calendar')?.classList.contains('active')) loadCalendar();
   openBankHolidaysModal();
 }
 
@@ -3505,7 +3509,7 @@ function renderSalaryPage() {
       <div class="pay-tabs" role="tablist" aria-label="Who to show">
         ${tabs.map(([key, label]) => `<button type="button" role="tab" class="pay-tab${(_pay.tab || 'all') === key ? ' active' : ''}" aria-selected="${(_pay.tab || 'all') === key}" data-tab="${key}" onclick="paySetTab('${key}')">${label} <span class="pay-count" id="payCount_${key}"></span></button>`).join('')}
       </div>
-      <select id="payEmp" class="form-control pay-pick" aria-label="Employee" onchange="_pay.emp=this.value;payDrawBody()">
+      <select id="payEmp" class="form-control pay-pick" data-search="person" aria-label="Employee" onchange="_pay.emp=this.value;payDrawBody()">
         <option value="">All employees</option>${people.map(r => `<option value="${Number(r.employee_id)}"${Number(_pay.emp) === Number(r.employee_id) ? ' selected' : ''}>${esc(r.name || '')}${payHasLeft(r) ? ' (left)' : ''}</option>`).join('')}
       </select>
       <input id="payQ" class="form-control pay-search" type="search" placeholder="Search by name…" autocomplete="off" aria-label="Search by name" value="${esc(_pay.q || '')}" oninput="_pay.q=this.value;payDrawBody()">
@@ -3917,7 +3921,7 @@ function payYearHtml(year) {
 }
 
 // ── Setting a month aside, and undoing it ──
-const PAY_KEEP_OPEN = ['paySlipsModal', 'payOneModal', 'payAllModal'];
+const PAY_KEEP_OPEN = ['paySlipsModal', 'payOneModal', 'payAllModal', 'timeOffModal'];
 function payDialog(id, html, width = 540) {
   let m = document.getElementById(id);
   if (!m) {
@@ -4041,7 +4045,7 @@ function openPayModal(opts) {
     <div class="modal-header"><h2>${title}</h2><button class="modal-close" onclick="closeModal('payOneModal')">✕</button></div>
     ${row && _payOne.fixed ? (anyMonth ? `<p class="pay-lead">${esc(row.name || '')}</p>${monthBox(true)}` : `<p class="pay-lead">${pay || opts.topUp ? esc(row.name || '') + ' · ' : ''}${MONTHS[month]} ${year}</p>`) : `
     <div class="form-row">
-      <div class="form-group"><label>Person</label><select id="payOneWho" class="form-control" onchange="payOneChanged()"><option value="">Choose…</option>${payPeopleOptions(year)}</select></div>
+      <div class="form-group"><label>Person</label><select id="payOneWho" class="form-control" data-search="person" onchange="payOneChanged()"><option value="">Choose…</option>${payPeopleOptions(year)}</select></div>
       ${monthBox(true)}
     </div>`}
     ${pay ? monthBox(false) : ''}
@@ -4361,7 +4365,7 @@ function renderPaySlips(open, leaving) {
   let toLog = 0, sum = 0, ready = 0, blocked = 0;
   const rows = items.map((item, i) => {
     const plan = paySlipPlan(item), cur = plan.cur || 'GBP';
-    const who = `<select class="form-control pay-slip-who" data-i="${i}" onchange="paySlipWho(${i}, this.value)"><option value="">Whose is it?</option>${people.map(r => `<option value="${Number(r.employee_id)}"${Number(r.employee_id) === Number(item.id) ? ' selected' : ''}>${esc(r.name || '')}</option>`).join('')}</select>`;
+    const who = `<select class="form-control pay-slip-who" data-search="person" aria-label="Whose payslip" data-i="${i}" onchange="paySlipWho(${i}, this.value)"><option value="">Whose is it?</option>${people.map(r => `<option value="${Number(r.employee_id)}"${Number(r.employee_id) === Number(item.id) ? ' selected' : ''}>${esc(r.name || '')}</option>`).join('')}</select>`;
     const when = `<input class="form-control pay-slip-when" data-i="${i}" type="month" placeholder="e.g. 2026-11" value="${item.year && item.month ? `${item.year}-${String(item.month).padStart(2, '0')}` : ''}" onchange="paySlipMonth(${i}, this.value)">`;
     const amt = `<input class="form-control pay-slip-amt" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Amount paid" value="${item.amount > 0 ? Number(item.amount).toFixed(2) : ''}" onchange="paySlipAmount(${i}, this.value)" onblur="paySlipLeft()">`;
     const remove = _pay.slipsBusy ? '' : `<button class="pay-x" onclick="_pay.slips.splice(${i},1);renderPaySlips()" aria-label="Remove this file" title="Remove">×</button>`;
@@ -4863,10 +4867,11 @@ async function loadCalendar() {
 
   const empFilter = document.getElementById('calEmpFilter').value;
 
-  const [calRes, remRes, pendingRes] = await Promise.all([
+  const [calRes, remRes, pendingRes, holidays] = await Promise.all([
     fetch(`/api/calendar?year=${calYear}&month=${calMonth}`),
     fetch(`/api/calendar-reminders?year=${calYear}&month=${calMonth}`),
     currentUser.role === 'admin' ? fetch(`/api/day-off-requests`) : null, // admins approve requests
+    calLoadHolidays(calYear),
   ]);
   calData = await calRes.json();
   calReminders = remRes.ok ? await remRes.json() : [];
@@ -4888,8 +4893,13 @@ async function loadCalendar() {
   const remindersByDate = {};
   calReminders.forEach(r => { if (!remindersByDate[r.virtual_date]) remindersByDate[r.virtual_date] = []; remindersByDate[r.virtual_date].push(r); });
 
+  const holidaysByDate = {};
+  holidays.forEach(h => { (holidaysByDate[h.date] = holidaysByDate[h.date] || []).push(h); });
+
   const grid = document.getElementById('calGrid');
   grid.innerHTML = '';
+  calInitGrid();
+  _calDays = {};
 
   const firstDow = (new Date(calYear, calMonth - 1, 1).getDay() + 6) % 7;
   const daysInMonth = new Date(calYear, calMonth, 0).getDate();
@@ -4908,6 +4918,8 @@ async function loadCalendar() {
     const dow = (new Date(calYear, calMonth - 1, d).getDay() + 6) % 7;
     const entries = (byDate[dateStr] || []).filter(r => !empFilter || String(r.employee_id) === empFilter);
     const remindersToday = remindersByDate[dateStr] || [];
+    const holidaysToday = holidaysByDate[dateStr] || [];
+    _calDays[dateStr] = { entries, reminders: remindersToday, holidays: holidaysToday };
 
     const cell = document.createElement('div');
     const classes = ['cal-cell'];
@@ -4915,7 +4927,13 @@ async function loadCalendar() {
     if (dow >= 5) classes.push('weekend');
     if (entries.length) classes.push('has-offs');
     if (remindersToday.length) classes.push('has-reminders');
+    if (holidaysToday.length) classes.push('has-holiday');
     cell.className = classes.join(' ');
+    // One day is in the tab order; the arrow keys move between the rest
+    cell.dataset.date = dateStr;
+    cell.tabIndex = (dateStr === todayStr || (d === 1 && !todayStr.startsWith(dateStr.slice(0, 7)))) ? 0 : -1;
+    cell.setAttribute('role', 'button');
+    cell.setAttribute('aria-label', `${formatDate(dateStr)}${holidaysToday.length ? `, ${holidaysToday.map(h => h.name).join(', ')}` : ''}${entries.length ? `, ${entries.length} off` : ''}${remindersToday.length ? `, ${remindersToday.length} reminder${remindersToday.length === 1 ? '' : 's'}` : ''}`);
 
     const maxShow = 2;
     const chips = entries.slice(0, maxShow).map(r => {
@@ -4927,8 +4945,10 @@ async function loadCalendar() {
       ? `<div class="cal-reminder-dots">${remindersToday.map(r => `<span class="cal-reminder-dot cat-${r.category}" title="${esc(r.title)}"></span>`).join('')}</div>`
       : '';
 
-    cell.innerHTML = `<div class="cal-date">${d}</div><div class="cal-chips">${chips}${more}</div>${dots}`;
-    cell.addEventListener('click', () => openDayModal(dateStr, entries, remindersToday));
+    const bank = holidaysToday.length
+      ? `<div class="cal-bh" title="${esc(holidaysToday.map(calHolidayLabel).join(', '))}">${esc(holidaysToday[0].name)}${holidaysToday.length > 1 ? ` +${holidaysToday.length - 1}` : ''}</div>`
+      : '';
+    cell.innerHTML = `<div class="cal-date">${d}</div>${bank}<div class="cal-chips">${chips}${more}</div>${dots}`;
     grid.appendChild(cell);
   }
 
@@ -5130,6 +5150,11 @@ function openDayModal(dateStr, entries, remindersToday = []) {
 
   let content = '';
 
+  const holidaysToday = (_calDays[dateStr] && _calDays[dateStr].holidays) || [];
+  if (holidaysToday.length) {
+    content += `<div class="day-bh">${holidaysToday.map(h => `<div><b>${esc(h.name)}</b><span>Bank holiday${h.region && h.region !== 'ALL' ? ` · ${esc(CAL_REGIONS[h.region] || h.region)}` : ''}</span></div>`).join('')}</div>`;
+  }
+
   if (remindersToday.length) {
     content += `<div style="margin-bottom:14px">
       <div style="font-size:0.72rem;font-weight:700;color:var(--warning);margin-bottom:8px">Expense reminders</div>
@@ -5172,7 +5197,10 @@ function openDayModal(dateStr, entries, remindersToday = []) {
   }
 
   document.getElementById('dayModalContent').innerHTML = content;
-  document.getElementById('dayModalBookBtn').onclick = () => { closeModal('dayModal'); openRecordModalForDate(dateStr); };
+  document.getElementById('dayModalBookBtn').onclick = () => {
+    closeModal('dayModal');
+    openTimeOff({ start: dateStr, end: dateStr, employeeId: document.getElementById('calEmpFilter')?.value || '' });
+  };
   openModal('dayModal');
 }
 
@@ -5269,7 +5297,7 @@ function esc(str) {
 }
 
 // ─── TOAST NOTIFICATIONS ─────────────────────────────────────────────────────
-function showToast(msg, type = 'info', duration = 4000) {
+function showToast(msg, type = 'info', duration = 4000, action = null) {
   const container = document.getElementById('toastContainer');
   if (!container) return;
   const toast = document.createElement('div');
@@ -5278,9 +5306,12 @@ function showToast(msg, type = 'info', duration = 4000) {
   toast.innerHTML = `
     <div class="toast-body">
       <span class="toast-msg">${esc(String(msg))}</span>
+      ${action ? `<button type="button" class="toast-action">${esc(action.label)}</button>` : ''}
       <button class="toast-close" onclick="dismissToast(this.parentElement.parentElement)">✕</button>
     </div>
     <div class="toast-progress"></div>`;
+  // One thing to do about it, e.g. Undo
+  if (action) toast.querySelector('.toast-action').addEventListener('click', () => { dismissToast(toast); action.run(); });
   container.appendChild(toast);
   requestAnimationFrame(() => toast.classList.add('visible'));
   const timer = setTimeout(() => dismissToast(toast), duration);
@@ -12751,7 +12782,7 @@ function ekTeamRowHtml(kit, role) {
   return `<div class="ek-team-row ek-team-row--edit">
     <label for="ekTeam_${role.key}">${role.label}${own && groupName ? '<small class="ek-team-from">this event only</small>' : ''}</label>
     <div class="ek-team-pick">
-      <select id="ekTeam_${role.key}" onchange="ekSaveTeam()">
+      <select id="ekTeam_${role.key}" data-search="person" onchange="ekSaveTeam()">
         <option value="">${groupName ? `${esc(groupName)} (team)` : 'Not set'}</option>
         ${inDept.length ? `<optgroup label="${esc([...new Set(inDept.map(e => e.department))].join(' / '))}">${inDept.map(opt).join('')}</optgroup>` : ''}
         ${rest.length ? `<optgroup label="${inDept.length ? 'Everyone else' : 'Staff'}">${rest.map(opt).join('')}</optgroup>` : ''}
@@ -14156,3 +14187,746 @@ function wmListen() {
       : 'Voice chat needs a secure (HTTPS) connection.', 'error');
   }
 }
+
+// ═════════════════════════════════════════════════════════════════════════════
+// TYPE-TO-SEARCH DROPDOWNS
+// Any <select data-search> gets a box you can type in. The real select stays in the
+// page (out of sight) and keeps its value and its change event, so nothing that reads
+// it had to change. data-search="person" lists people with their initials and job.
+// ═════════════════════════════════════════════════════════════════════════════
+const _cbxOf = new WeakMap();   // select -> its search box
+let _cbxOpen = null;            // the box whose list is showing
+let _cbxList = null;            // the one floating list, shared by every box
+const _cbxValue = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+const _cbxIndex = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'selectedIndex');
+const cbxFold = s => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+// Whoever an option stands for, from whichever staff list is loaded
+function cbxPerson(value) {
+  const id = Number(value);
+  if (!id) return null;
+  for (const pool of [employees, _dealStaffCache, _portTeamStaff, _ek && _ek.staff]) {
+    const hit = Array.isArray(pool) && pool.find(e => Number(e.id) === id);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function cbxOptions(st) {
+  const out = [];
+  const add = (o, group) => {
+    const label = o.textContent.trim();
+    const who = st.person && /^\d+$/.test(o.value) ? cbxPerson(o.value) : null;
+    let sub = o.dataset.sub || '';
+    if (!sub && who) sub = [who.job_title, who.department].filter(Boolean).filter(x => !label.includes(x)).join(' · ');
+    out.push({
+      value: o.value, label, sub, group, blank: o.value === '',
+      always: /^\+\s|…$/.test(label),                    // "+ Add a new…", "Someone outside…" stay on offer
+      person: st.person && /^\d+$/.test(o.value),
+    });
+  };
+  Array.from(st.sel.children).forEach(n => {
+    if (n.tagName === 'OPTGROUP') Array.from(n.children).forEach(o => { if (!o.disabled) add(o, n.label); });
+    else if (n.tagName === 'OPTION' && !n.disabled) add(n, '');
+  });
+  return out;
+}
+
+// Best first: the name starts with it, then a word in the name does, then it is somewhere in the name or job
+function cbxScore(o, q, words) {
+  const name = cbxFold(o.label);
+  if (name.startsWith(q)) return 0;
+  const parts = name.split(/[\s\-'(),.·/&]+/).filter(Boolean);
+  if (parts.some(p => p.startsWith(q))) return 1;
+  if (words.length > 1 && words.every(w => parts.some(p => p.startsWith(w)))) return 1;
+  if (name.includes(q)) return 2;
+  const all = name + ' ' + cbxFold(o.sub);
+  return words.every(w => all.includes(w)) ? 3 : -1;
+}
+
+function cbxMark(label, q) {
+  const folded = cbxFold(label);
+  const at = q ? folded.indexOf(q) : -1;
+  if (at < 0 || folded.length !== label.length) return esc(label);
+  return esc(label.slice(0, at)) + '<mark>' + esc(label.slice(at, at + q.length)) + '</mark>' + esc(label.slice(at + q.length));
+}
+
+function cbxListEl() {
+  if (_cbxList) return _cbxList;
+  const list = document.createElement('div');
+  list.id = 'cbxList'; list.className = 'cbx-list'; list.hidden = true;
+  list.setAttribute('role', 'listbox');
+  // Keep the typing box focused while the list is clicked or scrolled
+  list.addEventListener('mousedown', e => e.preventDefault());
+  list.addEventListener('click', e => {
+    const row = e.target.closest('.cbx-opt');
+    const st = _cbxOpen;
+    if (row && st && st.rows[Number(row.dataset.i)]) cbxPick(st, st.rows[Number(row.dataset.i)].value);
+  });
+  list.addEventListener('mousemove', e => {
+    const row = e.target.closest('.cbx-opt');
+    const st = _cbxOpen;
+    if (!row || !st || Number(row.dataset.i) === st.active) return;
+    st.active = Number(row.dataset.i);
+    cbxShowActive(st, false);
+  });
+  document.body.appendChild(list);
+  window.addEventListener('resize', () => { if (_cbxOpen) cbxPlace(_cbxOpen); });
+  document.addEventListener('scroll', e => { if (_cbxOpen && e.target !== list) cbxPlace(_cbxOpen); }, true);
+  return (_cbxList = list);
+}
+
+function cbxDraw(st) {
+  const list = cbxListEl();
+  const typed = st.typing ? st.input.value.trim() : '';
+  const q = cbxFold(typed), words = q.split(/\s+/).filter(Boolean);
+  const opts = cbxOptions(st);
+  const cur = _cbxValue.get.call(st.sel);
+  if (!q) {
+    st.rows = opts;
+    st.active = opts.findIndex(o => o.value === cur);
+  } else {
+    const hits = [];
+    opts.forEach((o, i) => {
+      if (o.blank || o.always) return;
+      const s = cbxScore(o, q, words);
+      if (s >= 0) hits.push({ o, s, i });
+    });
+    hits.sort((a, b) => a.s - b.s || a.i - b.i);
+    st.rows = hits.map(h => h.o).concat(opts.filter(o => o.always));
+    st.active = hits.length ? 0 : -1;
+  }
+  let html = '', group = '';
+  if (q && !st.rows.some(o => !o.always)) html += `<div class="cbx-none">${st.person ? 'Nobody' : 'Nothing'} matches “${esc(typed)}”</div>`;
+  st.rows.forEach((o, i) => {
+    if (!q && o.group !== group) { group = o.group; if (group) html += `<div class="cbx-group">${esc(group)}</div>`; }
+    const av = o.person ? `<span class="cbx-av" aria-hidden="true">${esc(empInitials(o.label.replace(/\(.*?\)/g, ' ')))}</span>` : '';
+    const mark = !q ? '' : cbxFold(o.label).includes(q) ? q : words[0];
+    html += `<div class="cbx-opt${o.value === cur ? ' is-current' : ''}${o.blank ? ' cbx-opt--blank' : ''}${o.always ? ' cbx-opt--action' : ''}" role="option" id="cbxOpt${i}" data-i="${i}" aria-selected="${o.value === cur}">${av}<span class="cbx-text"><span class="cbx-name">${cbxMark(o.label, mark)}</span>${o.sub ? `<span class="cbx-sub">${esc(o.sub)}</span>` : ''}</span></div>`;
+  });
+  list.innerHTML = html;
+  list.classList.toggle('cbx-list--person', st.person);
+  cbxShowActive(st, true);
+}
+
+function cbxShowActive(st, scroll) {
+  const list = _cbxList;
+  if (!list) return;
+  list.querySelectorAll('.cbx-opt.is-active').forEach(r => r.classList.remove('is-active'));
+  const row = st.active >= 0 ? list.querySelector(`#cbxOpt${st.active}`) : null;
+  if (row) {
+    row.classList.add('is-active');
+    st.input.setAttribute('aria-activedescendant', row.id);
+    if (scroll) row.scrollIntoView({ block: 'nearest' });
+  } else {
+    st.input.removeAttribute('aria-activedescendant');
+    if (scroll) list.scrollTop = 0;
+  }
+}
+
+function cbxPlace(st) {
+  const list = _cbxList;
+  if (!list || list.hidden) return;
+  if (!st.sel.isConnected) { cbxHide(st); return; }
+  const r = st.input.getBoundingClientRect();
+  const vw = window.innerWidth, vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+  const width = Math.min(Math.max(r.width, 270), vw - 16);
+  const below = vh - r.bottom - 10, above = r.top - 10;
+  const up = below < 190 && above > below;
+  list.style.width = width + 'px';
+  list.style.left = Math.max(8, Math.min(r.left, vw - width - 8)) + 'px';
+  list.style.maxHeight = Math.max(110, Math.min(320, up ? above : below)) + 'px';
+  list.style.top = up ? '' : (r.bottom + 4) + 'px';
+  list.style.bottom = up ? (window.innerHeight - r.top + 4) + 'px' : '';
+}
+
+function cbxShow(st) {
+  if (st.sel.disabled) return;
+  if (_cbxOpen && _cbxOpen !== st) cbxHide(_cbxOpen);
+  _cbxOpen = st;
+  cbxListEl().hidden = false;
+  st.input.setAttribute('aria-expanded', 'true');
+  st.wrap.classList.add('is-open');
+  cbxDraw(st);
+  cbxPlace(st);
+  cbxShowActive(st, true);
+}
+
+function cbxHide(st) {
+  if (_cbxOpen === st) { _cbxOpen = null; if (_cbxList) _cbxList.hidden = true; }
+  st.typing = false;
+  st.wrap.classList.remove('is-open');
+  st.input.setAttribute('aria-expanded', 'false');
+  st.input.removeAttribute('aria-activedescendant');
+  cbxSync(st);
+}
+
+function cbxPick(st, value) {
+  const before = _cbxValue.get.call(st.sel);
+  _cbxValue.set.call(st.sel, value);
+  cbxHide(st);
+  if (_cbxValue.get.call(st.sel) !== before) st.sel.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+// Show what the select holds: its chosen option's words, or the empty choice as a hint
+function cbxSync(st) {
+  const sel = st.sel;
+  const opt = sel.options[_cbxIndex.get.call(sel)];
+  const blankOpt = Array.from(sel.options).find(o => o.value === '');
+  const isBlank = !opt || opt.value === '';
+  st.input.placeholder = blankOpt ? blankOpt.textContent.trim() : (st.person ? 'Type a name' : 'Type to search');
+  if (!(st.typing && _cbxOpen === st)) st.input.value = isBlank ? '' : opt.textContent.trim();
+  st.wrap.classList.toggle('cbx--clearable', !isBlank && !!blankOpt && !sel.disabled);
+  st.input.disabled = sel.disabled;
+  st.wrap.style.display = sel.hidden || sel.style.display === 'none' || sel.classList.contains('hidden') ? 'none' : '';
+}
+
+function cbxEnhance(sel) {
+  if (_cbxOf.has(sel) || sel.multiple) return;
+  const person = sel.dataset.search === 'person';
+  const wrap = document.createElement('span');
+  wrap.className = 'cbx' + (person ? ' cbx--person' : '');
+  const labelEl = (sel.id && document.querySelector(`label[for="${CSS.escape(sel.id)}"]`)) || sel.closest('.form-group')?.querySelector('label');
+  const label = sel.getAttribute('aria-label') || (labelEl ? labelEl.textContent.trim() : '') || (person ? 'Person' : 'Choose');
+  wrap.innerHTML = `<input type="text" class="cbx-input" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false" aria-controls="cbxList" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="${esc(label)}"><button type="button" class="cbx-clear" tabindex="-1" aria-label="Clear">✕</button><span class="cbx-caret" aria-hidden="true"></span>`;
+  sel.before(wrap);
+  wrap.appendChild(sel);
+  sel.classList.add('cbx-native');
+  sel.tabIndex = -1;
+  sel.setAttribute('aria-hidden', 'true');
+  const input = wrap.querySelector('.cbx-input');
+  const st = { sel, wrap, input, person, typing: false, active: -1, rows: [] };
+  _cbxOf.set(sel, st);
+
+  // Code that sets the select's value, or fills it again, shows up in the box
+  Object.defineProperty(sel, 'value', { configurable: true, get() { return _cbxValue.get.call(sel); }, set(v) { _cbxValue.set.call(sel, v); cbxSync(st); } });
+  Object.defineProperty(sel, 'selectedIndex', { configurable: true, get() { return _cbxIndex.get.call(sel); }, set(v) { _cbxIndex.set.call(sel, v); cbxSync(st); } });
+  new MutationObserver(() => { cbxSync(st); if (_cbxOpen === st) { cbxDraw(st); cbxPlace(st); } })
+    .observe(sel, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'disabled', 'hidden'] });
+  sel.addEventListener('change', () => cbxSync(st));
+  // Focus meant for the select goes to the box (and never leaves it, if it is there already)
+  sel.focus = opts => input.focus(opts);
+  sel.addEventListener('focus', () => input.focus());
+
+  input.addEventListener('focus', () => { cbxSync(st); input.select(); });
+  input.addEventListener('click', () => { if (_cbxOpen !== st) { cbxShow(st); if (!st.typing) input.select(); } });
+  input.addEventListener('input', () => {
+    st.typing = true;
+    if (_cbxOpen !== st) cbxShow(st); else { cbxDraw(st); cbxPlace(st); }
+  });
+  input.addEventListener('keydown', e => {
+    const open = _cbxOpen === st;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!open) { cbxShow(st); return; }
+      const n = st.rows.length;
+      if (!n) return;
+      st.active = st.active < 0 ? (e.key === 'ArrowDown' ? 0 : n - 1) : (st.active + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
+      cbxShowActive(st, true);
+    } else if (e.key === 'Enter' && open) {
+      e.preventDefault(); e.stopPropagation();
+      const o = st.rows[st.active];
+      if (o) cbxPick(st, o.value); else cbxHide(st);
+    } else if (e.key === 'Escape' && open) {
+      e.preventDefault(); e.stopPropagation();
+      cbxHide(st);
+      input.select();
+    }
+  });
+  input.addEventListener('blur', () => {
+    if (_cbxOpen !== st && !st.typing) return;
+    // Left with the box emptied means "none"; left with a full name typed means that person
+    const typed = cbxFold(input.value).trim();
+    const opts = st.typing ? cbxOptions(st) : [];
+    const exact = typed ? opts.filter(o => !o.blank && cbxFold(o.label) === typed) : [];
+    if (st.typing && !typed && opts.some(o => o.blank)) cbxPick(st, '');
+    else if (exact.length === 1) cbxPick(st, exact[0].value);
+    else cbxHide(st);
+  });
+  wrap.querySelector('.cbx-clear').addEventListener('mousedown', e => e.preventDefault());
+  wrap.querySelector('.cbx-clear').addEventListener('click', () => { cbxPick(st, ''); input.focus(); });
+  if (labelEl && labelEl.getAttribute('for') !== sel.id) labelEl.addEventListener('click', () => input.focus());
+  cbxSync(st);
+}
+
+function cbxScan() {
+  document.querySelectorAll('select[data-search]').forEach(sel => { if (!_cbxOf.has(sel)) cbxEnhance(sel); });
+  if (_cbxOpen && !_cbxOpen.sel.isConnected) { _cbxOpen = null; if (_cbxList) _cbxList.hidden = true; }
+}
+new MutationObserver(muts => { if (muts.some(m => m.addedNodes.length || m.removedNodes.length)) cbxScan(); })
+  .observe(document.body, { childList: true, subtree: true });
+cbxScan();
+
+// ═════════════════════════════════════════════════════════════════════════════
+// CALENDAR: DRAG ACROSS DAYS TO BOOK TIME OFF
+// A click on a day still opens that day. Press and drag across days (press and hold
+// first on a phone) to pick a run of them, then say who is off.
+// ═════════════════════════════════════════════════════════════════════════════
+let _calDays = {};          // date -> { entries, reminders, holidays } for the month on screen
+let _calHolidays = {};      // year -> the bank holidays, fetched once
+let _calDrag = null;        // the drag under way
+let _calSkipClick = false;  // the click that ends a drag is not a click on a day
+
+async function calLoadHolidays(year) {
+  if (_calHolidays[year]) return _calHolidays[year];
+  let list = [];
+  try { const r = await fetch(`/api/bank-holidays?year=${year}`); if (r.ok) list = await r.json(); } catch {}
+  return (_calHolidays[year] = Array.isArray(list) ? list : []);
+}
+const CAL_REGIONS = { GB: 'England & Wales', AE: 'UAE', PH: 'Philippines', ALL: 'everyone' };
+const calHolidayLabel = h => `${h.name}${h.region && h.region !== 'ALL' ? ` (${CAL_REGIONS[h.region] || h.region})` : ''}`;
+const calDayLabel = (d, opts) => new Date(d + 'T00:00:00').toLocaleDateString('en-GB', opts || { weekday: 'short', day: 'numeric', month: 'short' });
+const calDaysText = n => `${n} day${n === 1 ? '' : 's'}`;
+
+function calDragRange() {
+  const d = _calDrag;
+  return d.start <= d.end ? [d.start, d.end] : [d.end, d.start];
+}
+
+function calPaintDrag(x, y) {
+  const [a, b] = calDragRange();
+  let weekdays = 0;
+  document.querySelectorAll('#calGrid .cal-cell[data-date]').forEach(c => {
+    const on = c.dataset.date >= a && c.dataset.date <= b;
+    c.classList.toggle('cal-sel', on);
+    if (on && !c.classList.contains('weekend')) weekdays++;
+  });
+  let tip = document.getElementById('calDragTip');
+  if (!tip) { tip = document.createElement('div'); tip.id = 'calDragTip'; tip.className = 'cal-drag-tip'; document.body.appendChild(tip); }
+  const short = { day: 'numeric', month: 'short' };
+  tip.textContent = `${a === b ? calDayLabel(a, short) : `${calDayLabel(a, short)} to ${calDayLabel(b, short)}`} · ${weekdays} weekday${weekdays === 1 ? '' : 's'}`;
+  tip.hidden = false;
+  const w = tip.offsetWidth;
+  tip.style.left = Math.max(8, Math.min(x + 14, window.innerWidth - w - 8)) + 'px';
+  tip.style.top = Math.max(8, y - 40) + 'px';
+}
+
+function calEndDrag() {
+  if (_calDrag) clearTimeout(_calDrag.timer);
+  _calDrag = null;
+  document.querySelectorAll('#calGrid .cal-sel').forEach(c => c.classList.remove('cal-sel'));
+  document.getElementById('calGrid')?.classList.remove('is-dragging');
+  const tip = document.getElementById('calDragTip');
+  if (tip) tip.hidden = true;
+}
+
+function calOpenDay(date) {
+  const day = _calDays[date];
+  if (day) openDayModal(date, day.entries, day.reminders);
+}
+
+function calInitGrid() {
+  const grid = document.getElementById('calGrid');
+  if (!grid || grid.dataset.ready) return;
+  grid.dataset.ready = '1';
+  const canBook = () => currentUser && currentUser.role !== 'employee';
+
+  grid.addEventListener('pointerdown', e => {
+    if (!e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0) || !canBook()) return;
+    const cell = e.target.closest('.cal-cell[data-date]');
+    if (!cell) return;
+    calEndDrag();
+    const touch = e.pointerType === 'touch';
+    const d = _calDrag = { start: cell.dataset.date, end: cell.dataset.date, id: e.pointerId, x: e.clientX, y: e.clientY, touch, live: !touch, ranged: false };
+    // A finger scrolls the month sideways; holding still for a moment starts picking days instead
+    if (touch) d.timer = setTimeout(() => {
+      if (_calDrag !== d) return;
+      d.live = d.ranged = true;
+      grid.classList.add('is-dragging');
+      if (navigator.vibrate) navigator.vibrate(12);
+      calPaintDrag(d.x, d.y);
+    }, 380);
+  });
+
+  window.addEventListener('pointermove', e => {
+    const d = _calDrag;
+    if (!d || e.pointerId !== d.id) return;
+    if (!d.live) { if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 10) calEndDrag(); return; }
+    const el = document.elementFromPoint(e.clientX, e.clientY);
+    const cell = el ? el.closest('#calGrid .cal-cell[data-date]') : null;
+    if (cell && cell.dataset.date !== d.end) { d.end = cell.dataset.date; d.ranged = true; grid.classList.add('is-dragging'); }
+    if (d.ranged) calPaintDrag(e.clientX, e.clientY);
+  });
+
+  window.addEventListener('pointerup', e => {
+    const d = _calDrag;
+    if (!d || e.pointerId !== d.id) return;
+    const picked = d.live && d.ranged ? calDragRange() : null;
+    calEndDrag();
+    if (!picked) return;                         // a plain click: the click handler opens the day
+    _calSkipClick = true;
+    setTimeout(() => { _calSkipClick = false; }, 400);
+    const who = document.getElementById('calEmpFilter')?.value || '';
+    setTimeout(() => openTimeOff({ start: picked[0], end: picked[1], employeeId: who }), d.touch ? 60 : 0);
+  });
+  window.addEventListener('pointercancel', e => { if (_calDrag && e.pointerId === _calDrag.id) calEndDrag(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && _calDrag) calEndDrag(); });
+  // Once days are being picked with a finger, the page must not scroll under it
+  grid.addEventListener('touchmove', e => { if (_calDrag && _calDrag.live && e.cancelable) e.preventDefault(); }, { passive: false });
+  grid.addEventListener('contextmenu', e => { if (_calDrag && _calDrag.touch) e.preventDefault(); });
+  grid.addEventListener('dragstart', e => e.preventDefault());
+
+  grid.addEventListener('click', e => {
+    if (_calSkipClick) { _calSkipClick = false; return; }
+    const cell = e.target.closest('.cal-cell[data-date]');
+    if (cell) calOpenDay(cell.dataset.date);
+  });
+  // Keyboard: arrows move between days, Enter opens the day, B books time off from it
+  grid.addEventListener('keydown', e => {
+    const cell = e.target.closest('.cal-cell[data-date]');
+    if (!cell) return;
+    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
+    if (step) {
+      const cells = Array.from(grid.querySelectorAll('.cal-cell[data-date]'));
+      const next = cells[cells.indexOf(cell) + step];
+      if (next) { e.preventDefault(); cells.forEach(c => { c.tabIndex = c === next ? 0 : -1; }); next.focus(); }
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault(); calOpenDay(cell.dataset.date);
+    } else if ((e.key === 'b' || e.key === 'B') && canBook() && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault(); openTimeOff({ start: cell.dataset.date, end: cell.dataset.date, employeeId: document.getElementById('calEmpFilter')?.value || '' });
+    }
+  });
+}
+
+// ─── Book time off for someone: one day or a run of days ─────────────────────
+let _timeOff = null;
+
+function openTimeOff(opts = {}) {
+  if (!currentUser || currentUser.role === 'employee') return;
+  const start = opts.start || today();
+  const end = opts.end && opts.end >= start ? opts.end : start;
+  const t = _timeOff = { perDay: 1, seq: 0, preview: null, saving: false };
+  const who = opts.employeeId ? String(opts.employeeId) : '';
+  payDialog('timeOffModal', `
+    <div class="modal-header"><h2>Book time off</h2><button class="modal-close" onclick="closeModal('timeOffModal')">✕</button></div>
+    <div class="form-group to-gap">
+      <label for="toWho">Who is off</label>
+      <select id="toWho" data-search="person" onchange="timeOffChanged()">
+        <option value="">Choose a person</option>${employees.map(e => `<option value="${Number(e.id)}"${String(e.id) === who ? ' selected' : ''}>${esc(e.name)}</option>`).join('')}
+      </select>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label for="toStart">First day</label><input type="date" id="toStart" value="${start}" onchange="timeOffChanged('start')"></div>
+      <div class="form-group"><label for="toEnd">Last day</label><input type="date" id="toEnd" value="${end}" min="${start}" onchange="timeOffChanged('end')"></div>
+    </div>
+    <div class="to-opts">
+      <div class="emp-seg" role="group" aria-label="Full or half days">
+        <button type="button" class="active" data-v="1" onclick="timeOffKind(1)">Full days</button>
+        <button type="button" data-v="0.5" onclick="timeOffKind(0.5)">Half days</button>
+      </div>
+      ${currentUser.role === 'admin' ? `<label class="to-check" title="The days are still logged and still count in their days used. They just never reduce their pay."><input type="checkbox" id="toNoDeduct"> Don’t take these off their pay</label>` : ''}
+    </div>
+    <div class="form-group to-gap"><label for="toNote">Note <span class="dm-opt">optional</span></label><input type="text" id="toNote" maxlength="300" placeholder="e.g. Annual leave" autocomplete="off"></div>
+    <div class="to-sum-wrap"><div class="to-summary" id="toSummary" aria-live="polite"></div></div>
+    <div class="modal-footer"><button class="btn btn-ghost" onclick="closeModal('timeOffModal')">Cancel</button><button class="btn btn-primary" id="toGo" onclick="saveTimeOff()" disabled>Book time off</button></div>`, 500);
+  timeOffChanged();
+  if (!who) setTimeout(() => { if (_timeOff === t) document.getElementById('toWho')?.focus(); }, 80);
+}
+
+function timeOffKind(v) {
+  if (!_timeOff) return;
+  _timeOff.perDay = v === 0.5 ? 0.5 : 1;
+  document.querySelectorAll('#timeOffModal .emp-seg button').forEach(b => b.classList.toggle('active', Number(b.dataset.v) === _timeOff.perDay));
+  timeOffChanged();
+}
+
+// Anything changed: ask the server which days that really is for this person
+function timeOffChanged(which) {
+  const t = _timeOff;
+  const who = document.getElementById('toWho'), s = document.getElementById('toStart'), e = document.getElementById('toEnd');
+  const box = document.getElementById('toSummary'), go = document.getElementById('toGo');
+  if (!t || !who || !box) return;
+  if (which === 'start' && s.value && (!e.value || e.value < s.value)) e.value = s.value;
+  if (which === 'end' && e.value && s.value && e.value < s.value) s.value = e.value;
+  e.min = s.value || '';
+  t.preview = null;
+  go.disabled = true; go.textContent = 'Book time off';
+  const seq = ++t.seq;
+  if (!who.value) { box.innerHTML = '<p class="to-hint">Choose who is off, and the days are worked out for you.</p>'; return; }
+  if (!s.value || !e.value) { box.innerHTML = '<p class="to-hint">Choose the first and last day.</p>'; return; }
+  box.classList.add('is-loading');
+  fetch(`/api/time-off/preview?employee_id=${encodeURIComponent(who.value)}&start=${s.value}&end=${e.value}&is_day_off=${t.perDay}`)
+    .then(async r => ({ ok: r.ok, body: await r.json().catch(() => ({})) }))
+    .catch(() => ({ ok: false, body: {} }))
+    .then(({ ok, body }) => {
+      if (_timeOff !== t || seq !== t.seq) return;      // an older answer, or the form has gone
+      box.classList.remove('is-loading');
+      if (!ok) { box.innerHTML = `<p class="to-hint to-bad">${esc(body.error || 'Could not work out the days. Check the dates and try again.')}</p>`; return; }
+      t.preview = body;
+      timeOffDraw();
+    });
+}
+
+function timeOffDraw() {
+  const t = _timeOff, p = t && t.preview;
+  const box = document.getElementById('toSummary'), go = document.getElementById('toGo');
+  if (!p || !box) return;
+  const whoId = document.getElementById('toWho').value;
+  const person = employees.find(x => String(x.id) === whoId);
+  const first = ((person && person.name) || '').trim().split(/\s+/)[0] || 'They';
+  const days = p.working_days, n = days.length;
+  const skippedDays = p.skipped || [];
+  const weekend = skippedDays.filter(x => x.weekend).length;
+  const holidays = skippedDays.filter(x => x.bank_holiday);
+  const left = [];
+  if (weekend) left.push(`${weekend} weekend day${weekend === 1 ? '' : 's'}`);
+  holidays.forEach(h => left.push(`${esc(h.reason)} (${calDayLabel(h.date, { day: 'numeric', month: 'short' })})`));
+  if (!n) {
+    box.innerHTML = `<p class="to-hint to-bad">There are no working days in those dates${left.length ? `: ${left.join(', ')}` : ''}.</p>`;
+    go.disabled = true;
+    return;
+  }
+  const total = n * t.perDay;
+  const range = n === 1 ? calDayLabel(days[0]) : `${calDayLabel(days[0])} to ${calDayLabel(days[n - 1])}`;
+  let html = `<div class="to-total"><b>${calDaysText(total)} off</b><span>${range}${t.perDay === 0.5 ? ` · ${n} half day${n === 1 ? '' : 's'}` : ''}</span></div>`;
+  if (left.length) html += `<p class="to-line">Left out: ${left.join(', ')}.</p>`;
+  const already = p.already_off || [];
+  if (already.length) {
+    const shown = already.slice(0, 4).map(d => calDayLabel(d, { day: 'numeric', month: 'short' })).join(', ') + (already.length > 4 ? ` and ${already.length - 4} more` : '');
+    html += `<p class="to-line to-warn">${esc(first)} is already off on ${shown}. ${already.length === 1 ? 'That day is' : 'Those days are'} updated, not counted twice.</p>`;
+  }
+  const a = p.allowance;
+  if (a && typeof a.remaining === 'number') {
+    const fresh = (n - already.length) * t.perDay;
+    const after = a.remaining - fresh;
+    html += `<p class="to-line${after < 0 ? ' to-warn' : ''}">${a.year} allowance: ${calDaysText(a.remaining)} left now, ${after < 0 ? `<b>${calDaysText(-after)} over</b>` : `<b>${calDaysText(after)}</b> left`} after this.</p>`;
+  }
+  box.innerHTML = html;
+  go.disabled = !!t.saving;
+  go.textContent = `${already.length === n ? 'Update' : 'Book'} ${calDaysText(total)} for ${first}`;
+}
+
+async function saveTimeOff() {
+  const t = _timeOff;
+  if (!t || !t.preview || t.saving) return;
+  const go = document.getElementById('toGo');
+  const body = {
+    employee_id: Number(document.getElementById('toWho').value),
+    start: document.getElementById('toStart').value, end: document.getElementById('toEnd').value,
+    is_day_off: t.perDay,
+    no_deduction: !!document.getElementById('toNoDeduct')?.checked,
+    notes: document.getElementById('toNote').value.trim(),
+  };
+  t.saving = true; go.disabled = true; go.textContent = 'Booking…';
+  let res = null, data = {};
+  try {
+    res = await fetch('/api/time-off', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    data = await res.json().catch(() => ({}));
+  } catch {}
+  t.saving = false;
+  if (!res || !res.ok) {
+    showToast(data.error || 'Could not book that. Check your connection and try again.', 'error');
+    timeOffDraw();
+    return;
+  }
+  closeModal('timeOffModal');
+  _timeOff = null;
+  // Show the month the time off starts in
+  if (document.getElementById('page-calendar')?.classList.contains('active')) {
+    calYear = Number(body.start.slice(0, 4)); calMonth = Number(body.start.slice(5, 7));
+    loadCalendar();
+  }
+  const changed = (data.changed || []).length;
+  showToast(`${calDaysText(data.days)} off booked for ${data.name}${changed ? ` (${changed} already on the calendar, updated)` : ''}`, 'success', 9000,
+    data.undo ? { label: 'Undo', run: () => undoTimeOff(data.undo, data.name) } : null);
+}
+
+async function undoTimeOff(undo, name) {
+  let ok = false;
+  try {
+    const res = await fetch('/api/time-off/undo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(undo) });
+    ok = res.ok;
+  } catch {}
+  showToast(ok ? `Undone. ${name}’s calendar is back as it was.` : 'Could not undo that. Open the days on the calendar to remove them.', ok ? 'info' : 'error');
+  if (ok && document.getElementById('page-calendar')?.classList.contains('active')) loadCalendar();
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// QUICK SEARCH  (Ctrl or ⌘ + K, or the Search button at the top)
+// Jump to a page, find a person, or start a common job, from anywhere. It only ever
+// offers what this sign-in's own menu shows.
+// ═════════════════════════════════════════════════════════════════════════════
+let _qs = null;
+const QS_ICON = {
+  search: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
+  plus: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>',
+  bolt: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
+};
+// Other words people use for a page or a job
+const QS_WORDS = {
+  dashboard: 'home overview', calendar: 'holiday leave days off time off bank holidays reminders', salary: 'pay payroll wages payslips',
+  employees: 'staff people team', reports: 'download export csv deductions', hotels: 'events rooms', deals: 'sponsorship sales invoices',
+  portfolio: 'events programme teams', expenses: 'costs receipts invoices', subscriptions: 'recurring software', spending: 'costs year budget',
+  companies: 'filing deadlines companies house hmrc', admins: 'users sign in logins passwords', eventkit: 'packing kit', mydeals: 'sales',
+  profile: 'my details', payslips: 'pay', directory: 'team people',
+};
+
+function qsPageShown(page) {
+  const n = document.querySelector(`.sidebar-nav .nav-item[data-page="${page}"]`);
+  return !!n && !n.classList.contains('hidden') && n.style.display !== 'none';
+}
+
+function qsItems() {
+  const items = [];
+  const role = currentUser && currentUser.role;
+  const office = !!role && role !== 'employee';
+  document.querySelectorAll('.sidebar-nav .nav-item[data-page]').forEach(n => {
+    const page = n.dataset.page, label = n.querySelector('.nav-label')?.textContent.trim();
+    if (!label || !qsPageShown(page)) return;
+    items.push({ kind: 'Go to', label, words: QS_WORDS[page] || '', icon: n.querySelector('.icon')?.innerHTML || '', run: () => { navigate(page); closeMobileNav(); } });
+  });
+  if (office) {
+    const job = (label, words, page, run) => { if (qsPageShown(page)) items.push({ kind: 'Do', label, words, icon: QS_ICON.plus, run: () => { navigate(page); run(); } }); };
+    job('Book time off', 'holiday leave day off annual sick absence', 'calendar', () => openTimeOff());
+    job('Add a reminder', 'rent bill due', 'calendar', () => openCalReminderModal());
+    job('Add an employee', 'new starter staff hire', 'employees', () => openEmpModal());
+    job('Log a payment', 'pay salary paid payslip', 'salary', () => openPayModal({}));
+    job('Add an expense', 'cost receipt invoice', 'expenses', () => openExpModal());
+    job('Add a deal', 'sponsorship sale', 'deals', () => openDealModal());
+    job('Add a hotel event', 'rooms booking', 'hotels', () => openHotelModal());
+    job('Add a subscription', 'recurring software', 'subscriptions', () => openSubModal());
+    // People: admins and managers open the person; anyone else in the office can book their time off
+    const canOpen = ['admin', 'manager'].includes(role);
+    (employees || []).forEach(e => items.push({
+      kind: 'People', label: e.name, sub: [e.job_title, e.department].filter(Boolean).join(' · '), person: true,
+      hint: canOpen ? 'Open' : 'Book time off',
+      run: () => (canOpen ? openEmployeeProfile(e.id) : (navigate('calendar'), openTimeOff({ employeeId: e.id }))),
+    }));
+  }
+  const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+  items.push({ kind: 'Do', label: dark ? 'Switch to light mode' : 'Switch to dark mode', words: 'theme colours appearance night', icon: QS_ICON.bolt, run: () => toggleTheme() });
+  items.push({ kind: 'Do', label: 'Sign out', words: 'log out logout leave', icon: QS_ICON.bolt, run: () => document.getElementById('logoutBtn')?.click() });
+  return items;
+}
+
+function qsCanOpen() {
+  if (!currentUser) return false;
+  const ob = document.querySelector('.ob-overlay');
+  if (ob && ob.offsetParent !== null) return false;                       // a new starter's sign-up is a single task
+  return !Array.from(document.querySelectorAll('.modal-overlay')).some(m => m.classList.contains('open') || m.classList.contains('active') || m.style.display === 'flex');
+}
+
+function qsOpen() {
+  if (_qs || !qsCanOpen()) return;
+  let el = document.getElementById('qsOverlay');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'qsOverlay'; el.className = 'qs-overlay';
+    el.innerHTML = `<div class="qs" role="dialog" aria-modal="true" aria-label="Quick search">
+      <div class="qs-top">${QS_ICON.search}<input id="qsInput" type="text" placeholder="Search pages, people and things to do" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="qsList" aria-label="Quick search"><kbd>Esc</kbd></div>
+      <div class="qs-list" id="qsList" role="listbox"></div>
+      <div class="qs-foot"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>Enter</kbd> open</span><span class="qs-foot-tip">Type a name to find someone</span></div>
+    </div>`;
+    document.body.appendChild(el);
+    el.addEventListener('mousedown', e => { if (e.target === el) qsClose(); });
+    const input = el.querySelector('#qsInput'), list = el.querySelector('#qsList');
+    input.addEventListener('input', qsDraw);
+    input.addEventListener('keydown', e => {
+      if (!_qs) return;
+      const n = _qs.rows.length;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (n) { _qs.active = (_qs.active + (e.key === 'ArrowDown' ? 1 : n - 1)) % n; qsMark(true); }
+      } else if (e.key === 'Enter') {
+        e.preventDefault(); qsRun(_qs.active);
+      } else if (e.key === 'Escape') {
+        e.preventDefault(); e.stopPropagation(); qsClose();
+      } else if (e.key === 'Tab') {
+        e.preventDefault();
+      }
+    });
+    list.addEventListener('mousedown', e => e.preventDefault());
+    list.addEventListener('click', e => { const row = e.target.closest('.qs-row'); if (row) qsRun(Number(row.dataset.i)); });
+    list.addEventListener('mousemove', e => {
+      const row = e.target.closest('.qs-row');
+      if (row && _qs && Number(row.dataset.i) !== _qs.active) { _qs.active = Number(row.dataset.i); qsMark(false); }
+    });
+  }
+  _qs = { items: qsItems(), rows: [], active: 0, back: document.activeElement };
+  el.classList.add('open');
+  const input = el.querySelector('#qsInput');
+  input.value = '';
+  qsDraw();
+  input.focus();
+}
+
+function qsClose() {
+  if (!_qs) return;
+  const back = _qs.back;
+  _qs = null;
+  document.getElementById('qsOverlay')?.classList.remove('open');
+  if (back && back.isConnected && back.focus && back !== document.body) { try { back.focus({ preventScroll: true }); } catch {} }
+}
+
+function qsRun(i) {
+  const item = _qs && _qs.rows[i];
+  if (!item) return;
+  _qs.back = null;
+  qsClose();
+  item.run();
+}
+
+function qsDraw() {
+  if (!_qs) return;
+  const list = document.getElementById('qsList');
+  const typed = document.getElementById('qsInput').value.trim();
+  const q = cbxFold(typed), words = q.split(/\s+/).filter(Boolean);
+  // Nothing typed: the jobs and the pages (people appear once a name is typed).
+  // Typed: each kind together, the kind with the closest match first.
+  const kinds = ['Do', 'Go to', 'People'];
+  let hits;
+  if (!q) hits = _qs.items.filter(it => it.kind !== 'People').map((it, i) => ({ it, s: kinds.indexOf(it.kind), i }));
+  else {
+    hits = [];
+    _qs.items.forEach((it, i) => {
+      let s = cbxScore({ label: it.label, sub: it.sub || '' }, q, words);
+      if (s < 0 && it.words && words.every(w => (' ' + it.words).includes(' ' + w))) s = 4;
+      if (s >= 0) hits.push({ it, s, i });
+    });
+    hits.sort((a, b) => a.s - b.s || a.i - b.i);
+  }
+  const best = k => Math.min(...hits.filter(h => h.it.kind === k).map(h => h.s));
+  const order = kinds.filter(k => hits.some(h => h.it.kind === k)).sort((a, b) => best(a) - best(b));
+  _qs.rows = order.flatMap(k => hits.filter(h => h.it.kind === k).slice(0, k === 'People' ? 7 : 99).map(h => h.it));
+  _qs.active = 0;
+  let html = '', kind = '';
+  _qs.rows.forEach((r, i) => {
+    if (r.kind !== kind) { kind = r.kind; html += `<div class="qs-kind">${esc(kind)}</div>`; }
+    const icon = r.person ? `<span class="cbx-av" aria-hidden="true">${esc(empInitials(r.label))}</span>` : `<span class="qs-ico" aria-hidden="true">${r.icon || ''}</span>`;
+    const mark = !q ? '' : cbxFold(r.label).includes(q) ? q : words[0];
+    html += `<div class="qs-row" role="option" id="qsRow${i}" data-i="${i}">${icon}<span class="qs-text"><span class="qs-label">${cbxMark(r.label, mark)}</span>${r.sub ? `<span class="qs-sub">${esc(r.sub)}</span>` : ''}</span>${r.hint ? `<span class="qs-hint">${esc(r.hint)}</span>` : ''}</div>`;
+  });
+  list.innerHTML = html || `<div class="qs-none">Nothing matches “${esc(typed)}”. Try a page name, a person, or a job like “book time off”.</div>`;
+  qsMark(true);
+}
+
+function qsMark(scroll) {
+  const list = document.getElementById('qsList');
+  list.querySelectorAll('.qs-row.is-active').forEach(r => r.classList.remove('is-active'));
+  const row = _qs ? list.querySelector(`#qsRow${_qs.active}`) : null;
+  const input = document.getElementById('qsInput');
+  if (!row) { input.removeAttribute('aria-activedescendant'); return; }
+  row.classList.add('is-active');
+  input.setAttribute('aria-activedescendant', row.id);
+  if (scroll) { if (_qs.active === 0) list.scrollTop = 0; else row.scrollIntoView({ block: 'nearest' }); }
+}
+
+document.addEventListener('keydown', e => {
+  const k = (e.key || '').toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && k === 'k') {
+    if (!currentUser) return;
+    e.preventDefault();
+    if (_qs) qsClose(); else qsOpen();
+    return;
+  }
+  // "/" starts a search too, when nothing is being typed
+  if (k === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !_qs && !e.target.closest?.('input, textarea, select, [contenteditable]') && qsCanOpen()) {
+    e.preventDefault();
+    qsOpen();
+  }
+});
+// The button at the top shows the right keys for this computer
+(() => {
+  const k = document.getElementById('qsBtnKeys');
+  if (k) k.textContent = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || '') ? '⌘K' : 'Ctrl K';
+})();
