@@ -6141,6 +6141,13 @@ tbody tr { transition: background .14s var(--ease); }
 .db-row { display: flex; align-items: center; gap: 12px; padding: 11px 0; }
 .db-list-name { flex: 1; min-width: 0; font: 500 13.5px/1.3 var(--font-sans); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .db-list-name small { display: block; margin-top: 2px; font: 400 12px/1.2 var(--font-sans); color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+/* A name with the year it is for beside it: the name shortens, the year always shows */
+.db-name-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.db-name-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.db-yr {
+  flex: none; padding: 2px 7px; border-radius: 6px; background: var(--accent-soft); color: var(--accent);
+  font: 600 11.5px/1.3 var(--font-sans); font-variant-numeric: tabular-nums; letter-spacing: 0.01em;
+}
 .db-list-amt { font: 600 13.5px/1.2 var(--font-sans); color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .db-tag {
   flex-shrink: 0; padding: 3px 9px; border-radius: 999px;
@@ -8430,6 +8437,20 @@ div.pay-kpi:hover { border-color: var(--border); box-shadow: var(--shadow-card);
 [data-theme="dark"] .pay-group.is-left { --grp: #5b6472; --grp-soft: rgb(120 130 145 / .12); }
 [data-theme="dark"] .pay-group { --grp-soft: rgb(var(--accent-rgb) / .14); }
 .pay-group-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 14px; padding: 14px 18px 14px 14px; border-left: 4px solid var(--grp); border-bottom: 1px solid var(--line, var(--border)); background: linear-gradient(90deg, var(--grp-soft), transparent 72%); }
+/* A section minimises to its heading: click the heading, or the arrow at its end */
+.pay-group-head { grid-template-columns: auto minmax(0, 1fr) auto auto auto; cursor: pointer; user-select: none; }
+.pay-group-head.no-act { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+.pay-group-toggle {
+  order: 9; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border-radius: 10px; cursor: pointer;
+  border: 1px solid var(--border); background: var(--surface); color: var(--muted); transition: color .15s, border-color .15s, background .15s;
+}
+.pay-group-toggle svg { transition: transform .2s ease; }
+.pay-group-head:hover .pay-group-toggle, .pay-group-toggle:hover { color: var(--text); border-color: var(--border-bright); }
+.pay-group-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pay-group.is-shut .pay-group-toggle svg { transform: rotate(-90deg); }
+.pay-group.is-shut .pay-group-head { border-bottom-color: transparent; }
+.pay-group.is-shut .pay-rows { display: none; }
+@media (prefers-reduced-motion: reduce) { .pay-group-toggle, .pay-group-toggle svg { transition: none; } }
 .pay-group-icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--grp); color: #fff; flex-shrink: 0; }
 .pay-group-icon svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .pay-group-icon b { font: 700 19px/1 var(--font-sans); }
@@ -8662,7 +8683,8 @@ div.pay-kpi:hover { border-color: var(--border); box-shadow: var(--shadow-card);
   .pay-hero { font-size: 28px; }
   .pay-att .pay-btns { grid-column: 1 / -1; justify-content: flex-start; min-width: 0; }
   /* A section's heading: what it is, then how it stands on a line of its own */
-  .pay-group-head { grid-template-columns: auto minmax(0, 1fr); gap: 10px 12px; padding: 12px 14px 12px 12px; }
+  .pay-group-head, .pay-group-head.no-act { grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px 12px; padding: 12px 14px 12px 12px; }
+  .pay-group-toggle { order: 0; }
   .pay-group-stats { grid-column: 1 / -1; justify-content: space-between; align-items: flex-start; gap: 12px; }
   .pay-group-sum { text-align: left; }
   .pay-group-prog { min-width: 0; flex: 0 1 46%; }
@@ -8724,6 +8746,15 @@ div.pay-kpi:hover { border-color: var(--border); box-shadow: var(--shadow-card);
 .pay-run-amount { font: 700 34px/1.1 var(--font-sans); letter-spacing: -0.03em; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .pay-run-amount i { font-style: normal; font-weight: 400; color: var(--muted); }
 .pay-run-amount.is-done { color: var(--positive); }
+/* Several currencies: one under the other, then the total in pounds beneath a rule */
+.pay-run-amount.is-stacked { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; font-size: 30px; }
+.pay-run-line { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; white-space: nowrap; }
+.pay-run-line small { font: 400 13.5px/1.2 var(--font-sans); letter-spacing: 0; color: var(--muted); }
+.pay-run-sum {
+  display: flex; align-items: baseline; gap: 7px; align-self: stretch; margin-top: 7px; padding-top: 11px;
+  border-top: 1px solid var(--border-bright); font: 400 14.5px/1.2 var(--font-sans); letter-spacing: 0; color: var(--muted);
+}
+.pay-run-sum b { font: 700 23px/1.1 var(--font-sans); letter-spacing: -0.02em; color: var(--text); }
 .pay-run-meta { font: 400 13px/1.45 var(--font-sans); color: var(--muted); }
 .pay-run-bar { display: block; height: 8px; margin-top: 6px; border-radius: 999px; background: color-mix(in srgb, var(--text) 11%, transparent); overflow: hidden; }
 .pay-run-bar span { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--accent), var(--positive)); }
@@ -8744,6 +8775,8 @@ div.pay-kpi:hover { border-color: var(--border); box-shadow: var(--shadow-card);
 @media (max-width: 900px) {
   :root .pay-run { grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 18px; }
   .pay-run-amount { font-size: 28px; }
+  .pay-run-amount.is-stacked { font-size: 25px; }
+  .pay-run-sum b { font-size: 21px; }
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -9208,6 +9241,11 @@ a.btn { text-decoration: none; }
 
 /* ── Portfolio: the event list by team or in date order ── */
 .pf-list-hd .pf-view-seg { flex-shrink: 0; }
+/* The teams as pills between the heading and the switch: press one to see only its events */
+.pf-list-hd.has-teams .pf-panel-title { margin-right: 6px; }
+.pf-teams { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 420px; min-width: 0; }
+.pf-teams .emp-chip { padding: 5px 11px; }
+.pf-teams .emp-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .pf-row-date { flex: 0 0 44px; height: 44px; display: grid; place-content: center; justify-items: center; gap: 2px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); }
 .pf-row-date b { font: 600 16px/1 var(--font-sans); font-feature-settings: "tnum"; }
 .pf-row-date small { font: 500 10.5px/1 var(--font-sans); }
@@ -9452,3 +9490,128 @@ button.dl-sum-cell:focus-visible { outline: 2px solid var(--accent); outline-off
 }
 @media (max-width: 360px) { .dl-sum-v { font-size: 17.5px; } }
 @media (prefers-reduced-motion: reduce) { .dl-inv-next, button.dl-sum-cell { transition: none; } }
+
+/* ── Employees, by department: a box for each department ─────────────────────
+   The boxes flow into as many columns as fit, each as tall as its people. The
+   heading borrows the Salary page's section look: a coloured mark, the name,
+   and (for the admin) what the department costs a year. Each department
+   takes one of the LPGP blues, so the page stays in the brand's colours. */
+.emp-boxes { columns: 3 400px; column-gap: 16px; }
+.emp-boxes.is-one { columns: auto; max-width: 760px; }
+.emp-box {
+  --tone: var(--lpgp-electric); --tone-ink: var(--lpgp-electric); --tone-soft: rgb(var(--accent-rgb) / .10);
+  break-inside: avoid; margin: 0 0 16px; overflow: hidden; border-radius: 16px;
+  background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-card);
+}
+.emp-box.is-t1 { --tone: var(--lpgp-navy);   --tone-ink: #14306e; --tone-soft: rgb(20 48 110 / .09); }
+.emp-box.is-t2 { --tone: var(--lpgp-azure);  --tone-ink: #0a69ae; --tone-soft: rgb(11 121 201 / .10); }
+.emp-box.is-t3 { --tone: var(--lpgp-royal);  --tone-ink: #1f3feb; --tone-soft: rgb(31 63 235 / .09); }
+.emp-box.is-t4 { --tone: var(--lpgp-steel);  --tone-ink: #3f5a82; --tone-soft: rgb(72 101 143 / .11); }
+.emp-box.is-t5 { --tone: var(--lpgp-cobalt); --tone-ink: #0f4fb8; --tone-soft: rgb(15 79 184 / .09); }
+.emp-box.is-t6 { --tone: var(--lpgp-indigo); --tone-ink: #3a55d8; --tone-soft: rgb(58 85 216 / .10); }
+.emp-box.is-t7 { --tone: var(--lpgp-ink);    --tone-ink: #1d2738; --tone-soft: rgb(29 39 56 / .08); }
+.emp-box.is-none { --tone: #64748b; --tone-ink: var(--muted); --tone-soft: rgb(100 116 139 / .10); }
+[data-theme="dark"] .emp-box { --tone-ink: #8ab6ff; --tone-soft: rgb(var(--accent-rgb) / .15); }
+[data-theme="dark"] .emp-box.is-t1 { --tone-ink: #9db4e6; --tone-soft: rgb(46 92 190 / .17); }
+[data-theme="dark"] .emp-box.is-t2 { --tone-ink: #74c2f5; --tone-soft: rgb(22 136 216 / .16); }
+[data-theme="dark"] .emp-box.is-t3 { --tone-ink: #9cabff; --tone-soft: rgb(51 85 240 / .18); }
+[data-theme="dark"] .emp-box.is-t4 { --tone-ink: #adc1dd; --tone-soft: rgb(90 121 166 / .17); }
+[data-theme="dark"] .emp-box.is-t5 { --tone-ink: #86adf2; --tone-soft: rgb(26 95 208 / .18); }
+[data-theme="dark"] .emp-box.is-t6 { --tone-ink: #a7b3ff; --tone-soft: rgb(80 104 230 / .17); }
+[data-theme="dark"] .emp-box.is-t7 { --tone-ink: #b7c2d6; --tone-soft: rgb(120 138 170 / .13); }
+[data-theme="dark"] .emp-box.is-none { --tone: #5b6472; --tone-ink: var(--muted); --tone-soft: rgb(120 130 145 / .12); }
+.emp-box-head {
+  display: flex; align-items: center; gap: 12px; padding: 13px 16px 13px 12px;
+  border-left: 4px solid var(--tone); border-bottom: 1px solid var(--border);
+  background: linear-gradient(90deg, var(--tone-soft), transparent 78%);
+}
+.emp-box-ico {
+  flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 11px;
+  background: var(--tone); color: #fff; font: 700 13.5px/1 var(--font-sans); letter-spacing: 0.02em;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .10);
+}
+.emp-box-title { flex: 1 1 auto; min-width: 0; }
+.emp-box-title h3 { margin: 0; font: 700 16.5px/1.25 var(--font-sans); letter-spacing: -0.01em; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.emp-box-title p { margin: 2px 0 0; font: 400 12.5px/1.35 var(--font-sans); color: var(--muted); }
+.emp-box-total { flex: none; text-align: right; }
+.emp-box-total strong { display: block; font: 700 15.5px/1.25 var(--font-sans); color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.emp-box-total span { display: block; font: 400 12px/1.3 var(--font-sans); color: var(--muted); }
+.emp-box-list { list-style: none; margin: 0; padding: 4px 6px 6px; }
+.emp-box-list .emp-row {
+  display: flex; align-items: center; gap: 12px; padding: 9px 6px 9px 10px; border-radius: 10px; outline: none;
+  transition: background .12s;
+}
+.emp-box-list .emp-row + .emp-row { box-shadow: 0 -1px 0 var(--line, var(--border)); }
+.emp-box-list .emp-row:hover { background: var(--surface-2); }
+.emp-box-list .emp-row:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.emp-box-list .emp-avatar { background: var(--tone-soft); color: var(--tone-ink); }
+.emp-box-who { flex: 1 1 auto; min-width: 0; }
+.emp-box-who .emp-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.emp-box-who small { display: block; margin-top: 1px; font: 400 12px/1.3 var(--font-sans); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.emp-box-meta { flex: none; text-align: right; }
+.emp-box-meta strong { display: block; font: 600 13.5px/1.3 var(--font-sans); color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.emp-box-meta small { display: block; margin-top: 1px; font: 400 12px/1.3 var(--font-sans); color: var(--muted); white-space: nowrap; }
+.emp-box-edit {
+  flex: none; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border-radius: 8px; cursor: pointer;
+  border: 1px solid transparent; background: none; color: var(--muted); opacity: 0; transition: opacity .12s, color .12s, border-color .12s;
+}
+.emp-row:hover .emp-box-edit, .emp-row:focus-within .emp-box-edit, .emp-box-edit:focus-visible { opacity: 1; }
+.emp-box-edit:hover { color: var(--accent); border-color: var(--border-bright); background: var(--surface); }
+.emp-box-edit:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (hover: none) { .emp-box-edit { opacity: 1; } }
+@media (max-width: 760px) {
+  .emp-boxes { columns: auto; }
+  .emp-box-edit { opacity: 1; }
+  .emp-box-head { padding: 12px 14px 12px 10px; }
+  .emp-box-meta small { white-space: normal; max-width: 150px; }
+}
+@media (max-width: 420px) {
+  .emp-box-list .emp-row { flex-wrap: wrap; row-gap: 2px; }
+  .emp-box-who { flex-basis: calc(100% - 100px); }
+  .emp-box-meta { flex: 1 1 100%; display: flex; align-items: baseline; gap: 8px; padding-left: 46px; text-align: left; }
+  .emp-box-meta small { max-width: none; }
+  .emp-box-edit { position: absolute; right: 8px; }
+  .emp-box-list .emp-row { position: relative; padding-right: 44px; }
+}
+@media (prefers-reduced-motion: reduce) { .emp-box-list .emp-row, .emp-box-edit { transition: none; } }
+
+/* ── LPGP colours and theme touches ──────────────────────────────────────────
+   LPGP is one electric blue on black, with white and slate greys. These are its
+   blues by name, and two looks the dashboard, the Salary page and the sign-in
+   page already share: a soft blue glow in the corner of a page's main panel,
+   and a thin lit line along its top edge. They say "this is LPGP" and nothing
+   more: green, amber and red keep meaning paid, waiting and overdue. */
+:root {
+  --lpgp-electric: #1f6feb;
+  --lpgp-royal:    #1f3feb;   /* the blue of LPGP's printed documents */
+  --lpgp-cobalt:   #0f4fb8;
+  --lpgp-azure:    #0b79c9;
+  --lpgp-indigo:   #3a55d8;
+  --lpgp-navy:     #14306e;
+  --lpgp-steel:    #48658f;
+  --lpgp-ink:      #1d2738;
+  --lpgp-glow: radial-gradient(120% 140% at 0% 0%, rgb(var(--accent-rgb) / .09), transparent 55%), radial-gradient(90% 120% at 100% 100%, rgb(var(--accent-rgb) / .045), transparent 60%);
+  --lpgp-edge: linear-gradient(90deg, transparent 2%, rgb(var(--accent-rgb) / .60) 16%, rgb(var(--accent-rgb) / .28) 46%, transparent 78%);
+}
+[data-theme="dark"] {
+  --lpgp-electric: #2f80ff;
+  --lpgp-royal:    #3355f0;
+  --lpgp-cobalt:   #1a5fd0;
+  --lpgp-azure:    #1688d8;
+  --lpgp-indigo:   #5068e6;
+  --lpgp-navy:     #1e448f;
+  --lpgp-steel:    #5a79a6;
+  --lpgp-ink:      #2c3954;
+  --lpgp-glow: radial-gradient(120% 140% at 0% 0%, rgb(var(--accent-rgb) / .15), transparent 55%), radial-gradient(90% 120% at 100% 100%, rgb(var(--accent-rgb) / .07), transparent 60%);
+  --lpgp-edge: linear-gradient(90deg, transparent 2%, rgb(var(--accent-rgb) / .85) 16%, rgb(var(--accent-rgb) / .35) 46%, transparent 78%);
+}
+
+/* A page's main panel: the glow and the lit edge */
+.dl-bar, .pf-panel.pf-hero {
+  background: var(--lpgp-edge) top left / 100% 1px no-repeat, var(--lpgp-glow), var(--surface);
+}
+/* Deals: the four figures start in the brand blue */
+.dl-sum { background: var(--lpgp-edge) top left / 100% 1px no-repeat, var(--surface); }
+.dl-sum-cell:first-child { background: linear-gradient(120deg, rgb(var(--accent-rgb) / .08), transparent 72%); }
+.dl-sum-cell:first-child .dl-sum-k svg { color: var(--accent); }
+[data-theme="dark"] .dl-sum-cell:first-child { background: linear-gradient(120deg, rgb(var(--accent-rgb) / .13), transparent 72%); }

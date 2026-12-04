@@ -1046,7 +1046,13 @@ function restoreEmpTableHead() {
   const head = document.querySelector('#page-employees .emp-table thead');
   if (head && head.dataset.view !== 'dept') { head.innerHTML = EMP_TABLE_HEAD; head.dataset.view = 'dept'; }
 }
+// Which of the two layouts is on the page: the department boxes, or the one list by salary
+function empShowLayout(view) {
+  document.getElementById('empBoxes')?.classList.toggle('hidden', view !== 'dept');
+  document.getElementById('empListCard')?.classList.toggle('hidden', view === 'dept');
+}
 function renderEmpSalaryList(base) {
+  empShowLayout('salary');
   const list = base.filter(e => !_empFilter.dept || (e.department || 'No department') === _empFilter.dept)
     .sort((a, b) => gbpSalary(b) - gbpSalary(a) || a.name.localeCompare(b.name));
   const head = document.querySelector('#page-employees .emp-table thead');
@@ -1096,42 +1102,61 @@ function renderEmpTable() {
   document.querySelectorAll('#empViewSeg button').forEach(b => b.classList.toggle('active', b.dataset.v === _empFilter.view));
   if (_empFilter.view === 'salary') return renderEmpSalaryList(base);
   restoreEmpTableHead();
+  renderEmpBoxes(base, search);
+}
 
-  const list = base.filter(e => !_empFilter.dept || (e.department || 'No department') === _empFilter.dept)
-    // Within each department, highest salary first, compared in GBP so ₱ and
-    // AED salaries rank fairly against £ ones.
-    .sort((a, b) => (a.department || '~').localeCompare(b.department || '~')
-      || salFxToGBP(parseFloat(b.annual_salary) || 0, b.currency) - salFxToGBP(parseFloat(a.annual_salary) || 0, a.currency)
-      || a.name.localeCompare(b.name));
-  const tbody = document.getElementById('empTable');
+// By department: each department in a box of its own, the people in it highest salary
+// first (compared in GBP so ₱ and AED rank fairly against £). Salaries and the box's
+// total are the admin's only; everyone else gets the same boxes without them.
+const EMP_BOX_TONES = 8;
+// Each department keeps one colour: its place in the A to Z of every department, so
+// neighbours differ and the colour does not change with the filters
+function empDeptTone(name) {
+  const all = [...new Set((allEmployeesData || []).map(e => e.department).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  return Math.max(0, all.indexOf(name)) % EMP_BOX_TONES;
+}
+const empDeptMark = name => { const w = String(name).trim().split(/\s+/).filter(Boolean); return ((w.length > 1 ? w[0][0] + w[1][0] : (w[0] || '?').slice(0, 2))).toUpperCase(); };
+function renderEmpBoxes(base, search) {
+  empShowLayout('dept');
+  const box = document.getElementById('empBoxes');
+  if (!box) return;
+  const NONE = 'No department';
+  const list = base.filter(e => !_empFilter.dept || (e.department || NONE) === _empFilter.dept);
   if (!list.length) {
-    tbody.innerHTML = `<tr><td colspan="7"><div class="emp-empty">${search || _empFilter.dept || _empFilter.type ? 'Nobody matches these filters.' : 'No employees yet.'}</div></td></tr>`;
+    box.className = 'emp-boxes is-one';
+    box.innerHTML = `<div class="card emp-card"><div class="emp-empty">${search || _empFilter.dept || _empFilter.type ? 'Nobody matches these filters.' : 'No employees yet.'}</div></div>`;
     return;
   }
   const isAdmin = currentUser && currentUser.role === 'admin';
-  let lastDept = null;
-  tbody.innerHTML = list.map(emp => {
-    const dept = emp.department || 'No department';
-    const groupRow = !_empFilter.dept && dept !== lastDept
-      ? `<tr class="emp-group"><td colspan="7">${esc(dept)}<span>${counts[dept] || ''}</span></td></tr>` : '';
-    lastDept = dept;
-    const status = emp.active
-      ? '<span class="emp-dot emp-dot--on"></span>Active'
-      : `<span class="emp-dot"></span>${emp.termination_date ? 'Left ' + fmtDateShort(emp.termination_date) : 'Inactive'}`;
-    return groupRow + `<tr class="emp-row${emp.active ? '' : ' is-left'}" onclick="openEmployeeProfile(${emp.id})">
-      <td>
-        <div class="emp-name-cell">
+  const groups = {};
+  list.forEach(e => { const d = e.department || NONE; (groups[d] = groups[d] || []).push(e); });
+  const names = Object.keys(groups).sort((a, b) => (a === NONE) - (b === NONE) || a.localeCompare(b));
+  const EDIT = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>';
+  box.className = 'emp-boxes' + (names.length === 1 ? ' is-one' : '');
+  box.innerHTML = names.map(dept => {
+    const people = groups[dept].slice().sort((a, b) => gbpSalary(b) - gbpSalary(a) || a.name.localeCompare(b.name));
+    const here = people.filter(e => e.active), n = people.length;
+    const payroll = here.filter(e => e.employment_type !== 'self_employed').length, self = here.length - payroll, gone = n - here.length;
+    const made = [payroll ? `${payroll} payroll` : '', self ? `${self} self-employed` : '', gone ? `${gone} left` : ''].filter(Boolean).join(' · ');
+    const total = here.reduce((a, e) => a + gbpSalary(e), 0), mixed = here.some(e => e.currency && e.currency !== 'GBP' && e.annual_salary > 0);
+    return `<section class="emp-box${dept === NONE ? ' is-none' : ` is-t${empDeptTone(dept)}`}" data-dept="${esc(dept)}">
+      <header class="emp-box-head">
+        <span class="emp-box-ico" aria-hidden="true">${dept === NONE ? '–' : esc(empDeptMark(dept))}</span>
+        <div class="emp-box-title"><h3>${esc(dept)}</h3><p>${n} ${n === 1 ? 'person' : 'people'}${made ? ` · ${made}` : ''}</p></div>
+        ${isAdmin && total > 0 ? `<div class="emp-box-total"><strong>${mixed ? 'about ' : ''}${poundsWhole(total)}</strong> <span>a year</span></div>` : ''}
+      </header>
+      <ul class="emp-box-list">${people.map(emp => {
+        const type = emp.employment_type === 'self_employed' ? 'Self-employed' : 'Payroll';
+        const when = emp.active ? (emp.start_date ? `since ${fmtDateShort(emp.start_date)}` : '') : (emp.termination_date ? `left ${fmtDateShort(emp.termination_date)}` : 'no longer active');
+        const pay = isAdmin && emp.annual_salary > 0 ? fmtMoney(emp.annual_salary, emp.currency).replace(/\.00$/, '') : '';
+        return `<li class="emp-row${emp.active ? '' : ' is-left'}" role="button" tabindex="0" onclick="openEmployeeProfile(${emp.id})" onkeydown="if (event.target === this && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); openEmployeeProfile(${emp.id}); }">
           <span class="emp-avatar">${esc(empInitials(emp.name))}</span>
-          <span><span class="emp-name">${esc(emp.name)}${probationOpen(emp) ? ' <span class="emp-probation" title="On probation">Probation</span>' : ''}</span><small>${esc(emp.job_title || emp.email || '')}</small></span>
-        </div>
-      </td>
-      <td>${esc(emp.department || '—')}</td>
-      <td>${emp.employment_type === 'self_employed' ? 'Self-employed' : 'Payroll'}${emp.currency && emp.currency !== 'GBP' ? ` <span class="es-cur">${esc(emp.currency)}</span>` : ''}</td>
-      <td class="dt-r">${isAdmin && emp.annual_salary > 0 ? fmtMoney(emp.annual_salary, emp.currency).replace(/\.00$/, '') : '—'}</td>
-      <td>${emp.start_date ? fmtDateShort(emp.start_date) : '—'}</td>
-      <td class="emp-status">${status}</td>
-      <td class="emp-act"><button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();epEdit(${emp.id})">Edit</button></td>
-    </tr>`;
+          <div class="emp-box-who"><span class="emp-name">${esc(emp.name)}${probationOpen(emp) ? ' <span class="emp-probation" title="On probation">Probation</span>' : ''}</span><small>${esc(emp.job_title || emp.email || '')}</small></div>
+          <div class="emp-box-meta">${pay ? `<strong>${pay}</strong>` : ''}<small>${type}${when ? ` · ${when}` : ''}</small></div>
+          <button type="button" class="emp-box-edit" title="Edit ${esc(emp.name)}" aria-label="Edit ${esc(emp.name)}" onclick="event.stopPropagation();epEdit(${emp.id})">${EDIT}</button>
+        </li>`;
+      }).join('')}</ul>
+    </section>`;
   }).join('');
 }
 
@@ -1778,14 +1803,17 @@ function renderDashOverview(o) {
     : '<div class="db-coll-more">Every deal is paid.</div>'}` : dashEmpty('No deals yet.'));
 
   // ── Hotels still to pay, and contracts ending
-  const hotelsOpen = (o.hotelData || []).filter(h => h.status !== 'paid');
+  // Each says which year's event it is for, the nearest year first
+  const hotelsOpen = (o.hotelData || []).filter(h => h.status !== 'paid')
+    .map((h, i) => ({ h, i, yr: parseInt(h.event_year, 10) || 0 }))
+    .sort((a, b) => (a.yr || 9999) - (b.yr || 9999) || a.i - b.i);
   const hotelsCard = dashCard('Hotels to pay', { page: 'hotels', label: 'Hotels' }, hotelsOpen.length ? `
     <ul class="db-list">
-      ${hotelsOpen.slice(0, 5).map(h => `<li class="db-row">
-        <span class="db-list-name">${esc(h.event_name || '')}<small>${esc(h.hotel || '')}</small></span>
+      ${hotelsOpen.slice(0, 5).map(({ h, yr }) => `<li class="db-row">
+        <span class="db-list-name"><span class="db-name-line"><span class="db-name-text">${esc(h.event_name || '')}</span>${yr ? `<span class="db-yr" title="For the ${yr} event">${yr}</span>` : ''}</span><small>${esc(h.hotel || '')}</small></span>
         <span class="db-tag ${h.status === 'partial' ? 'is-warn' : ''}">${h.status === 'partial' ? 'Part paid' : 'Pending'}</span>
       </li>`).join('')}
-    </ul>` : dashEmpty('All hotel bills are settled.'));
+    </ul>${hotelsOpen.length > 5 ? `<div class="db-coll-more">and ${hotelsOpen.length - 5} more on the Hotels page</div>` : ''}` : dashEmpty('All hotel bills are settled.'));
 
   const today = now.toISOString().slice(0, 10);
   const expiring = Array.isArray(o.expiring) ? o.expiring : [];
@@ -3477,11 +3505,35 @@ function payGroupOf(row) {
     sub: `Paid without a payslip, in ${inCur}` };
 }
 const PAY_GROUP_LEFT = { key: 'zz_left', label: 'Left', tag: '', tone: 'left', icon: PAY_ICONS.left, order: 9, sub: 'People who no longer work here' };
+// Sections can be minimised to their heading. Which ones are shut is remembered on this
+// device. While a search or one person is picked, every section shows, so nothing found is hidden.
+const PAY_SHUT_KEY = 'lpgp:payShut';
+function payShutSet() {
+  try { return new Set((JSON.parse(localStorage.getItem(PAY_SHUT_KEY)) || []).map(String)); } catch { return new Set(); }
+}
+const payShut = key => !_pay.emp && !(_pay.q || '').trim() && payShutSet().has(String(key));
+function payToggleGroup(key) {
+  const shut = payShutSet(), sec = [...document.querySelectorAll('#page-salary .pay-group')].find(el => el.dataset.group === String(key));
+  const now = sec ? !sec.classList.contains('is-shut') : !shut.has(String(key));
+  if (now) shut.add(String(key)); else shut.delete(String(key));
+  try { localStorage.setItem(PAY_SHUT_KEY, JSON.stringify([...shut])); } catch { /* it still shuts until the page is reloaded */ }
+  if (!sec) return;
+  sec.classList.toggle('is-shut', now);
+  const btn = sec.querySelector('.pay-group-toggle');
+  if (btn) { btn.setAttribute('aria-expanded', now ? 'false' : 'true'); btn.title = now ? 'Show the people' : 'Minimise'; }
+}
+// A click anywhere on the heading opens or shuts it, except on a button in it
+function payGroupHeadClick(e, key) {
+  if (e.target.closest('button, a, label, input, select')) return;
+  payToggleGroup(key);
+}
 // The heading of a section: what it is on the left, how it stands on the right
 function payGroupHead(g, stats, action = '') {
-  return `<header class="pay-group-head">
+  const shut = payShut(g.key), key = esc(g.key);
+  return `<header class="pay-group-head${action ? '' : ' no-act'}" onclick="payGroupHeadClick(event, '${key}')">
       <span class="pay-group-icon">${g.icon}</span>
       <div class="pay-group-title"><h3>${esc(g.label)}${g.tag ? ` <span class="pay-group-tag">${esc(g.tag)}</span>` : ''}</h3><p>${esc(g.sub)}</p></div>
+      <button type="button" class="pay-group-toggle" aria-expanded="${shut ? 'false' : 'true'}" aria-label="${esc(g.label)}${g.tag ? ' ' + esc(g.tag) : ''}: show or minimise" title="${shut ? 'Show the people' : 'Minimise'}" onclick="event.stopPropagation();payToggleGroup('${key}')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></button>
       <div class="pay-group-stats">${stats}</div>
       ${action}
     </header>`;
@@ -3941,10 +3993,16 @@ function payMonthHtml(year, month, attention, isNow) {
   const money = by => Object.keys(by).sort((a, b) => (a === 'GBP' ? -1 : b === 'GBP' ? 1 : a.localeCompare(b))).map(c => payMoney(by[c], c));
   const owed = totals(due, m => m.left), paidBy = totals(everyone.filter(x => x.m.logged > 0), m => m.logged);
   const gbp = Object.keys(owed).reduce((a, c) => a + salFxToGBP(owed[c], c), 0);
-  const hero = !everyone.length ? 'Nobody to pay' : due.length ? money(owed).join('<i> + </i>') : later ? `All paid except ${later} set aside` : 'All paid';
+  // Owed in more than pounds: each currency on its own line, one under the other, then
+  // what it all comes to in pounds beneath a rule, like a column of figures and its total
+  const owedCodes = Object.keys(owed).sort((a, b) => (a === 'GBP' ? -1 : b === 'GBP' ? 1 : a.localeCompare(b)));
+  const stacked = owedCodes.some(c => c !== 'GBP');
+  const owedHtml = !stacked ? money(owed).join('<i> + </i>')
+    : owedCodes.map(c => `<span class="pay-run-line"><span class="pay-run-fig">${payMoney(owed[c], c)}</span>${c !== 'GBP' && owedCodes.length > 1 ? ` <small>about ${poundsWhole(salFxToGBP(owed[c], c))}</small>` : ''}</span>`).join('') +
+      `<span class="pay-run-sum"><span>About</span> <b>${poundsWhole(gbp)}</b> <span>${owedCodes.length > 1 ? 'in all' : 'in pounds'}</span></span>`;
+  const hero = !everyone.length ? 'Nobody to pay' : due.length ? owedHtml : later ? `All paid except ${later} set aside` : 'All paid';
   const sub = !everyone.length ? `Nobody is on the books for ${label}.`
-    : [`${paidUp.length} of ${everyone.length} ${everyone.length === 1 ? 'person' : 'people'} paid`, part ? `${part} paid in part` : '', none ? `${none} with nothing owed` : '',
-      Object.keys(owed).length > 1 ? `about ${poundsWhole(gbp)} in all` : ''].filter(Boolean).join(' · ');
+    : [`${paidUp.length} of ${everyone.length} ${everyone.length === 1 ? 'person' : 'people'} paid`, part ? `${part} paid in part` : '', none ? `${none} with nothing owed` : ''].filter(Boolean).join(' · ');
   const done = everyone.length ? Math.round(paidUp.length / everyone.length * 100) : 0;
   // The pay run: what is still to pay, and the steps to get there
   const groupOf = key => everyone.filter(x => payGroupOf(x.row).key === key);
@@ -3969,7 +4027,7 @@ function payMonthHtml(year, month, attention, isNow) {
   const kpis = `<section class="card pay-run" id="payDrop">
       <div class="pay-run-total">
         <span class="pay-run-label">${due.length ? 'Still to pay for' : 'Pay for'} ${esc(label)}</span>
-        <div class="pay-run-amount${due.length || later ? '' : ' is-done'}">${hero}</div>
+        <div class="pay-run-amount${due.length || later ? '' : ' is-done'}${due.length && stacked ? ' is-stacked' : ''}">${hero}</div>
         <span class="pay-run-meta">${sub}</span>
         ${everyone.length ? `<span class="pay-run-bar" role="img" aria-label="${done}% of people paid"><span style="width:${done}%"></span></span>` : ''}
       </div>
@@ -4046,7 +4104,7 @@ function payGroupsHtml(list, year, month, partial) {
     // (people paid in part are topped up one by one: when there are any, the button says what it covers)
     const dueSum = due.reduce((a, x) => a + x.m.left, 0);
     const action = due.length > 1 ? `<button class="btn btn-ghost btn-sm pay-group-act" onclick="openPayAll('${g.key}')">${due.length === owing.length ? `Mark all ${due.length} paid` : `Mark ${due.length} paid (${payMoney(dueSum, cur)})`}</button>` : '';
-    return `<section class="pay-group is-${g.tone}" data-group="${esc(g.key)}">${payGroupHead(g, stats, action)}<div class="pay-rows">${rows}</div></section>`;
+    return `<section class="pay-group is-${g.tone}${payShut(g.key) ? ' is-shut' : ''}" data-group="${esc(g.key)}">${payGroupHead(g, stats, action)}<div class="pay-rows">${rows}</div></section>`;
   }).join('');
 }
 
@@ -4071,7 +4129,7 @@ function payLeftHtml(year, month) {
       </div>`;
   }).join('');
   const stats = `<div class="pay-group-sum"><strong${owedTo ? '' : ' class="is-done"'}>${owedTo ? `${owedTo} still owed` : 'Nothing owed'}</strong><span>${rows.length} ${rows.length === 1 ? 'person' : 'people'} with pay in ${year}</span></div>`;
-  return `<section class="pay-group is-left" data-group="left">${payGroupHead(PAY_GROUP_LEFT, stats)}<div class="pay-rows">${body}</div></section>`;
+  return `<section class="pay-group is-left${payShut(PAY_GROUP_LEFT.key) ? ' is-shut' : ''}" data-group="${PAY_GROUP_LEFT.key}">${payGroupHead(PAY_GROUP_LEFT, stats)}<div class="pay-rows">${body}</div></section>`;
 }
 
 // Someone self-employed who ended last year with more paid and deducted than that year came
@@ -4242,7 +4300,7 @@ function payYearHtml(year) {
     const stats = gone ? `<div class="pay-group-sum"><strong${owed ? '' : ' class="is-done"'}>${owed ? `${owed} still owed` : 'Nothing owed'}</strong><span>${n} ${people} with pay in ${year}</span></div>`
       : `<div class="pay-group-sum"><strong${leftSum > 0.5 ? '' : ' class="is-done"'}>${leftSum > 0.5 ? payMoney(leftSum, cur) : 'All paid'}</strong><span>${leftSum > 0.5 ? `left to pay in ${year}` : `for ${year}`}</span></div>
         <div class="pay-group-prog"><span class="pay-bar" role="img" aria-label="${payMoneyShort(paidSum, cur)} paid so far"><span style="width:${paidSum + leftSum > 0.5 ? Math.round(paidSum / (paidSum + leftSum) * 100) : 0}%"></span></span><small>${payMoneyShort(paidSum, cur)} paid · ${n} ${people}</small></div>`;
-    return `<section class="pay-group is-${g.tone}" data-group="${esc(g.key)}">${payGroupHead(g, stats)}
+    return `<section class="pay-group is-${g.tone}${payShut(g.key) ? ' is-shut' : ''}" data-group="${esc(g.key)}">${payGroupHead(g, stats)}
         <div class="pay-rows">${g.items.slice().sort((a, b) => String(a.name).localeCompare(String(b.name))).map(r => {
           const cur = payCur(r), left = payHasLeft(r), rem = leftOf(r), onBooks = (r.months || []).length > 0, prog = left || !onBooks ? null : payProgress(r, asOf);
           // The last column: what is left; for someone who has left, what they are still owed;
@@ -6934,12 +6992,9 @@ let _portShowProgramme = (() => { try { return localStorage.getItem('portShowPro
 // How the event list at the foot of the page is laid out: a section for each producer team,
 // or every event in date order with a section for each month. Remembered per browser.
 let _portListView = (() => { try { return localStorage.getItem('portListView') === 'timeline' ? 'timeline' : 'team'; } catch { return 'team'; } })();
-function setPortListView(view) {
-  const v = view === 'timeline' ? 'timeline' : 'team';
-  if (v === _portListView) return;
-  _portListView = v;
-  try { localStorage.setItem('portListView', v); } catch { /* private mode: not remembered */ }
-  // (the list is redrawn in place: its heading stays where it was on the screen)
+// The event list is redrawn in place: its heading stays where it was on the screen, and the
+// keyboard stays on the button that was pressed
+function portRedrawList(focusSel) {
   const head = () => document.querySelector('#portfolioGrid .pf-list--events .pf-list-hd');
   const was = head() ? head().getBoundingClientRect().top : null;
   renderPortfolioGrid();
@@ -6950,8 +7005,23 @@ function setPortListView(view) {
     while (box && box !== document.body && !(box.scrollHeight > box.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
     if (Math.abs(by) > 1) { if (box && box !== document.body) box.scrollTop += by; else window.scrollBy(0, by); }
   }
-  const on = document.querySelector(`#portfolioGrid .pf-view-seg button[data-v="${v}"]`);
+  const on = focusSel && document.querySelector(focusSel);
   if (on) on.focus({ preventScroll: true });
+}
+function setPortListView(view) {
+  const v = view === 'timeline' ? 'timeline' : 'team';
+  if (v === _portListView) return;
+  _portListView = v;
+  try { localStorage.setItem('portListView', v); } catch { /* private mode: not remembered */ }
+  portRedrawList(`#portfolioGrid .pf-view-seg button[data-v="${v}"]`);
+}
+// The event list narrowed to one producer team ('' is every team). Pressing the team that
+// is already chosen goes back to every team.
+const PORT_NO_TEAM = '~none';
+let _portTeamFilter = '';
+function setPortTeam(key) {
+  _portTeamFilter = key && key !== _portTeamFilter ? key : '';
+  portRedrawList(`#portfolioGrid .pf-teams button[data-team="${CSS.escape(_portTeamFilter)}"]`);
 }
 
 const PORT_PRODUCERS = ['Gio & Karam', 'Tara & Maryam', 'Fidak', 'Santos', 'Arj & Leena'];
@@ -7257,13 +7327,28 @@ function renderPortfolioGrid() {
     </section>`;
 
   // ── Event list by producer team ──
-  const byProducer = new Map();
+  const producerRank = (p) => { const i = PORT_PRODUCERS.map(portGroupKey).indexOf(portGroupKey(p)); return i === -1 ? PORT_PRODUCERS.length : i; };
+  // The teams as pills, to show one team's events at a time (in either layout)
+  const teamKeyOf = e => (e.producer ? portGroupKey(e.producer) : PORT_NO_TEAM);
+  const teamPills = new Map();
   filtered.forEach(e => {
+    const k = teamKeyOf(e);
+    if (!teamPills.has(k)) teamPills.set(k, { key: k, name: e.producer || 'Other events', n: 0 });
+    teamPills.get(k).n++;
+  });
+  _portTeams.filter(t => !teamPills.has(t.key) && !portfolioData.some(e => portGroupKey(e.producer) === t.key)).forEach(t => teamPills.set(t.key, { key: t.key, name: t.name, n: 0 }));
+  if (_portTeamFilter && !teamPills.has(_portTeamFilter)) _portTeamFilter = '';
+  const pills = [...teamPills.values()].sort((a, b) => (a.key === PORT_NO_TEAM) - (b.key === PORT_NO_TEAM) || producerRank(a.name) - producerRank(b.name) || a.name.localeCompare(b.name));
+  const listed = _portTeamFilter ? filtered.filter(e => teamKeyOf(e) === _portTeamFilter) : filtered;
+  const teamPillsHtml = pills.length > 1 ? `<div class="pf-teams" role="group" aria-label="Show one team's events">
+          ${[{ key: '', name: 'All teams', n: filtered.length }, ...pills].map(t => `<button type="button" class="emp-chip${_portTeamFilter === t.key ? ' active' : ''}" data-team="${esc(t.key)}" aria-pressed="${_portTeamFilter === t.key}" onclick="setPortTeam(this.dataset.team)">${esc(t.name)}<span>${t.n}</span></button>`).join('')}
+        </div>` : '';
+  const byProducer = new Map();
+  listed.forEach(e => {
     const k = e.producer || '';
     if (!byProducer.has(k)) byProducer.set(k, []);
     byProducer.get(k).push(e);
   });
-  const producerRank = (p) => { const i = PORT_PRODUCERS.map(portGroupKey).indexOf(portGroupKey(p)); return i === -1 ? PORT_PRODUCERS.length : i; };
   const producers = [...byProducer.keys()].sort((a, b) => {
     if (!a) return 1; if (!b) return -1;
     return producerRank(a) - producerRank(b) || a.localeCompare(b);
@@ -7272,6 +7357,7 @@ function renderPortfolioGrid() {
   const listedKeys = new Set(producers.map(portGroupKey));
   const newTeams = _portTeams
     .filter(t => !listedKeys.has(t.key) && !portfolioData.some(e => portGroupKey(e.producer) === t.key))
+    .filter(t => !_portTeamFilter || t.key === _portTeamFilter)
     .sort((a, b) => a.name.localeCompare(b.name));
   // Dated first, soonest first; a month with the day TBC keeps its month;
   // no date at all goes last.
@@ -7305,7 +7391,7 @@ function renderPortfolioGrid() {
   const monthGroups = () => {
     const monthOf = e => (e.event_date && e.date_tbc !== 'date' ? String(e.event_date).slice(0, 7) : '');
     const day = e => String(e.event_date || '').slice(0, 10);
-    const inOrder = [...filtered].sort((a, b) => {
+    const inOrder = [...listed].sort((a, b) => {
       const am = monthOf(a), bm = monthOf(b);
       if (am !== bm) return !am ? 1 : !bm ? -1 : am.localeCompare(bm);
       return ((a.date_tbc === 'day' ? 1 : 0) - (b.date_tbc === 'day' ? 1 : 0)) || day(a).localeCompare(day(b)) || String(a.name).localeCompare(String(b.name));
@@ -7328,9 +7414,10 @@ function renderPortfolioGrid() {
   const timeline = _portListView === 'timeline';
   const listHtml =
     `<section class="pf-list pf-list--events${timeline ? ' pf-list--timeline' : ''}">
-      <div class="pf-list-hd">
+      <div class="pf-list-hd${teamPillsHtml ? ' has-teams' : ''}">
         <h2 class="pf-panel-title">${timeline ? 'Events in date order' : 'Events by producer team'}</h2>
-        <span class="pf-panel-aside">${count(filtered.length)} · see each event's deals under Revenue by series</span>
+        ${teamPillsHtml}
+        <span class="pf-panel-aside">${_portTeamFilter ? `${listed.length} of ${count(filtered.length)}` : count(filtered.length)} · see each event's deals under Revenue by series</span>
         <div class="emp-seg pf-view-seg" role="group" aria-label="How the events are listed">
           <button type="button" data-v="team" class="${timeline ? '' : 'active'}" aria-pressed="${!timeline}" onclick="setPortListView('team')">By producer team</button>
           <button type="button" data-v="timeline" class="${timeline ? 'active' : ''}" aria-pressed="${timeline}" onclick="setPortListView('timeline')">In date order</button>
