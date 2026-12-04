@@ -457,8 +457,9 @@ async function spDelete(id, name) {
 // has taken it. A receipt dropped here is read by the server (the quarter, the nine boxes,
 // when it was sent, HMRC's receipt ID) and filed under its quarter; one that cannot be
 // read is filed under the quarter the person picks. Quarters with nothing stored show as
-// gaps, so a missing receipt is noticed.
-let _vat = { rows: [], busy: 0, fresh: null, hint: null, open: new Set(), drawn: '' };
+// gaps, so a missing receipt is noticed. Quarters from before the first stored one can be
+// added too, and a quarter with no receipt to hand can be typed in by hand (vatTypeIn).
+let _vat = { rows: [], busy: 0, fresh: null, hint: null, suggest: null, like: null, open: new Set(), drawn: '' };
 const VAT_MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const VAT_MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const VAT_BOXES = [
@@ -537,10 +538,12 @@ function vatCard(r, many) {
       + (late > 0 ? `<span class="vat-chip vat-chip--late">${VAT_ICON.clock}${late} day${late === 1 ? '' : 's'} after the deadline of ${esc(fmtDateShort(r.due))}</span>`
         : `<span class="vat-chip">${VAT_ICON.clock}On time, it was due by ${esc(fmtDateShort(r.due))}</span>`);
   } else {
-    chips = `<span class="vat-chip">${VAT_ICON.clock}Due by ${esc(fmtDateShort(r.due))}</span>`;
+    chips = `<span class="vat-chip">${VAT_ICON.clock}${r.due < today() ? 'It was due by' : 'Due by'} ${esc(fmtDateShort(r.due))}</span>`;
   }
   const boxes = VAT_BOXES.filter(([k]) => typeof b[k] === 'number');
+  const typed = !r.file_name;   // typed in by hand: figures but no receipt
   const meta = [
+    typed ? '<span class="vat-typed">Typed in by hand, no receipt stored</span>' : '',
     r.receipt_id ? `<span>HMRC receipt <code>${esc(r.receipt_id)}</code><button type="button" class="vat-copy" onclick="vatCopy(${r.id})">Copy</button></span>` : '',
     r.filed_by ? `<span>Filed by ${esc(r.filed_by)}</span>` : '',
     r.notes ? `<span class="vat-note">Note: ${esc(r.notes)}</span>` : '',
@@ -553,26 +556,39 @@ function vatCard(r, many) {
     <div class="vat-chips">${chips}</div>
     ${figs ? `<dl class="vat-figs">${figs}</dl>` : `<p class="vat-nofigs">The figures could not be read from this file. Open the receipt to see them.</p>`}
     ${meta ? `<div class="vat-meta">${meta}</div>` : ''}
-    ${boxes.length ? `<details class="vat-boxes"${_vat.open.has(r.id) ? ' open' : ''} ontoggle="this.open ? _vat.open.add(${r.id}) : _vat.open.delete(${r.id})"><summary>All nine boxes</summary>
+    ${boxes.length ? `<details class="vat-boxes"${_vat.open.has(r.id) ? ' open' : ''} ontoggle="this.open ? _vat.open.add(${r.id}) : _vat.open.delete(${r.id})"><summary>${boxes.length === VAT_BOXES.length ? 'All nine boxes' : 'Box by box'}</summary>
       <div class="vat-box-list">${boxes.map(([k, label]) => `<div><span>${k}</span><span>${label}</span><b>${vatMoney(b[k])}</b></div>`).join('')}</div></details>` : ''}
     <footer class="vat-acts">
-      <a class="btn btn-ghost btn-sm" href="/api/vat-returns/${r.id}/file" target="_blank" rel="noopener">View receipt</a>
+      ${typed ? `<button type="button" class="btn btn-ghost btn-sm" onclick="vatChoose('${r.period_end}', null, ${r.id})">Add the receipt</button>`
+        : `<a class="btn btn-ghost btn-sm" href="/api/vat-returns/${r.id}/file" target="_blank" rel="noopener">View receipt</a>`}
       <button type="button" class="btn btn-ghost btn-sm" onclick="vatEdit(${r.id})">Edit</button>
       <button type="button" class="btn btn-ghost btn-sm ep-danger" onclick="vatRemove(${r.id})">Remove</button>
-      <span class="vat-file">${esc(r.file_name)}</span>
+      ${typed ? '' : `<span class="vat-file">${esc(r.file_name)}</span>`}
     </footer>
   </article>`;
 }
 
-function vatGap(m) {
+function vatGap(m, like) {
   const tag = vatQuarterTag(m.period_end);
   const says = m.state === 'open' ? `This quarter ends on ${fmtDateShort(m.period_end)}. Its return is due by ${fmtDateShort(m.due)}.`
     : m.state === 'due' ? `The quarter has ended. Its return is due by ${fmtDateShort(m.due)}; add the receipt here once it is sent.`
     : `Nothing is stored for this quarter. Its return was due by ${fmtDateShort(m.due)}.`;
   return `<article class="vat-gap vat-gap--${m.state}" data-end="${m.period_end}">
     <div class="vat-gap-text"><div class="vat-when"><h3>${esc(vatPeriodLabel(m.period_end))}</h3>${tag ? `<span class="vat-q">${tag}</span>` : ''}</div><p>${esc(says)}</p></div>
-    ${m.state === 'open' ? '' : `<button type="button" class="btn btn-ghost btn-sm" onclick="vatChoose('${m.period_end}')">Add the receipt</button>`}
+    ${m.state === 'open' ? '' : `<div class="vat-gap-acts"><button type="button" class="btn btn-ghost btn-sm" onclick="vatChoose('${m.period_end}', null, ${like})">Add the receipt</button>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="vatTypeIn({ like: ${like}, period_end: '${m.period_end}' })">Type the figures in</button></div>`}
   </article>`;
+}
+
+// Under the oldest stored return: the way in for the quarters before it
+function vatEarlier(mine) {
+  const first = mine.map(r => r.period_end).sort()[0], before = vatAddMonths(first, -3), like = mine[0].id;
+  const from = new Date(Date.UTC(+first.slice(0, 4), +first.slice(5, 7) - 3, 1));
+  return `<section class="vat-earlier" data-before="${before}">
+    <div class="vat-earlier-text"><h3>Earlier quarters</h3><p>Returns from before ${VAT_MON[from.getUTCMonth()]} ${from.getUTCFullYear()} can be kept here too. Add each receipt, or type the figures in if there is no receipt to hand.</p></div>
+    <div class="vat-gap-acts"><button type="button" class="btn btn-ghost btn-sm" onclick="vatChoose(null, '${before}', ${like})">Add a receipt</button>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="vatTypeIn({ like: ${like}, period_end: '${before}' })">Type the figures in</button></div>
+  </section>`;
 }
 
 function renderVat() {
@@ -586,8 +602,8 @@ function renderVat() {
   const key = r => r.vat_number || r.business_name || '';
   const groups = [...new Set(rows.map(key))];
   const many = groups.length > 1;
-  const list = mine => [...mine.map(r => ({ end: r.period_end, html: vatCard(r, many) })), ...vatMissing(mine).map(m => ({ end: m.period_end, html: vatGap(m) }))]
-    .sort((a, b) => b.end.localeCompare(a.end)).map(x => x.html).join('');
+  const list = mine => [...mine.map(r => ({ end: r.period_end, html: vatCard(r, many) })), ...vatMissing(mine).map(m => ({ end: m.period_end, html: vatGap(m, mine[0].id) }))]
+    .sort((a, b) => b.end.localeCompare(a.end)).map(x => x.html).join('') + vatEarlier(mine);
   const body = !rows.length
     ? `<div class="card vat-empty"><div class="empty-title">No VAT returns stored yet</div><div class="empty-hint">Add the first receipt above. Each quarter then has its own row here, and a quarter with no receipt is pointed out.</div></div>`
     : groups.map(g => {
@@ -599,7 +615,7 @@ function renderVat() {
       <div class="vat-drop-ico">${VAT_ICON.up}</div>
       <div class="vat-drop-text">
         <h3>${busy ? 'Reading the receipt\u2026' : 'Add a VAT return'}</h3>
-        <p>Drop the receipt your accountant sends after each quarter here, or choose the file. The tracker reads the quarter and the figures from it and files it in the right place.</p>
+        <p>Drop the receipt your accountant sends after each quarter here, or choose the file. The tracker reads the quarter and the figures from it and files it in the right place, earlier quarters too.</p>
       </div>
       <button type="button" class="btn btn-primary" onclick="vatChoose()"${busy ? ' disabled' : ''}>Choose file</button>
     </section>
@@ -612,22 +628,24 @@ function renderVat() {
   }
 }
 
-// Open the file chooser; `hint` is the quarter to file under when the file itself does not say
-function vatChoose(hint) {
+// Open the file chooser. `hint` is the quarter to file under when the file itself does not
+// say; `suggest` is only the quarter to offer first when it has to be asked; `like` is a
+// return of the business it is for, when the file does not name one.
+function vatChoose(hint, suggest, like) {
   if (_vat.busy) return;
-  _vat.hint = hint || null;
+  _vat.hint = hint || null; _vat.suggest = suggest || null; _vat.like = like || null;
   const input = document.getElementById('vatFile');
   if (input) { input.value = ''; input.click(); }
 }
 
 async function vatTakeFiles(list) {
-  const files = [...(list || [])], hint = _vat.hint, input = document.getElementById('vatFile');
-  _vat.hint = null;
+  const files = [...(list || [])], { hint, suggest, like } = _vat, input = document.getElementById('vatFile');
+  _vat.hint = _vat.suggest = _vat.like = null;
   if (input) input.value = '';   // so choosing the same file again is noticed
   if (!files.length || _vat.busy) return;
   _vat.busy = files.length; renderVat();
   let last = null;
-  for (const f of files) { const out = await vatStore(f, hint && files.length === 1 ? { period_hint: hint } : {}); if (out) last = out; }
+  for (const f of files) { const out = await vatStore(f, { ...(hint && files.length === 1 ? { period_hint: hint } : {}), ...(like ? { like_id: like } : {}) }, suggest); if (out) last = out; }
   _vat.busy = 0;
   if (last) _vat.fresh = last.id;
   await loadVatPage();
@@ -635,7 +653,7 @@ async function vatTakeFiles(list) {
 }
 
 // Send one file to be read and stored. Asks for the quarter when it cannot be read, and before replacing one already stored.
-async function vatStore(file, extra = {}) {
+async function vatStore(file, extra = {}, suggest = null) {
   if (file.size > 3 * 1024 * 1024) { showToast(`${file.name} is over 3 MB. Save a smaller copy and try again.`, 'error', 6000); return null; }
   const file_data = await new Promise(done => { const r = new FileReader(); r.onload = () => done(String(r.result).replace(/^data:[^,]*,/, '')); r.onerror = () => done(''); r.readAsDataURL(file); });
   if (!file_data) { showToast(`${file.name} could not be opened`, 'error'); return null; }
@@ -645,12 +663,12 @@ async function vatStore(file, extra = {}) {
     const out = res ? await res.json().catch(() => ({})) : {};
     if (res && res.ok) {
       const what = vatNetWords(vatNet(out));
-      showToast(`${out.replaced ? 'Replaced the return for' : 'Stored under'} ${vatPeriodLabel(out.period_end)}${what ? ', ' + what : ''}.`
+      showToast(`${out.added ? 'Receipt added to' : out.replaced ? 'Replaced the return for' : 'Stored under'} ${vatPeriodLabel(out.period_end)}${what ? ', ' + what : ''}.`
         + (out.ticked && currentUser?.role === 'admin' ? ' Its VAT deadline on the Companies page is ticked off too.' : ''), 'success', 6000);
       return out;
     }
     if (res && res.status === 422 && out.need === 'period') {
-      const pick = await vatAskQuarter({ title: 'Which quarter is this for?', lead: `The quarter could not be read from ${file.name}. Choose it and the file is stored there.`, ok: 'Store it' });
+      const pick = await vatAskQuarter({ title: 'Which quarter is this for?', lead: `The quarter could not be read from ${file.name}. Choose it and the file is stored there.`, ok: 'Store it', period_end: suggest || undefined });
       if (!pick) return null;
       body = { ...body, period_end: pick.period_end, notes: pick.notes };
       continue;
@@ -674,10 +692,21 @@ function vatDefaultQuarter() {
   return gaps.length ? gaps[gaps.length - 1] : vatMonthEnd(+t.slice(0, 4), +t.slice(5, 7) - 1);
 }
 
+// The month and year a quarter ends in, as two pickers starting on `start`
+function vatQuarterFields(start) {
+  const nowY = +today().slice(0, 4);
+  return `<div class="vat-ask-row">
+          <div class="form-group"><label for="vatAskMonth">The quarter ends in</label>
+            <select id="vatAskMonth" class="form-control">${VAT_MONTHS_LONG.map((m, i) => `<option value="${i + 1}"${i + 1 === +start.slice(5, 7) ? ' selected' : ''}>${m}</option>`).join('')}</select></div>
+          <div class="form-group"><label for="vatAskYear">Year</label>
+            <select id="vatAskYear" class="form-control">${Array.from({ length: 8 }, (_, k) => nowY - k).concat(+start.slice(0, 4) < nowY - 7 ? [+start.slice(0, 4)] : []).map(y => `<option${y === +start.slice(0, 4) ? ' selected' : ''}>${y}</option>`).join('')}</select></div>
+        </div>`;
+}
+
 // A small dialog to pick the quarter a return is for, and a note. Resolves to { period_end, notes } or null.
 function vatAskQuarter({ title, lead, ok, period_end, notes }) {
   return new Promise(resolve => {
-    const t = today(), nowY = +t.slice(0, 4), start = period_end || vatDefaultQuarter();
+    const t = today(), start = period_end || vatDefaultQuarter();
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay open';
     overlay.id = 'vatAskModal';
@@ -685,12 +714,7 @@ function vatAskQuarter({ title, lead, ok, period_end, notes }) {
       <div class="modal-header"><h2 id="vatAskTitle">${esc(title)}</h2><button type="button" class="modal-close" aria-label="Close" data-x>✕</button></div>
       <div class="vat-ask">
         <p class="vat-ask-lead">${esc(lead)}</p>
-        <div class="vat-ask-row">
-          <div class="form-group"><label for="vatAskMonth">The quarter ends in</label>
-            <select id="vatAskMonth" class="form-control">${VAT_MONTHS_LONG.map((m, i) => `<option value="${i + 1}"${i + 1 === +start.slice(5, 7) ? ' selected' : ''}>${m}</option>`).join('')}</select></div>
-          <div class="form-group"><label for="vatAskYear">Year</label>
-            <select id="vatAskYear" class="form-control">${Array.from({ length: 8 }, (_, k) => nowY - k).concat(+start.slice(0, 4) < nowY - 7 ? [+start.slice(0, 4)] : []).map(y => `<option${y === +start.slice(0, 4) ? ' selected' : ''}>${y}</option>`).join('')}</select></div>
-        </div>
+        ${vatQuarterFields(start)}
         <p class="vat-ask-says" id="vatAskSays" aria-live="polite"></p>
         <div class="form-group"><label for="vatAskNotes">Note (optional)</label><input id="vatAskNotes" class="form-control" maxlength="500" autocomplete="off" value="${esc(notes || '')}"></div>
         <div class="vat-ask-acts"><button type="button" class="btn btn-ghost" data-x>Cancel</button><button type="button" class="btn btn-primary" id="vatAskOk">${esc(ok)}</button></div>
@@ -718,9 +742,99 @@ function vatAskQuarter({ title, lead, ok, period_end, notes }) {
   });
 }
 
+// A quarter typed in by hand, for when there is no receipt to hand: the quarter, the
+// figures off the return, and the day it was sent if that is known. `row` is a typed-in
+// return to put right; `like` is a return of the business the new one belongs to.
+function vatTypeIn({ like, period_end, row } = {}) {
+  if (document.getElementById('vatTypeModal')) return;
+  const t = today(), start = (row && row.period_end) || period_end || vatDefaultQuarter();
+  const b = (row && row.boxes) || {};
+  const field = (k, label) => `<div class="form-group"><label for="vatBox${k}">${label} <small>box ${k}</small></label>
+        <input id="vatBox${k}" class="form-control" type="text" inputmode="decimal" autocomplete="off" placeholder="0.00" value="${typeof b[k] === 'number' ? b[k].toFixed(2) : ''}"></div>`;
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay open';
+  overlay.id = 'vatTypeModal';
+  overlay.innerHTML = `<div class="modal" style="max-width:520px" role="dialog" aria-modal="true" aria-labelledby="vatTypeTitle">
+    <div class="modal-header"><h2 id="vatTypeTitle">${row ? 'Edit this return' : 'Type a quarter in'}</h2><button type="button" class="modal-close" aria-label="Close" data-x>✕</button></div>
+    <form class="vat-ask vat-type" novalidate>
+      <p class="vat-ask-lead">${row ? 'These figures were typed in by hand. Put right whatever is wrong.' : 'For a quarter with no receipt to hand. Copy the figures off the return. The receipt can be added to it later.'}</p>
+      ${vatQuarterFields(start)}
+      <p class="vat-ask-says" id="vatAskSays" aria-live="polite"></p>
+      <div class="vat-type-grid">${field(1, 'VAT on sales')}${field(4, 'VAT reclaimed')}${field(6, 'Sales before VAT')}${field(7, 'Purchases before VAT')}</div>
+      <p class="vat-type-net" id="vatTypeNet" aria-live="polite"></p>
+      <details class="vat-type-more"${[2, 8, 9].some(k => b[k]) ? ' open' : ''}><summary>Other boxes, usually nil</summary>
+        <div class="vat-type-grid">${field(2, 'VAT on goods bought from the EU')}${field(8, 'Goods supplied to the EU')}${field(9, 'Goods bought from the EU')}</div>
+        <p class="vat-type-hint">These are for goods moving between Northern Ireland and the EU. Leave them empty when the return shows nil.</p>
+      </details>
+      <div class="vat-type-grid">
+        <div class="form-group"><label for="vatTypeSent">Sent to HMRC on <small>optional</small></label><input type="date" id="vatTypeSent" class="form-control" max="${t}" value="${row && row.submitted_at ? esc(row.submitted_at.slice(0, 10)) : ''}"></div>
+        <div class="form-group"><label for="vatAskNotes">Note <small>optional</small></label><input id="vatAskNotes" class="form-control" maxlength="500" autocomplete="off" value="${esc((row && row.notes) || '')}"></div>
+      </div>
+      <p class="vat-type-err" id="vatTypeErr" role="alert" hidden></p>
+      <div class="vat-ask-acts"><button type="button" class="btn btn-ghost" data-x>Cancel</button><button type="submit" class="btn btn-primary" id="vatTypeOk">${row ? 'Save' : 'Save the quarter'}</button></div>
+    </form>
+  </div>`;
+  document.body.appendChild(overlay);
+  const el = id => overlay.querySelector('#' + id);
+  // "1,250.00" or "£1,250.00" -> 1250; nothing typed -> null; anything else -> NaN
+  const amount = v => { const raw = String(v).replace(/[£,\s]/g, ''); if (!raw) return null; const n = Number(raw); return Number.isFinite(n) ? Math.round(n * 100) / 100 : NaN; };
+  const chosen = () => vatMonthEnd(+el('vatAskYear').value, +el('vatAskMonth').value);
+  let busy = false;
+  const say = () => {
+    const end = chosen(), future = end > t;
+    el('vatAskSays').textContent = future ? 'That quarter has not ended yet.' : `That is the quarter ${vatPeriodLabel(end)}.`;
+    el('vatAskSays').classList.toggle('is-bad', future);
+    el('vatTypeOk').disabled = future || busy;
+  };
+  const sum = () => {
+    const sales = amount(el('vatBox1').value), back = amount(el('vatBox4').value), eu = amount(el('vatBox2').value) || 0;
+    const net = typeof sales === 'number' && typeof back === 'number' && !Number.isNaN(sales) && !Number.isNaN(back) ? vatNet({ boxes: { 3: sales + eu, 4: back } }) : null;
+    el('vatTypeNet').textContent = !net ? '' : net.kind === 'pay' ? `That is ${vatMoney(net.amount)} to pay HMRC.` : net.kind === 'refund' ? `That is a refund of ${vatMoney(net.amount)} from HMRC.` : 'That is nothing to pay.';
+  };
+  const fail = (msg, at) => { el('vatTypeErr').textContent = msg; el('vatTypeErr').hidden = false; if (at) { if (el(at).closest('details')) el(at).closest('details').open = true; el(at).focus(); } };
+  let done = false;
+  const close = () => { if (done) return; done = true; overlay.remove(); };
+  // Esc closes the dialog by taking "open" off it. A click outside does not: the figures typed so far would be lost.
+  new MutationObserver(() => { if (!overlay.classList.contains('open')) close(); }).observe(overlay, { attributes: true, attributeFilter: ['class'] });
+  overlay.addEventListener('click', e => { if (e.target.closest('[data-x]')) close(); });
+  el('vatAskMonth').onchange = say; el('vatAskYear').onchange = say;
+  for (const k of [1, 2, 4]) el('vatBox' + k).addEventListener('input', sum);
+  overlay.querySelector('form').addEventListener('submit', async e => {
+    e.preventDefault();
+    if (busy || el('vatTypeOk').disabled) return;
+    el('vatTypeErr').hidden = true;
+    const end = chosen(), boxes = {};
+    for (const k of [1, 4, 6, 7, 2, 8, 9]) {
+      const n = amount(el('vatBox' + k).value);
+      if (Number.isNaN(n)) return fail(`Box ${k} is not an amount. Type it in pounds and pence, like 1250.00.`, 'vatBox' + k);
+      if (n !== null) boxes[k] = n;
+    }
+    if (boxes[1] === undefined) return fail('Type in the VAT on sales (box 1). Use 0 if there was none.', 'vatBox1');
+    if (boxes[4] === undefined) return fail('Type in the VAT reclaimed (box 4). Use 0 if there was none.', 'vatBox4');
+    const sent_on = el('vatTypeSent').value, notes = el('vatAskNotes').value.trim();
+    if (sent_on && (sent_on <= end || sent_on > t)) return fail('The day it was sent to HMRC must be after the quarter ended, and not after today.', 'vatTypeSent');
+    busy = true; say();
+    const body = { period_end: end, boxes, sent_on, notes };
+    const res = await fetch(row ? `/api/vat-returns/${row.id}` : '/api/vat-returns', { method: row ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(row ? body : { ...body, typed: true, like_id: like || undefined }) }).catch(() => null);
+    const out = res ? await res.json().catch(() => ({})) : {};
+    busy = false; say();
+    if (!res || !res.ok) return fail(out.error || 'Could not save. Try again.');
+    close();
+    const what = vatNetWords(vatNet(out));
+    showToast(row ? (end !== row.period_end ? `Moved to ${vatPeriodLabel(end)}` : 'Saved')
+      : `Stored ${vatPeriodLabel(out.period_end)}${what ? ', ' + what : ''}.` + (out.ticked && currentUser?.role === 'admin' ? ' Its VAT deadline on the Companies page is ticked off too.' : ''), 'success', row ? undefined : 6000);
+    _vat.fresh = out.id;
+    loadVatPage();
+  });
+  say(); sum();
+  el(row ? 'vatBox1' : 'vatAskMonth').focus();
+}
+
 async function vatEdit(id) {
   const r = _vat.rows.find(x => x.id === id);
   if (!r) return;
+  if (!r.file_name) { vatTypeIn({ row: r }); return; }
   const pick = await vatAskQuarter({ title: 'Edit this return', lead: 'Change the quarter it is filed under, or its note. The stored receipt stays as it is.', ok: 'Save', period_end: r.period_end, notes: r.notes });
   if (!pick || (pick.period_end === r.period_end && pick.notes === (r.notes || ''))) return;
   const res = await fetch(`/api/vat-returns/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pick) }).catch(() => null);
@@ -732,7 +846,7 @@ async function vatEdit(id) {
 
 async function vatRemove(id) {
   const r = _vat.rows.find(x => x.id === id);
-  if (!r || !await showConfirm(`Remove the VAT return for ${vatPeriodLabel(r.period_end)}? Its stored receipt is deleted.`)) return;
+  if (!r || !await showConfirm(r.file_name ? `Remove the VAT return for ${vatPeriodLabel(r.period_end)}? Its stored receipt is deleted.` : `Remove the VAT return for ${vatPeriodLabel(r.period_end)}? The figures typed in for it are deleted.`)) return;
   const res = await fetch(`/api/vat-returns/${id}`, { method: 'DELETE' }).catch(() => null);
   if (!res || !res.ok) { showToast('Could not remove it. Try again.', 'error'); return; }
   showToast(`Removed the return for ${vatPeriodLabel(r.period_end)}`, 'success');
