@@ -10,7 +10,7 @@ const Docxtemplater = require('docxtemplater');
 const { sql, initDb } = require('./database');
 const { registerWasteman } = require('./wasteman');
 const { createBridgeRouter } = require('./bridge');
-const { createProgrammeRouter, leaveOutProgrammeEntry } = require('./programme-routes');
+const { createProgrammeRouter, leaveOutProgrammeEntry, applyConfirmedDates } = require('./programme-routes');
 const { createPortalRouter } = require('./portal-routes');
 const programmeSeries = require('./programme-2027');
 
@@ -256,6 +256,8 @@ async function ensureDb() {
     // Only one concurrent init attempt at a time; reset on failure so next request can retry
     if (!dbInitPromise) {
       dbInitPromise = initDb()
+        // Events in the list take the confirmed 2027 dates before anything reads them
+        .then(() => applyConfirmedDates(q).catch(e => console.warn('Confirmed dates not applied:', e.message)))
         .then(() => { dbInitialized = true; })
         .catch(err => { dbInitPromise = null; throw err; });
     }

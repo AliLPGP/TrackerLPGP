@@ -7,10 +7,15 @@ const programme = require('./programme-2027');
  * The 2027 calendar that came with the app, set beside the events list.
  *
  * The events list (portfolio_events) is the one set of events and dates. The
- * calendar only helps fill it: it offers its events that are not in the list
- * yet, and asks before treating an event already there as one of its own.
- * Once an event is in the list, its name and date are whatever the list
- * says; the calendar never changes them again.
+ * calendar is the confirmed 2027 programme the office sent, and it fills the
+ * list: it offers its events that are not in the list yet, and asks before
+ * treating an event already there as one of its own.
+ *
+ * Its dates are confirmed, so nobody is asked about those. An event in the
+ * list that came from the calendar takes its confirmed date by itself, once
+ * (applyConfirmedDates, run when the server starts). After that the list is
+ * what counts: a date somebody changes there stays as they set it, until the
+ * calendar itself names a new date for that event. Names are never touched.
  *
  *   GET  /api/programme/2027        every calendar event with where it stands:
  *                                   linked (in the list, carrying the
@@ -19,6 +24,8 @@ const programme = require('./programme-2027');
  *                                   or missing (not in the list).
  *   POST /api/programme/2027/apply  the person's decisions, one per event:
  *                                   { key, action: 'create' | 'rename' | 'merge' | 'skip' | 'leave', row_id? }
+ *   POST /api/programme/2027/dates-seen   the note saying which dates were
+ *                                   brought in line has been read
  *
  * Nothing is ever renamed without a decision in the request body. A rename
  * keeps the row's id, so every deal allocated to it stays allocated.
@@ -61,6 +68,91 @@ async function saveChoices(q, c) {
     [CHOICES_KEY, JSON.stringify({ left_out: [...c.leftOut].sort(), own_rows: [...c.ownRows].sort((a, b) => a - b) })]);
 }
 
+// Which date survives when a row takes on a programme entry (a rename), is
+// folded into one (a merge) or is given its confirmed date. The entry wins
+// when it names a day. When it only says "May TBC" and the row already holds
+// a real day in that month (15 April, not a 1st-of-the-month placeholder),
+// the row knows more than the entry does, and its day is kept.
+function keptDate(target, row) {
+  const rowDate = programme.isoDate(row.event_date);
+  const rowIsPlaceholder = !rowDate || row.date_tbc || rowDate.endsWith('-01');
+  if (rowIsPlaceholder) return { date: target.date, tbc: target.tbc };
+  if (target.tbc === 'date' || !target.date) return { date: rowDate, tbc: '' };
+  if (target.tbc === 'day' && target.date.slice(0, 7) === rowDate.slice(0, 7)) {
+    return { date: rowDate, tbc: '' };
+  }
+  return { date: target.date, tbc: target.tbc };
+}
+
+// The confirmed dates that have been given to the list already, one mark per
+// calendar event ("2027-04-22|"), and the changes that made which nobody has
+// read about yet. A mark is what lets a later edit in the list stand: the
+// same confirmed date is never applied twice.
+const CONFIRMED_KEY = 'programme_2027_confirmed';
+const dateMark = (e) => `${e.date || ''}|${e.tbc || ''}`;
+async function loadConfirmed(q) {
+  let saved = {};
+  try {
+    const { rows } = await q(`SELECT value FROM app_settings WHERE key = ?`, [CONFIRMED_KEY]);
+    saved = rows.length ? JSON.parse(rows[0].value || '{}') : {};
+  } catch { saved = {}; }
+  const applied = {};
+  if (saved && saved.applied && typeof saved.applied === 'object') {
+    for (const [k, v] of Object.entries(saved.applied)) if (CALENDAR_KEYS.has(k)) applied[k] = String(v);
+  }
+  return { applied, updates: Array.isArray(saved && saved.updates) ? saved.updates : [] };
+}
+async function saveConfirmed(q, state) {
+  await q(
+    `INSERT INTO app_settings (key, value) VALUES (?, ?)
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+    [CONFIRMED_KEY, JSON.stringify({ applied: state.applied, updates: state.updates.slice(-50) })]);
+}
+
+/**
+ * Give every event in the list its confirmed date from the calendar, where it
+ * has not had that date already. Returns the changes made this time; they are
+ * also kept until somebody has read them (GET /2027 hands them out).
+ *
+ * Safe to run on every start: an event whose confirmed date has been applied
+ * is skipped without a look at the list, and with nothing to do it costs one
+ * read of app_settings.
+ */
+async function applyConfirmedDates(q) {
+  const state = await loadConfirmed(q);
+  const due = programme.EVENTS.filter((e) => state.applied[e.key] !== dateMark(e));
+  if (!due.length) return [];
+  const { rows } = await q(
+    `SELECT id, name, to_char(event_date, 'YYYY-MM-DD') AS event_date, date_tbc, programme_key
+       FROM portfolio_events WHERE programme_key IS NOT NULL`);
+  const byKey = new Map(rows.map((r) => [r.programme_key, r]));
+  const made = [];
+  let marked = false;
+  for (const e of due) {
+    const pkey = programme.programmeKey(e);
+    const row = byKey.get(pkey);
+    if (!row) continue;                       // not in the list (yet): it takes the date when it is added
+    const want = keptDate({ date: e.date, tbc: e.tbc }, row);
+    const have = { date: programme.isoDate(row.event_date), tbc: row.date_tbc || '' };
+    if (have.date !== want.date || have.tbc !== (want.tbc || '')) {
+      const { rows: done } = await q(
+        `UPDATE portfolio_events SET event_date = ?, date_tbc = ? WHERE id = ? AND programme_key = ? RETURNING id`,
+        [want.date, want.tbc || '', row.id, pkey]);
+      if (!done.length) continue;             // the row went or was unlinked meanwhile: nothing to mark
+      made.push({ key: e.key, id: row.id, name: row.name || e.name, from: have, to: { date: want.date, tbc: want.tbc || '' } });
+    }
+    state.applied[e.key] = dateMark(e);
+    marked = true;
+  }
+  if (marked) {
+    // One note per event: a second change to the same event replaces the first
+    const fresh = new Set(made.map((m) => m.key));
+    state.updates = [...state.updates.filter((u) => !fresh.has(u && u.key)), ...made];
+    await saveConfirmed(q, state);
+  }
+  return made;
+}
+
 /**
  * An event from the calendar was deleted from the list on purpose: remember
  * to leave it out, so it is not offered again as "not in your list yet".
@@ -85,22 +177,6 @@ function createProgrammeRouter({ q, requireAuth, requireAdminOrManager }) {
   // its date. A row with neither belongs to no year and can never be renamed
   // into the programme -- only created rows and dated rows can.
   const { rowYear, isoDate } = programme;
-
-  // Which date survives when a row takes on a programme entry (a rename) or
-  // is folded into one (a merge). The entry wins when it names a day. When it
-  // only says "May TBC" and the row already holds a real day in that month
-  // (15 April, not a 1st-of-the-month placeholder), the row knows more than
-  // the entry does, and its day is kept.
-  function keptDate(target, row) {
-    const rowDate = isoDate(row.event_date);
-    const rowIsPlaceholder = !rowDate || row.date_tbc || rowDate.endsWith('-01');
-    if (rowIsPlaceholder) return { date: target.date, tbc: target.tbc };
-    if (target.tbc === 'date' || !target.date) return { date: rowDate, tbc: '' };
-    if (target.tbc === 'day' && target.date.slice(0, 7) === rowDate.slice(0, 7)) {
-      return { date: rowDate, tbc: '' };
-    }
-    return { date: target.date, tbc: target.tbc };
-  }
 
   async function loadRows() {
     const { rows } = await q(`
@@ -138,6 +214,8 @@ function createProgrammeRouter({ q, requireAuth, requireAdminOrManager }) {
           left_out: items.filter((i) => i.left_out).length,
         },
         items,
+        // Dates brought in line with the confirmed calendar that nobody has read about yet
+        date_updates: (await loadConfirmed(q)).updates,
       });
     } catch (e) {
       res.status(500).json({ error: e.message });
@@ -159,6 +237,14 @@ function createProgrammeRouter({ q, requireAuth, requireAdminOrManager }) {
         if (set.has(value) === on) return;
         if (on) set.add(value); else set.delete(value);
         await saveChoices(q, choices);
+      };
+      // An event that enters the list here has its confirmed date from this moment:
+      // marked, so a date somebody gives it afterwards is not put back at the next start.
+      const confirmed = await loadConfirmed(q);
+      const markDated = async (canon) => {
+        if (confirmed.applied[canon.key] === dateMark(canon)) return;
+        confirmed.applied[canon.key] = dateMark(canon);
+        await saveConfirmed(q, confirmed);
       };
 
       for (const d of decisions) {
@@ -214,6 +300,7 @@ function createProgrammeRouter({ q, requireAuth, requireAdminOrManager }) {
           if (!rows.length) { results.push({ key: canon.key, outcome: 'row-changed-underneath', id: rowId }); continue; }
           linked.add(pkey);
           await remember(choices.leftOut, canon.key, false);
+          await markDated(canon);
           results.push({ key: canon.key, outcome: 'renamed', id: rows[0].id, deals_kept: row.deal_count });
         } else if (d.action === 'create') {
           const { rows } = await q(
@@ -223,6 +310,7 @@ function createProgrammeRouter({ q, requireAuth, requireAdminOrManager }) {
           );
           linked.add(pkey);
           await remember(choices.leftOut, canon.key, false);
+          await markDated(canon);
           // Added as new although a row in the list looked like it: that row is an event of its own
           const notRow = Number.parseInt(d.not_row, 10);
           if (Number.isInteger(notRow)) await remember(choices.ownRows, notRow);
@@ -299,7 +387,18 @@ function createProgrammeRouter({ q, requireAuth, requireAdminOrManager }) {
     }
   });
 
+  // The note listing which dates were brought in line has been read: it is not shown again
+  router.post('/2027/dates-seen', ...guards, async (_req, res) => {
+    try {
+      const state = await loadConfirmed(q);
+      if (state.updates.length) { state.updates = []; await saveConfirmed(q, state); }
+      res.json({ ok: true });
+    } catch (e) {
+      res.status(500).json({ error: e.message });
+    }
+  });
+
   return router;
 }
 
-module.exports = { createProgrammeRouter, leaveOutProgrammeEntry };
+module.exports = { createProgrammeRouter, leaveOutProgrammeEntry, applyConfirmedDates };

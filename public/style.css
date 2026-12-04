@@ -5806,6 +5806,24 @@ tbody tr { transition: background .14s var(--ease); }
 .pf-prog-notice b { font-weight: 600; color: var(--text); }
 .pf-prog-notice > span:nth-child(2) { flex: 1; min-width: 0; }
 .pf-prog-notice .pf-prog-dot { margin-right: 0; }
+/* Which dates the list took from the confirmed calendar: read once, then put away */
+.pf-dates-note { align-items: flex-start; }
+.pf-dates-note .pf-prog-dot { margin-top: 6px; flex: none; }
+.pf-dates-body { flex: 1; min-width: 0; }
+.pf-dates-body ul { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 2px; }
+.pf-dates-body li { color: var(--muted); }
+.pf-dates-was { color: var(--dim); }
+/* A name or a short action that reads as text and opens something */
+.pf-text-btn {
+  font: inherit; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; text-align: left;
+  text-decoration: underline; text-decoration-color: rgb(var(--accent-rgb) / .35); text-underline-offset: 3px;
+}
+.pf-text-btn:hover { text-decoration-color: currentColor; }
+.pf-text-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+.pf-undated-name { font-weight: 600; color: var(--text); text-decoration-color: var(--border-bright); }
+.pf-undated-name:hover { color: var(--accent); }
+.pf-left-out { margin: 14px 2px 0; font: 400 12.5px/1.5 var(--font-sans); color: var(--muted); }
+#pfProgramme { scroll-margin-top: 96px; }
 .pf-meta-dup svg { width: 11px; height: 11px; }
 
 /* ── Deal: month signed vs programme year ───────────────────────────────── */

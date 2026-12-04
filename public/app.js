@@ -6987,7 +6987,7 @@ let _programmeDecisions = {};       // key -> 'create' | 'rename' | 'skip' | 'me
 // has events that are not in the list, a one-line notice says so and the panel
 // opens from it (or from the toolbar); once it has nothing left to offer,
 // neither is shown. Whether the panel is open is remembered per browser.
-let _portShowProgramme = (() => { try { return localStorage.getItem('portShowProgramme') === '1'; } catch { return false; } })();
+let _portShowProgramme = false;   // the 2027 calendar panel: opened from its strip when something needs an answer, never by itself
 
 // How the event list at the foot of the page is laid out: a section for each producer team,
 // or every event in date order with a section for each month. Remembered per browser.
@@ -7163,10 +7163,10 @@ function portFilterCards(q) {
   });
 }
 
-function togglePortfolioProgramme() {
+function togglePortfolioProgramme(bringIntoView) {
   _portShowProgramme = !_portShowProgramme;
-  try { localStorage.setItem('portShowProgramme', _portShowProgramme ? '1' : '0'); } catch { /* private mode: not remembered */ }
   renderPortfolioGrid();
+  if (_portShowProgramme && bringIntoView) document.getElementById('pfProgramme')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
 }
 
 // What the 2027 calendar still needs from a person, from the last check.
@@ -7182,7 +7182,7 @@ function programmePending() {
 function renderProgrammeNotice() {
   const p = _programme2027;
   if (p.status === 'error') {
-    return `<div class="pf-prog-notice"><span class="pf-prog-dot pf-prog-dot--missing"></span><span>The 2027 calendar could not be checked: ${esc(p.error || '')}</span><button class="btn btn-ghost btn-sm" onclick="loadProgramme2027()">Retry</button></div>`;
+    return `<div class="pf-prog-notice" id="pfCalStrip"><span class="pf-prog-dot pf-prog-dot--missing"></span><span>The 2027 calendar could not be checked: ${esc(p.error || '')}</span><button class="btn btn-ghost btn-sm" onclick="loadProgramme2027()">Retry</button></div>`;
   }
   const pend = programmePending();
   if (!pend || !pend.total) return '';
@@ -7191,7 +7191,52 @@ function renderProgrammeNotice() {
     pend.suggested ? `${pend.suggested} may already be in your list under another name` : '',
     pend.duplicates ? `${pend.duplicates} older entr${pend.duplicates === 1 ? 'y looks' : 'ies look'} like ${pend.duplicates === 1 ? 'an event' : 'events'} you already have` : '',
   ].filter(Boolean).join(' · ');
-  return `<div class="pf-prog-notice"><span class="pf-prog-dot pf-prog-dot--suggested"></span><span><b>2027 calendar</b> · ${parts}</span><button class="btn btn-ghost btn-sm" onclick="togglePortfolioProgramme()">Review</button></div>`;
+  return `<div class="pf-prog-notice" id="pfCalStrip"><span class="pf-prog-dot pf-prog-dot--suggested"></span><span><b>2027 calendar</b> · ${parts}</span><button class="btn btn-ghost btn-sm" onclick="togglePortfolioProgramme()">Review</button></div>`;
+}
+
+// Dates the list took from the confirmed calendar since anyone last looked: said once, then put away
+function renderConfirmedDatesNote() {
+  const data = _programme2027.status === 'ready' ? _programme2027.data : null;
+  const ups = (data && data.date_updates) || [];
+  if (!ups.length) return '';
+  const when = x => fmtEventDate({ event_date: x && x.date, date_tbc: x && x.tbc, programme_year: data.year }, { long: true });
+  const rows = ups.map(u => `<li><b>${esc(u.name)}</b> is now ${esc(when(u.to))} <span class="pf-dates-was">(was ${esc(when(u.from))})</span></li>`).join('');
+  return `<div class="pf-prog-notice pf-dates-note" id="pfDatesNote"><span class="pf-prog-dot pf-prog-dot--linked"></span>` +
+    `<div class="pf-dates-body"><b>${ups.length === 1 ? '1 date' : `${ups.length} dates`} updated from your confirmed 2027 calendar</b><ul>${rows}</ul></div>` +
+    `<button class="btn btn-ghost btn-sm" onclick="dismissConfirmedDates()">OK</button></div>`;
+}
+async function dismissConfirmedDates() {
+  if (_programme2027.data) _programme2027.data.date_updates = [];
+  renderPortfolioGrid();
+  try { await fetch('/api/programme/2027/dates-seen', { method: 'POST' }); } catch { /* it is shown again next time: no harm */ }
+}
+
+// Events still ahead with no confirmed day: said in one quiet line above the list, so none
+// sits there undated without anyone noticing. With every date in, the line is not there.
+function renderUndatedNote(events) {
+  const now = new Date(), curYear = now.getFullYear(), curMonth = `${curYear}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const ahead = e => (e.event_date && e.date_tbc === 'day')
+    ? String(e.event_date).slice(0, 7) >= curMonth            // month known: still to come, or this month
+    : (portRowYear(e) || curYear) >= curYear;                 // no date at all: filed under this year or later
+  const undated = events.filter(e => (!e.event_date || e.date_tbc) && ahead(e))
+    .sort((a, b) => String(a.event_date || '9999').localeCompare(String(b.event_date || '9999')) || String(a.name).localeCompare(String(b.name)));
+  if (!undated.length) return '';
+  const canEdit = !!currentUser && ['admin', 'manager'].includes(currentUser.role);
+  const SHOWN = 8;
+  const rows = undated.slice(0, SHOWN).map(e =>
+    `<li>${canEdit ? `<button type="button" class="pf-text-btn pf-undated-name" onclick="openPortfolioModal(${e.id})">${esc(e.name)}</button>` : `<b>${esc(e.name)}</b>`} <span class="pf-dates-was">${esc(fmtEventDate(e, { long: true }))}</span></li>`).join('');
+  const more = undated.length > SHOWN ? `<li class="pf-dates-was">and ${undated.length - SHOWN} more, marked TBC in the list below</li>` : '';
+  return `<div class="pf-prog-notice pf-dates-note" id="pfUndatedNote"><span class="pf-prog-dot pf-prog-dot--suggested"></span>` +
+    `<div class="pf-dates-body"><b>${undated.length === 1 ? '1 event has' : `${undated.length} events have`} no confirmed date yet</b>${canEdit ? ' · click a name to set it' : ''}<ul>${rows}${more}</ul></div></div>`;
+}
+
+// Calendar events left out of the list on purpose: one quiet line under the list, in case one is wanted after all
+function renderLeftOutLine() {
+  const pend = programmePending();
+  const out = programmeOpenItems().filter(it => it.left_out).length;
+  if (_portShowProgramme || !out || (pend && pend.total)) return '';
+  return `<p class="pf-left-out" id="pfLeftOut">${out === 1 ? '1 event' : `${out} events`} from the 2027 calendar ${out === 1 ? 'is' : 'are'} left out of your list. ` +
+    `<button type="button" class="pf-text-btn" onclick="togglePortfolioProgramme(true)">Show ${out === 1 ? 'it' : 'them'}</button></p>`;
 }
 
 function renderPortfolioGrid() {
@@ -7222,13 +7267,13 @@ function renderPortfolioGrid() {
       `</div>` +
       `<input class="port-search" id="portSearch" style="width:260px" placeholder="Search events, cities, teams" oninput="portFilterCards(this.value)" value="${esc(_portSearch)}">` +
       `<span style="flex:1"></span>` +
-      (programmeOpenItems().length ? `<button class="btn btn-ghost btn-sm" onclick="togglePortfolioProgramme()">${_portShowProgramme ? 'Hide' : 'Show'} 2027 calendar</button>` : '') +
       `<button class="btn btn-ghost btn-sm" onclick="openPortTeamModal(null)">+ New team</button>` +
       `<button class="btn btn-primary btn-sm" onclick="openPortfolioModal()">+ Add event</button>` +
     `</div>`;
 
   // Nothing left on the calendar to add or confirm: no panel, no strip, just the events list
-  const programmeHtml = _portShowProgramme && programmeOpenItems().length ? renderProgrammePanel() : renderProgrammeNotice();
+  const programmeHtml = renderConfirmedDatesNote() + (_portShowProgramme && programmeOpenItems().length ? renderProgrammePanel() : renderProgrammeNotice());
+  const leftOutHtml = renderLeftOutLine();
 
   const teamsWithoutEvents = _portTeams.filter(t => !portfolioData.some(e => portGroupKey(e.producer) === t.key));
   if (!filtered.length) {
@@ -7236,7 +7281,7 @@ function renderPortfolioGrid() {
       ? `<section class="pf-list"><div class="pf-list-hd"><h2 class="pf-panel-title">Teams</h2><span class="pf-panel-aside">${teamsWithoutEvents.length} new team${teamsWithoutEvents.length === 1 ? '' : 's'}</span></div>` +
         teamsWithoutEvents.map(t => `<div class="pf-group" data-producer="${esc(t.name.toLowerCase())}"><div class="pf-group-hd"><span class="pf-group-name">${esc(t.name)}</span><span class="pf-group-n">New team · no events yet</span></div>${renderGroupTeam(t.name)}<div class="pf-group-empty">Add an event and choose this team as its producer group. <button type="button" class="btn btn-ghost btn-sm" onclick="openPortAssign(${esc(JSON.stringify(t.name))})">+ Add events</button></div></div>`).join('') + `</section>`
       : '';
-    grid.innerHTML = toolbarHtml + programmeHtml + teamsHtml;
+    grid.innerHTML = toolbarHtml + programmeHtml + teamsHtml + leftOutHtml;
     empty.classList.remove('hidden');
     return;
   }
@@ -7436,7 +7481,7 @@ function renderPortfolioGrid() {
         </div>`).join('')}
     </section>`;
 
-  grid.innerHTML = toolbarHtml + heroHtml + kpiHtml + seriesHtml + programmeHtml + listHtml;
+  grid.innerHTML = toolbarHtml + heroHtml + kpiHtml + seriesHtml + programmeHtml + renderUndatedNote(filtered) + listHtml + leftOutHtml;
 
   // Bars grow in after paint.
   requestAnimationFrame(() => setTimeout(() => {
