@@ -8173,7 +8173,7 @@ body[data-role="accounts"] #page-portfolio .pf-row-actions { display: none !impo
 .sc-month.is-paid { color: var(--muted); }
 
 /* ═══ Spending: the year's costs, biggest first ═══ */
-#page-spending { max-width: 980px; margin: 0 auto; }
+#spendingBody { max-width: 980px; margin: 0 auto; }
 :root .sp-card, :root .co-card { padding: 24px 26px; }
 .sp-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding-bottom: 18px; border-bottom: 1px solid var(--line, var(--border)); }
 .sp-eyebrow { font: 600 11px/1 var(--font-mono); letter-spacing: .8px; text-transform: uppercase; color: var(--muted); }
@@ -9227,4 +9227,26 @@ a.btn { text-decoration: none; }
 .pf-row-meta .pf-meta-next { padding: 2px 7px; border-radius: 999px; background: var(--accent); color: #fff; font-weight: 600; }
 @media (max-width: 640px) {
   .pf-list-hd .pf-view-seg { width: 100%; display: grid; grid-template-columns: 1fr 1fr; }
+}
+
+/* ── Expenses: tabs for Expenses, Subscriptions and Spending ── */
+.money-tabs { display: flex; gap: 2px; margin: 0 0 18px; box-shadow: inset 0 -1px 0 var(--border); overflow-x: auto; scrollbar-width: none; }
+.money-tabs::-webkit-scrollbar { display: none; }
+.money-tabs:empty { display: none; }
+.money-tab { appearance: none; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 8px; margin: 0; padding: 11px 16px 11px; border: 0; border-bottom: 2px solid transparent; border-radius: 10px 10px 0 0; background: none; color: var(--muted); font: 600 14.5px/1.2 var(--font-sans); white-space: nowrap; cursor: pointer; transition: color .15s ease, background-color .15s ease, border-color .15s ease; }
+.money-tab:hover { color: var(--text); background: var(--surface-2); }
+.money-tab.is-active { color: var(--text); border-bottom-color: var(--accent); }
+.money-tab-ico { display: inline-flex; color: var(--dim, var(--muted)); transition: color .15s ease; }
+.money-tab:hover .money-tab-ico { color: var(--muted); }
+.money-tab.is-active .money-tab-ico { color: var(--accent); }
+.money-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (max-width: 640px) {
+  .money-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; margin-bottom: 14px; }
+  .money-tab { padding: 11px 6px 11px; gap: 6px; font-size: 13.5px; }
+}
+@media (max-width: 420px) {
+  .money-tab-ico { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .money-tab, .money-tab-ico { transition: none; }
 }

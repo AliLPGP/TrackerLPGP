@@ -251,6 +251,42 @@ function initSidebarCollapse() {
 // What the accounts login can open: deals and invoices, costs, the portfolio's revenue, the calendar
 const ACCOUNTS_PAGES = ['dashboard', 'calendar', 'deals', 'portfolio', 'expenses', 'subscriptions', 'hotels'];
 
+// Subscriptions and Spending sit inside Expenses: one entry in the menu, and the same row of tabs on all three
+const MONEY_ICON = d => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const MONEY_VIEWS = [
+  { page: 'expenses', label: 'Expenses', icon: MONEY_ICON('<path d="M4 4h16v16H4z"/><path d="M9 9h6M9 13h6M9 17h3"/>') },
+  { page: 'subscriptions', label: 'Subscriptions', icon: MONEY_ICON('<rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/>') },
+  { page: 'spending', label: 'Spending', adminOnly: true, icon: MONEY_ICON('<line x1="4" y1="20" x2="4" y2="10"/><line x1="10" y1="20" x2="10" y2="4"/><line x1="16" y1="20" x2="16" y2="13"/><line x1="22" y1="20" x2="2" y2="20"/>') },
+];
+const MONEY_PAGES = MONEY_VIEWS.map(v => v.page);
+// The entry in the menu a page belongs to
+const menuPage = page => (MONEY_PAGES.includes(page) ? 'expenses' : page);
+// The tabs this person can open (Spending is for the admin)
+const moneyViews = () => MONEY_VIEWS.filter(v => !v.adminOnly || currentUser?.role === 'admin');
+
+function renderMoneyTabs(page) {
+  const html = moneyViews().map(v => `<button type="button" class="money-tab${v.page === page ? ' is-active' : ''}" data-view="${v.page}"${v.page === page ? ' aria-current="page"' : ''} onclick="moneyGo('${v.page}')"><span class="money-tab-ico" aria-hidden="true">${v.icon}</span><span class="money-tab-label">${v.label}</span></button>`).join('');
+  document.querySelectorAll(`#page-${page} .money-tabs`).forEach(el => { el.innerHTML = html; });
+}
+
+// Switch tab and keep the keyboard on the tab that was chosen
+function moneyGo(page) {
+  navigate(page);
+  document.querySelector(`#page-${page} .money-tab.is-active`)?.focus({ preventScroll: true });
+}
+
+// Left and right arrows move along the tabs
+document.addEventListener('keydown', e => {
+  const tab = e.target.closest?.('.money-tab');
+  if (!tab || e.ctrlKey || e.metaKey || e.altKey) return;
+  const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+  const pages = moneyViews().map(v => v.page);
+  const to = e.key === 'Home' ? pages[0] : e.key === 'End' ? pages[pages.length - 1] : step ? pages[pages.indexOf(tab.dataset.view) + step] : null;
+  if (!to) return;
+  e.preventDefault();
+  if (to !== tab.dataset.view) moneyGo(to);
+});
+
 function navigate(page) {
   // Daily tracking and Reports were retired; old links land on the dashboard
   if (page === 'tracking' || page === 'reports') page = 'dashboard';
@@ -262,11 +298,11 @@ function navigate(page) {
   document.querySelectorAll('.bottom-nav-item').forEach(n => n.classList.remove('active'));
   document.getElementById('page-' + page).classList.add('active');
   // An employee's own page keeps the menu on the page it was opened from
-  const navPage = page === 'employee' ? _empPageReturn : page;
+  const navPage = menuPage(page === 'employee' ? _empPageReturn : page);
   if (page !== 'employee' && _profileMode === 'page') { _profileEmpId = null; const pb = document.getElementById('empPageBody'); if (pb) pb.innerHTML = ''; }
   document.querySelector(`.nav-item[data-page="${navPage}"]`)?.classList.add('active');
   document.querySelector(`.bottom-nav-item[data-page="${navPage}"]`)?.classList.add('active');
-  const titles = { dashboard:'Dashboard', salary:'Salary', employees:'Employees', calendar:'Calendar', admins:'Admin', hotels:'Hotels', expenses:'Expenses', subscriptions:'Subscriptions', portfolio:'Portfolio', deals:'Deals', eventkit:'Event kit', employee:'Employee', spending:'Spending', companies:'Companies', mydeals:'My deals', profile:'My profile', payslips:'Payslips', directory:'Team' };
+  const titles = { dashboard:'Dashboard', salary:'Salary', employees:'Employees', calendar:'Calendar', admins:'Admin', hotels:'Hotels', expenses:'Expenses', subscriptions:'Expenses', portfolio:'Portfolio', deals:'Deals', eventkit:'Event kit', employee:'Employee', spending:'Expenses', companies:'Companies', mydeals:'My deals', profile:'My profile', payslips:'Payslips', directory:'Team' };
   // One plain line under the page name saying what the page is for (the dashboard keeps its own look)
   const subs = {
     salary: 'Who to pay this month, and what has been paid',
@@ -285,6 +321,7 @@ function navigate(page) {
   const subEl = document.getElementById('pageSub');
   if (subEl) subEl.textContent = subs[page] || '';
   document.getElementById('pageTitle').textContent = titles[page] || page;
+  if (MONEY_PAGES.includes(page)) renderMoneyTabs(page);
   // Opening a page always fetches it fresh, so what colleagues changed shows up
   if (page !== 'employee' && PAGE_LOADERS[page]) PAGE_LOADERS[page]();
   _lastPageRefresh = Date.now();
@@ -14966,6 +15003,8 @@ const QS_WORDS = {
 };
 
 function qsPageShown(page) {
+  // Subscriptions and Spending are tabs inside Expenses
+  if (page !== 'expenses' && MONEY_PAGES.includes(page)) return qsPageShown('expenses') && moneyViews().some(v => v.page === page);
   const n = document.querySelector(`.sidebar-nav .nav-item[data-page="${page}"]`);
   return !!n && !n.classList.contains('hidden') && n.style.display !== 'none';
 }
@@ -14978,6 +15017,7 @@ function qsItems() {
     const page = n.dataset.page, label = n.querySelector('.nav-label')?.textContent.trim();
     if (!label || !qsPageShown(page)) return;
     items.push({ kind: 'Go to', label, words: QS_WORDS[page] || '', icon: n.querySelector('.icon')?.innerHTML || '', run: () => { navigate(page); closeMobileNav(); } });
+    if (page === 'expenses') moneyViews().filter(v => v.page !== 'expenses').forEach(v => items.push({ kind: 'Go to', label: v.label, sub: 'In Expenses', words: QS_WORDS[v.page] || '', icon: v.icon, run: () => { navigate(v.page); closeMobileNav(); } }));
   });
   if (office) {
     const job = (label, words, page, run) => { if (qsPageShown(page)) items.push({ kind: 'Do', label, words, icon: QS_ICON.plus, run: () => { navigate(page); run(); } }); };

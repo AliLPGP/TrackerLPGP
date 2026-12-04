@@ -104,14 +104,6 @@
         <span class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v16H4z"/><path d="M9 9h6M9 13h6M9 17h3"/></svg></span>
         <span class="nav-label">Expenses</span>
       </div>
-      <div class="nav-item admin-manager-only hidden" data-page="subscriptions">
-        <span class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg></span>
-        <span class="nav-label">Subscriptions</span>
-      </div>
-      <div class="nav-item admin-only hidden" data-page="spending">
-        <span class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="20" x2="4" y2="10"/><line x1="10" y1="20" x2="10" y2="4"/><line x1="16" y1="20" x2="16" y2="13"/><line x1="22" y1="20" x2="2" y2="20"/></svg></span>
-        <span class="nav-label">Spending</span>
-      </div>
       <div class="nav-item admin-only hidden" data-page="companies">
         <span class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18M5 21V5l7-2v18M12 9l7 2v10M8 9h1M8 13h1M8 17h1M15 14h1M15 17h1"/></svg></span>
         <span class="nav-label">Companies</span><span id="companiesNavBadge" class="nav-badge hidden"></span>
@@ -433,6 +425,7 @@
 
       <!-- ══ EXPENSES ══ -->
       <div class="page" id="page-expenses">
+        <nav class="money-tabs" aria-label="Expenses, subscriptions and spending"></nav>
         <div class="filter-bar" style="align-items:center;gap:10px;flex-wrap:wrap">
           <div class="deal-q-filters" id="expQFilters">
             <button class="deal-q-btn active" data-eq="all" onclick="setExpQuarter(this,'all')">All</button>
@@ -489,13 +482,15 @@
         </div>
       </div>
 
-      <!-- ══ SUBSCRIPTIONS ══ -->
-      <div class="page" id="page-spending"><div id="spendingBody"></div></div>
+      <!-- ══ SPENDING (admin): a tab inside Expenses ══ -->
+      <div class="page" id="page-spending"><nav class="money-tabs" aria-label="Expenses, subscriptions and spending"></nav><div id="spendingBody"></div></div>
 
       <!-- ══ COMPANIES (admin): Companies House filing deadlines ══ -->
       <div class="page" id="page-companies"><div id="companiesBody"></div></div>
 
+      <!-- ══ SUBSCRIPTIONS: a tab inside Expenses ══ -->
       <div class="page" id="page-subscriptions">
+        <nav class="money-tabs" aria-label="Expenses, subscriptions and spending"></nav>
         <div class="deal-filter-card deal-filter-actions" style="margin-bottom:16px">
           <div class="deal-q-filters" id="subCycleFilters">
             <button class="deal-q-btn active" data-cycle="all" onclick="setSubFilter('all')">All</button>
