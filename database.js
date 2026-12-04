@@ -466,10 +466,20 @@ async function runMigrations() {
   // Full-time or part-time: stated in their employment contract
   await sql(`ALTER TABLE employees ADD COLUMN IF NOT EXISTS working_pattern TEXT NOT NULL DEFAULT 'full-time'`);
   // Also on the contract's cover page: where they work, the country, and their schedule
-  // In the office unless the admin says otherwise. People already on the system keep what
-  // their record says (the column used to default to remote).
+  // In the office unless the admin says otherwise (the column used to default to remote).
   await sql(`ALTER TABLE employees ADD COLUMN IF NOT EXISTS work_arrangement TEXT NOT NULL DEFAULT 'office'`);
   await sql(`ALTER TABLE employees ALTER COLUMN work_arrangement SET DEFAULT 'office'`);
+  // ONE TIME ONLY: everyone added before "In the office" became the default was recorded as
+  // remote, whatever the truth. Staff paid in pesos work from the Philippines and stay remote;
+  // everyone else still here is put in the office. The few who are remote or hybrid are then
+  // set by the admin (Employees, Place of work), and this never runs again to undo that.
+  const officeDone = await sql(`SELECT 1 FROM app_migrations WHERE name = 'work_arrangement_office_2026_12'`);
+  if (!officeDone.length) {
+    await sql(`UPDATE employees SET work_arrangement = 'office'
+               WHERE work_arrangement = 'remote' AND active = 1 AND termination_date IS NULL
+                 AND NOT (employment_type = 'self_employed' AND currency = 'PHP')`);
+    await sql(`INSERT INTO app_migrations (name) VALUES ('work_arrangement_office_2026_12') ON CONFLICT DO NOTHING`);
+  }
   await sql(`ALTER TABLE employees ADD COLUMN IF NOT EXISTS country TEXT NOT NULL DEFAULT ''`);
   await sql(`ALTER TABLE employees ADD COLUMN IF NOT EXISTS work_schedule TEXT NOT NULL DEFAULT ''`);
   // Payroll staff added from now on complete the new starter form at onboarding; the

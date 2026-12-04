@@ -2126,6 +2126,88 @@ async function epDeleteId(empId) {
   loadEmpOnboarding(empId);
 }
 
+// ── Place of work: where everyone works, set for several people in one go (admin) ──
+// It is what a contract says under Location of Employment. One that is already signed keeps
+// its wording; one still waiting for a signature follows what is chosen here.
+const WORK_PLACES = [['office', 'In the office'], ['hybrid', 'Hybrid'], ['remote', 'Remote']];
+let _wp = null;   // { q, rows: [{ id, name, sub, was, now }] }
+const wpChanged = () => (_wp ? _wp.rows.filter(r => r.now !== r.was) : []);
+
+async function openWorkPlaces() {
+  const res = await fetch('/api/employees/all').catch(() => null);
+  if (!res || !res.ok) { showToast('Could not load the list of people', 'error'); return; }
+  const all = await res.json().catch(() => []);
+  const here = (Array.isArray(all) ? all : []).filter(e => e.active).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  _wp = { q: '', rows: here.map(e => ({ id: Number(e.id), name: e.name || '',
+    sub: [e.employment_type === 'self_employed' && e.currency === 'PHP' ? 'Philippines-based' : '', e.job_title || e.department || ''].filter(Boolean).join(' · '),
+    was: ['office', 'hybrid', 'remote'].includes(e.work_arrangement) ? e.work_arrangement : 'office' })) };
+  _wp.rows.forEach(r => { r.now = r.was; });
+  let m = document.getElementById('workPlacesModal');
+  if (!m) {
+    m = document.createElement('div');
+    m.className = 'modal-overlay';
+    m.id = 'workPlacesModal';
+    // (a click outside closes it only while nothing has been changed, so choices are not lost by a slip)
+    m.addEventListener('click', e => { if (e.target === m && !wpChanged().length) closeModal('workPlacesModal'); });
+    document.body.appendChild(m);
+  }
+  m.innerHTML = `<div class="modal wp-modal" style="max-width:640px">
+    <div class="modal-header"><h2>Place of work</h2><button class="modal-close" aria-label="Close" onclick="closeModal('workPlacesModal')">✕</button></div>
+    <p class="wp-lead">Where each person works. Their contract says this under Location of Employment.</p>
+    <div class="wp-bar">
+      <span class="wp-sum" id="wpSum"></span>
+      ${_wp.rows.length > 8 ? '<input type="search" class="wp-search" id="wpSearch" placeholder="Search a name" autocomplete="off" aria-label="Search a name" oninput="_wp.q=this.value;wpDraw()">' : ''}
+    </div>
+    <div><div class="wp-list" id="wpList"></div></div>
+    <p class="obf-foot wp-foot">A contract that is already signed stays exactly as it was signed. One still waiting for a signature follows what you choose here.</p>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="closeModal('workPlacesModal')">Cancel</button>
+      <button class="btn btn-primary" id="wpSave" onclick="saveWorkPlaces()" disabled>Save</button>
+    </div>
+  </div>`;
+  wpDraw();
+  openModal('workPlacesModal');
+}
+
+function wpDraw() {
+  const list = document.getElementById('wpList');
+  if (!list || !_wp) return;
+  const q = (_wp.q || '').trim().toLowerCase(), shown = _wp.rows.filter(r => !q || r.name.toLowerCase().includes(q));
+  list.innerHTML = shown.length ? shown.map(r => `<div class="wp-row${r.now !== r.was ? ' is-changed' : ''}">
+      <span class="emp-avatar" aria-hidden="true">${esc(empInitials(r.name))}</span>
+      <span class="wp-who"><b>${esc(r.name)}</b>${r.sub ? `<small title="${esc(r.sub)}">${esc(r.sub)}</small>` : ''}</span>
+      <span class="emp-seg wp-seg" role="group" aria-label="Where ${esc(r.name)} works">${WORK_PLACES.map(([v, label]) =>
+        `<button type="button" class="${r.now === v ? 'active' : ''}" aria-pressed="${r.now === v}" onclick="wpSet(${r.id}, '${v}')">${label}</button>`).join('')}</span>
+    </div>`).join('') : `<p class="wp-none">${_wp.rows.length ? 'Nobody by that name.' : 'There is nobody on the books yet.'}</p>`;
+  const count = v => _wp.rows.filter(r => r.now === v).length, n = wpChanged().length;
+  const sum = document.getElementById('wpSum'), save = document.getElementById('wpSave');
+  if (sum) sum.textContent = `${count('office')} in the office · ${count('hybrid')} hybrid · ${count('remote')} remote`;
+  if (save) { save.disabled = !n; save.textContent = n ? `Save ${n} ${n === 1 ? 'change' : 'changes'}` : 'Save'; }
+}
+
+function wpSet(id, where) {
+  const r = _wp && _wp.rows.find(x => x.id === id);
+  if (!r || r.now === where) return;
+  r.now = where;
+  const top = document.getElementById('wpList') ? document.getElementById('wpList').scrollTop : 0;
+  wpDraw();
+  if (document.getElementById('wpList')) document.getElementById('wpList').scrollTop = top;
+}
+
+async function saveWorkPlaces() {
+  const changes = wpChanged().map(r => ({ id: r.id, work_arrangement: r.now }));
+  if (!changes.length) return;
+  const btn = document.getElementById('wpSave');
+  if (btn) btn.disabled = true;
+  const res = await fetch('/api/employees/work-arrangements', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ changes }) }).catch(() => null);
+  const data = res ? await res.json().catch(() => ({})) : {};
+  if (!res || !res.ok) { if (btn) btn.disabled = false; showToast(data.error || 'Could not save. Check the connection and try again.', 'error'); return; }
+  closeModal('workPlacesModal');
+  showToast(`Place of work saved for ${changes.length} ${changes.length === 1 ? 'person' : 'people'}`, 'success');
+  _wp = null;
+  loadEmpTable();
+}
+
 // ── Onboarding files: the company's own NDA and starter sheet (admin) ──
 const OB_FILES = {
   nda: { title: 'Team member agreement', who: 'Everyone signs this: employees and contractors', empty: 'Upload the agreement as a PDF. Staff read it in the platform and sign it; a signed copy goes on their employee file.' },
@@ -3404,17 +3486,20 @@ function payLeaverOwed() { return 0; }
 // month this page began keeping watch (`_pay.since`): what went before is history, kept in
 // the year view, not a list of jobs. A month set aside to pay later stays on the list from
 // any year, until it is paid or marked nothing owed. People who have left are not chased
-// here: what they are still owed is under the Left tab.
+// here: what they are still owed is under the Left tab. Someone self-employed paid less
+// than a month's pay is not listed either: the rest is asked for with the next month's pay
+// (the month's row says "includes ... from earlier months").
 function payAttention(overviews) {
   const now = payNow(), items = [], since = paySince();
   Object.keys(overviews || {}).map(Number).sort().forEach(year => {
     if (year > now.year) return;
     const recent = year === now.year || (year === now.year - 1 && now.month <= 3);
     (overviews[year] || []).filter(row => !payHasLeft(row)).forEach(row => (row.months || []).forEach(m => {
-      // (self-employed: one item, for what rolled over from months gone by onto the month in hand)
+      // (self-employed: a month paid less rolls onto the next one and is paid with it, so what
+      // rolled over is part of the month in hand and no job of its own. Only what a year gone
+      // by ended still owing is listed.)
       if (!payIsPayroll(row)) {
-        if (year === now.year && m.month === now.month && m.arrears > 0.005 && m.left > 0.005) items.push({ kind: 'behind', row, m, year, amount: m.arrears });
-        else if (year < now.year && recent && m.left > 0.005 && m.status !== 'none') items.push({ kind: 'missed', row, m, year, amount: m.left });
+        if (year < now.year && recent && m.left > 0.005 && m.status !== 'none') items.push({ kind: 'missed', row, m, year, amount: m.left });
         return;
       }
       const past = year < now.year || m.month < now.month, unpaid = past && !m.paid && m.status !== 'none' && m.left > 0.005;
@@ -3739,10 +3824,9 @@ function payAttentionHtml(all) {
         <button class="btn btn-ghost btn-sm" onclick="payFixShort(${id}, ${year}, ${m.month})" title="The full amount did go out: correct what was logged">It was paid in full</button>
         <button class="btn btn-ghost btn-sm" onclick="payNothingMore(${id}, ${year}, ${m.month})" title="What was paid is right and nothing more is owed for this month">Nothing more owed</button>`;
     } else {
-      // (a payment logged in the month may have gone to older months first)
-      text = it.kind === 'behind' ? 'Owed from earlier months' : it.kind === 'later' ? `${when}: set aside to pay later` : !payIsPayroll(row) ? `Still owed for ${year}` : `${when}: no payment logged`;
-      btns = `<button class="btn btn-primary btn-sm" onclick="openPayModal({ id: ${id}, year: ${year}, month: ${m.month} })">${it.kind === 'behind' ? 'Pay now' : 'Mark paid'}</button>`
-        + (it.kind === 'behind' ? '' : `<button class="btn btn-ghost btn-sm" onclick="paySkip(${id}, ${year}, ${m.month}, 'none')">Nothing owed</button>`);
+      text = it.kind === 'later' ? `${when}: set aside to pay later` : !payIsPayroll(row) ? `Still owed for ${year}` : `${when}: no payment logged`;
+      btns = `<button class="btn btn-primary btn-sm" onclick="openPayModal({ id: ${id}, year: ${year}, month: ${m.month} })">Mark paid</button>`
+        + `<button class="btn btn-ghost btn-sm" onclick="paySkip(${id}, ${year}, ${m.month}, 'none')">Nothing owed</button>`;
     }
     return `<div class="pay-att is-${it.kind}">
         <div class="pay-who"><button class="emp-link" onclick="openPayPerson(${id}, ${year})">${esc(row.name || '')}</button><small>${esc(text)}</small></div>
