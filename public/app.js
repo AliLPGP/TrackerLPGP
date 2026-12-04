@@ -152,7 +152,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Deep-link / PWA shortcut support: /?page=salary opens that page directly
   try {
     const startPage = new URLSearchParams(window.location.search).get('page');
-    const validPages = ['dashboard','salary','employees','calendar','admins','hotels','expenses','subscriptions','vat','portfolio','deals','eventkit','spending','companies'];
+    const validPages = ['dashboard','salary','employees','calendar','admins','hotels','expenses','subscriptions','vat','portfolio','deals','spending','companies'];
     if (startPage && validPages.includes(startPage)) {
       navigate(startPage);
       // tidy the URL so a manual refresh doesn't re-trigger
@@ -323,8 +323,8 @@ document.addEventListener('keydown', e => {
 });
 
 function navigate(page) {
-  // Daily tracking and Reports were retired; old links land on the dashboard
-  if (page === 'tracking' || page === 'reports') page = 'dashboard';
+  // Daily tracking, Reports and Event kit were retired; old links land on the dashboard
+  if (page === 'tracking' || page === 'reports' || page === 'eventkit') page = 'dashboard';
   // Only what this sign-in can open (see canOpen)
   if (!canOpen(page)) return;
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
@@ -336,7 +336,7 @@ function navigate(page) {
   if (page !== 'employee' && _profileMode === 'page') { _profileEmpId = null; const pb = document.getElementById('empPageBody'); if (pb) pb.innerHTML = ''; }
   document.querySelector(`.nav-item[data-page="${navPage}"]`)?.classList.add('active');
   document.querySelector(`.bottom-nav-item[data-page="${navPage}"]`)?.classList.add('active');
-  const titles = { dashboard:'Dashboard', salary:'Salary', employees:'Employees', calendar:'Calendar', admins:'Admin', hotels:'Hotels', expenses:'Expenses', subscriptions:'Expenses', vat:'Expenses', portfolio:'Portfolio', deals:'Deals', eventkit:'Event kit', employee:'Employee', spending:'Expenses', companies:'Companies', mydeals:'My deals', profile:'My profile', payslips:'Payslips', directory:'Team' };
+  const titles = { dashboard:'Dashboard', salary:'Salary', employees:'Employees', calendar:'Calendar', admins:'Admin', hotels:'Hotels', expenses:'Expenses', subscriptions:'Expenses', vat:'Expenses', portfolio:'Portfolio', deals:'Deals', employee:'Employee', spending:'Expenses', companies:'Companies', mydeals:'My deals', profile:'My profile', payslips:'Payslips', directory:'Team' };
   // One plain line under the page name saying what the page is for (the dashboard keeps its own look)
   const subs = {
     salary: 'Who to pay this month, and what has been paid',
@@ -349,7 +349,6 @@ function navigate(page) {
     vat: 'Each quarter\u2019s VAT return, with its receipt from HMRC',
     portfolio: 'The events programme, team by team',
     deals: 'Sponsorship deals, invoices and what has been paid',
-    eventkit: 'What to pack and send for each event',
     spending: 'The year\u2019s costs in one place',
     companies: 'Filing deadlines for each company',
   };
@@ -1115,7 +1114,6 @@ const PAGE_LOADERS = {
   subscriptions: () => loadSubscriptions(),
   portfolio: () => loadPortfolio(),
   deals: () => loadDeals(),
-  eventkit: () => loadEventKitPage(),
   spending: () => loadSpendingPage(),
   vat: () => loadVatPage(),
   companies: () => loadCompaniesPage(),
@@ -2257,7 +2255,7 @@ async function openEmployeeProfile(empId, opts = {}) {
     </section>` : '';
 
   body.innerHTML = asPage
-    ? `<button type="button" class="ep-back" onclick="closeEmployeePage()">← Back to ${esc(({ salary: 'Salary', employees: 'Employees', dashboard: 'Dashboard', deals: 'Deals', portfolio: 'Portfolio', eventkit: 'Event Kit', tracking: 'Daily Tracking', calendar: 'Calendar' })[_empPageReturn] || 'Employees')}</button>
+    ? `<button type="button" class="ep-back" onclick="closeEmployeePage()">← Back to ${esc(({ salary: 'Salary', employees: 'Employees', dashboard: 'Dashboard', deals: 'Deals', portfolio: 'Portfolio', tracking: 'Daily Tracking', calendar: 'Calendar' })[_empPageReturn] || 'Employees')}</button>
       <div class="card ep-card ep-card--head">${head}${actions}</div>
       <div class="ep-cols">
         <div class="ep-col">
@@ -3028,20 +3026,26 @@ function epEdit(empId) {
   if (emp) openEmpModal(emp);
 }
 
-// Events this person is on the team for (producer, delegates or sales).
+// Events this person is on the team for: the events of the producer teams they are on,
+// with their role on each. Teams are set on the Portfolio page.
 async function loadEmpEvents(empId, boxId) {
   const box = document.getElementById(boxId);
   if (!box) return;
   try {
-    const res = canOpen('eventkit') ? await fetch('/api/event-kits') : { ok: false };
-    const kits = res.ok ? await res.json() : [];
-    const roleOf = k => [k.producer_id === empId && 'Producer', k.delegates_id === empId && 'Delegates', k.sales_id === empId && 'Sales'].filter(Boolean);
-    const mine = kits.filter(k => roleOf(k).length);
-    box.innerHTML = mine.length ? mine.map(k => `<div class="ep-row">
-        <span>${esc(k.event_name)}<small>${(k.event_date || k.programme_year) ? esc(fmtEventDate(k, { long: true })) : 'Date TBC'}</small></span>
-        <span class="epr-roles">${roleOf(k).join(' · ')}</span>
+    const [rolesRes, evRes] = await Promise.all([
+      fetch(`/api/employees/${empId}/producer-teams`),
+      portfolioData.length || !canOpen('portfolio') ? null : fetch('/api/portfolio-events'),
+    ]);
+    const roles = rolesRes.ok ? await rolesRes.json() : [];
+    if (evRes && evRes.ok) { const d = await evRes.json(); if (Array.isArray(d) && !portfolioData.length) portfolioData = d; }
+    const rolesOn = e => PORT_TEAM_ROLES.filter(r => roles.some(x => x.key === portGroupKey(e.producer) && x.role === r.key)).map(r => r.label);
+    const when = e => (e.event_date ? String(e.event_date).slice(0, 10) : e.programme_year ? `${e.programme_year}-12-32` : '9999');
+    const mine = portfolioData.filter(e => rolesOn(e).length).sort((a, b) => when(a).localeCompare(when(b)) || String(a.name).localeCompare(String(b.name)));
+    box.innerHTML = mine.length ? mine.map(e => `<div class="ep-row">
+        <span>${esc(e.name)}<small>${(e.event_date || e.programme_year) ? esc(fmtEventDate(e, { long: true })) : 'Date TBC'}</small></span>
+        <span class="epr-roles">${rolesOn(e).map(esc).join(' · ')}</span>
       </div>`).join('')
-      : '<div class="ep-empty">Not on any event team yet. Teams are set in Event Kit.</div>';
+      : '<div class="ep-empty">Not on any event team yet. Teams are set on the Portfolio page.</div>';
   } catch { box.innerHTML = '<div class="ep-empty">Could not load events.</div>'; }
 }
 
@@ -7803,8 +7807,8 @@ function renderPortfolioGrid() {
 // ── Producer teams ──
 // Each producer group (the producer label on events, e.g. "GIO & KARAM") has
 // a producer, co-producer, sales and delegates person. Their team shows on the
-// group's header in the event list; the Event Kit uses it for every event in
-// the group. `dept` picks the department whose staff are offered first.
+// group's header in the event list, and is the team of every event in the
+// group. `dept` picks the department whose staff are offered first.
 const PORT_TEAM_ROLES = [
   { key: 'producer',    label: 'Producer',    dept: /produc/i },
   { key: 'co_producer', label: 'Co-producer', dept: /produc/i },
@@ -9604,7 +9608,7 @@ async function initEmployeePortal(user) {
   document.querySelectorAll('.employee-only').forEach(el => el.classList.remove('hidden'));
 
   // Hide non-allowed nav items. Payslips are for payroll staff only.
-  const EMP_PAGES = ['dashboard', 'calendar', 'portfolio', 'eventkit', 'mydeals', 'profile', 'payslips', 'directory']
+  const EMP_PAGES = ['dashboard', 'calendar', 'portfolio', 'mydeals', 'profile', 'payslips', 'directory']
     .filter(p => p !== 'payslips' || user.employment_type === 'payroll');
   document.querySelectorAll('.nav-item').forEach(el => {
     if (!EMP_PAGES.includes(el.dataset.page)) el.style.display = 'none';
@@ -9626,8 +9630,8 @@ async function initEmployeePortal(user) {
     const pageEl = document.getElementById('page-' + page);
     if (pageEl) pageEl.classList.add('active');
     document.querySelectorAll('[data-page="' + page + '"]').forEach(n => n.classList.add('active'));
-    const empTitles = { dashboard: 'Dashboard', calendar: 'Calendar', portfolio: 'Portfolio', eventkit: 'Event kit', mydeals: 'My deals', profile: 'My profile', payslips: 'Payslips', directory: 'Team' };
-    const empSubs = { calendar: 'Your days off and the team\u2019s', portfolio: 'The events you are working on', eventkit: 'What to pack and send for each event', mydeals: 'Deals you have brought in', profile: 'Your details and pay', payslips: 'Your payslips, month by month', directory: 'Everyone on the team' };
+    const empTitles = { dashboard: 'Dashboard', calendar: 'Calendar', portfolio: 'Portfolio', mydeals: 'My deals', profile: 'My profile', payslips: 'Payslips', directory: 'Team' };
+    const empSubs = { calendar: 'Your days off and the team\u2019s', portfolio: 'The events you are working on', mydeals: 'Deals you have brought in', profile: 'Your details and pay', payslips: 'Your payslips, month by month', directory: 'Everyone on the team' };
     const titleEl = document.getElementById('pageTitle');
     if (titleEl) titleEl.textContent = empTitles[page] || page;
     const subEl = document.getElementById('pageSub');
@@ -9635,7 +9639,6 @@ async function initEmployeePortal(user) {
     if (page === 'dashboard')  loadEmployeeDashboard(user);
     if (page === 'calendar')   loadEmployeeCalendar();
     if (page === 'portfolio')  loadEmployeePortfolio();
-    if (page === 'eventkit')   loadEmployeeKitPage();
     if (page === 'mydeals')    loadMyDealsPage();
     if (page === 'profile')    loadEmployeeProfile();
     if (page === 'payslips')   loadEmployeePayslips();
@@ -13562,482 +13565,6 @@ function openSetPinModal(empId, empName) {
   });
 }
 
-// ─── EVENT KIT ───────────────────────────────────────────────────────────────
-// Each event has a team (producer, delegates, sales) and a kit, worked in
-// order: the producer uploads the agenda, the office makes a draft of each of
-// six materials, the team approves each draft or asks for changes, and the
-// office uploads the final version. The office sees every event; staff see
-// the events they are on. One layout serves both.
-const EK_MATERIAL_TYPES = [
-  { key: 'brochure',     label: 'Brochure',        accept: '.pdf,.png,.jpg,.jpeg' },
-  { key: 'banner',       label: 'Banner',          accept: '.pdf,.png,.jpg,.jpeg' },
-  { key: 'roundtable',   label: 'Roundtable card', accept: '.pdf,.png,.jpg,.jpeg' },
-  { key: 'presentation', label: 'Presentation',    accept: '.pdf,.pptx,.ppt' },
-  { key: 'backdrop',     label: 'Backdrop',        accept: '.pdf,.png,.jpg,.jpeg' },
-  { key: 'name_badges',  label: 'Name badges',     accept: '.pdf,.png,.jpg,.jpeg' },
-];
-const EK_STATUS = {
-  missing: { label: 'No draft yet',         cls: 'missing' },
-  pending: { label: 'Waiting for approval', cls: 'pending' },
-  changes: { label: 'Changes requested',    cls: 'changes' },
-  approved:{ label: 'Approved · final due', cls: 'approved' },
-  final:   { label: 'Final ready',          cls: 'ok' },
-};
-const EK_TEAM_ROLES = [
-  { key: 'producer',  label: 'Producer',  dept: /produc/i },
-  { key: 'delegates', label: 'Delegates', dept: /delegat/i },
-  { key: 'sales',     label: 'Sales',     dept: /sales/i },
-];
-const EK_MAX_FILE = 10 * 1024 * 1024;
-let _ek = { office: false, events: [], staff: [], selected: null, search: '', showPast: false, editing: null };
-
-const ekHasFinal = (kit, type) => !!(kit && (kit[`${type}_final_url`] || kit[`${type}_final_file`]));
-
-function ekItemStatus(kit, type) {
-  if (ekHasFinal(kit, type)) return 'final';
-  if (!kit || (!kit[`${type}_url`] && !kit[`${type}_file`])) return 'missing';
-  return (kit.item_reviews && kit.item_reviews[type] && kit.item_reviews[type].status) || 'pending';
-}
-
-function ekProgress(kit) {
-  const st = EK_MATERIAL_TYPES.map(m => ekItemStatus(kit, m.key));
-  const p = {
-    total: st.length,
-    uploaded: st.filter(x => x !== 'missing').length,
-    approved: st.filter(x => x === 'approved' || x === 'final').length,
-    finals: st.filter(x => x === 'final').length,
-    changes: st.filter(x => x === 'changes').length,
-    team: !!(kit && kit.producer_id && kit.delegates_id && kit.sales_id),
-    agenda: !!(kit && (kit.agenda_file || kit.agenda_file_2)),
-  };
-  p.pct = Math.round(((p.agenda ? 1 : 0) + p.uploaded + p.approved + p.finals) / (1 + 3 * p.total) * 100);
-  return p;
-}
-
-// Where an event is in the process, in a few words for the list.
-function ekStage(kit, p) {
-  if (!kit) return 'Not started';
-  if (p.finals === p.total) return 'Complete';
-  if (!kit.id && !p.team) return 'No team yet';
-  if (p.changes) return `${p.changes} change${p.changes === 1 ? '' : 's'} requested`;
-  if (!p.agenda && !p.uploaded) return 'Waiting for the agenda';
-  if (p.uploaded < p.total) return `Drafts · ${p.uploaded} of ${p.total}`;
-  if (p.approved < p.total) return `Approval · ${p.approved} of ${p.total}`;
-  return `Finals · ${p.finals} of ${p.total}`;
-}
-
-function ekIsPast(ev) {
-  return ev.event_date && ev.date_tbc !== 'date' && String(ev.event_date).slice(0, 10) < today();
-}
-
-function ekMeOnTeam(kit) {
-  const me = currentUser && currentUser.employee_id;
-  return !!me && !!kit && (EK_TEAM_ROLES.some(r => kit[`${r.key}_id`] === me) || kit.co_producer_id === me);
-}
-
-async function loadEventKitPage() {
-  const root = document.getElementById('ekRoot');
-  if (!root) return;
-  _ek.office = !!currentUser && currentUser.role !== 'employee';
-  root.innerHTML = '<div class="ek-loading">Loading…</div>';
-  try {
-    const kitsRes = await fetch('/api/event-kits');
-    const kits = kitsRes.ok ? await kitsRes.json() : [];
-    if (_ek.office) {
-      const [evRes, staffRes] = await Promise.all([fetch('/api/portfolio-events'), fetch('/api/employees/all')]);
-      const evs = evRes.ok ? await evRes.json() : [];
-      _ek.staff = staffRes.ok ? (await staffRes.json()).sort((a, b) => a.name.localeCompare(b.name)) : [];
-      // Every event comes back with its team; id is null until a kit exists.
-      const byEvent = new Map(kits.map(k => [k.event_id, k]));
-      _ek.events = (Array.isArray(evs) ? evs : []).map(e => ({
-        event_id: e.id, event_name: e.name, event_date: e.event_date, date_tbc: e.date_tbc,
-        programme_year: e.programme_year, location: e.location, producer_team: e.producer,
-        kit: byEvent.get(e.id) || null,
-      }));
-    } else {
-      _ek.events = kits.map(k => ({ ...k, kit: k }));
-    }
-    _ek.events.sort((a, b) => String(a.event_date || '9999').localeCompare(String(b.event_date || '9999')) || a.event_name.localeCompare(b.event_name));
-    if (!_ek.selected || !_ek.events.some(e => e.event_id === _ek.selected)) {
-      const first = _ek.events.find(e => !ekIsPast(e)) || _ek.events[0];
-      _ek.selected = first ? first.event_id : null;
-    }
-    ekRender();
-  } catch {
-    root.innerHTML = '<div class="ek-loading">Could not load event kits.</div>';
-  }
-}
-// The staff portal used to call this separately.
-const loadEmployeeKitPage = loadEventKitPage;
-
-function ekRender() {
-  const root = document.getElementById('ekRoot');
-  if (!_ek.events.length) {
-    root.innerHTML = _ek.office
-      ? `<div class="empty-state"><div class="empty-title">No events yet</div><div class="empty-hint">Events are added on the Portfolio page. Each one gets its kit here.</div><button class="btn btn-primary btn-sm" onclick="navigate('portfolio')">Go to Portfolio</button></div>`
-      : `<div class="empty-state"><div class="empty-title">You are not on an event team yet</div><div class="empty-hint">When the office adds you to an event, its kit appears here.</div></div>`;
-    return;
-  }
-  root.innerHTML = `<div class="ek-layout">
-    <aside class="ek-side">
-      <div class="ek-search">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-        <input type="search" placeholder="Search events" value="${esc(_ek.search)}" oninput="_ek.search=this.value;ekRenderList()">
-      </div>
-      ${_ek.office ? `<label class="ek-past"><input type="checkbox" ${_ek.showPast ? 'checked' : ''} onchange="_ek.showPast=this.checked;ekRenderList()"> Show past events</label>` : ''}
-      <div class="ek-list" id="ekList"></div>
-    </aside>
-    <section class="ek-main" id="ekMain"></section>
-  </div>`;
-  ekRenderList();
-  ekRenderDetail();
-}
-
-function ekRenderList() {
-  const el = document.getElementById('ekList');
-  if (!el) return;
-  const q = _ek.search.trim().toLowerCase();
-  const list = _ek.events.filter(e => (!q || e.event_name.toLowerCase().includes(q) || (e.location || '').toLowerCase().includes(q))
-    && (_ek.showPast || !_ek.office || !ekIsPast(e) || e.event_id === _ek.selected));
-  el.innerHTML = list.map(e => {
-    const p = ekProgress(e.kit);
-    const pct = e.kit ? p.pct : 0;
-    const state = ekStage(e.kit, p);
-    return `<button type="button" class="ek-ev${e.event_id === _ek.selected ? ' active' : ''}${ekIsPast(e) ? ' is-past' : ''}" onclick="ekSelect(${e.event_id})">
-      <span class="ek-ev-name">${esc(e.event_name)}</span>
-      <span class="ek-ev-meta">${(e.event_date || e.programme_year) ? esc(fmtEventDate(e)) : 'Date TBC'}${e.location ? ' · ' + esc(e.location) : ''}</span>
-      <span class="ek-ev-bar${pct === 100 ? ' is-done' : ''}"><span style="width:${pct}%"></span></span>
-      <span class="ek-ev-state${p.changes ? ' is-changes' : ''}">${state}</span>
-    </button>`;
-  }).join('') || '<div class="ek-list-empty">No events match.</div>';
-}
-
-function ekSelect(eventId) {
-  _ek.selected = eventId;
-  _ek.editing = null;
-  ekRenderList();
-  ekRenderDetail();
-  if (window.innerWidth < 900) document.getElementById('ekMain')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-}
-
-function ekCurrent() { return _ek.events.find(e => e.event_id === _ek.selected) || null; }
-
-function ekReplaceKit(kit) {
-  const ev = _ek.events.find(e => e.event_id === kit.event_id);
-  if (ev) ev.kit = kit;
-  ekRenderList();
-  ekRenderDetail();
-}
-
-function ekRenderDetail() {
-  const main = document.getElementById('ekMain');
-  const ev = ekCurrent();
-  if (!main || !ev) return;
-  const kit = ev.kit;
-  const p = ekProgress(kit);
-  const onTeam = ekMeOnTeam(kit);
-  const step = (n, title, done, sub, warn) => `<li class="ek-step${done ? ' done' : ''}${warn ? ' warn' : ''}">
-      <span class="ek-step-n">${done ? '✓' : n}</span><span><strong>${title}</strong><small>${sub}</small></span></li>`;
-
-  main.innerHTML = `
-    <header class="ek-hd">
-      <div>
-        <p class="ek-eyebrow">${(ev.event_date || ev.programme_year) ? esc(fmtEventDate(ev, { long: true })) : 'Date TBC'}${ev.location ? ' · ' + esc(ev.location) : ''}${ev.producer_team ? ' · ' + esc(ev.producer_team) : ''}</p>
-        <h2>${esc(ev.event_name)}</h2>
-      </div>
-      ${_ek.office && kit && kit.id ? `<button class="btn btn-ghost btn-sm ek-danger" onclick="ekDeleteKit(${ev.event_id})">Delete kit</button>` : ''}
-    </header>
-
-    <ol class="ek-steps">
-      ${step(1, 'Agenda', p.agenda, p.agenda ? 'Uploaded by the producer' : 'The producer uploads it')}
-      ${step(2, 'Drafts', p.uploaded === p.total, `${p.uploaded} of ${p.total} made`)}
-      ${step(3, 'Approval', p.approved === p.total, p.changes ? `${p.changes} change${p.changes === 1 ? '' : 's'} requested` : `${p.approved} of ${p.total} approved`, p.changes > 0)}
-      ${step(4, 'Final', p.finals === p.total, `${p.finals} of ${p.total} uploaded`)}
-    </ol>
-
-    <div class="ek-cols">
-      <div class="ek-main-cards">
-        <section class="ek-card">
-          <div class="ek-card-hd"><h3><span class="ek-n">1</span>Agenda</h3><span>${_ek.office ? 'The producer uploads the agenda first; the materials are made from it.' : onTeam ? 'Upload the agenda first. The office makes the materials from it.' : ''}</span></div>
-          ${[1, 2].map(n => ekAgendaHtml(ev, n, _ek.office || ekStaffMaySee(kit))).join('')}
-        </section>
-        <section class="ek-card ek-materials">
-          <div class="ek-card-hd"><h3><span class="ek-n">2</span>Materials</h3><span>${_ek.office
-            ? 'Upload a draft of each. When the team approves it, upload the final version.'
-            : onTeam ? 'Open each draft, then approve it or ask for changes. The office then uploads the final version.' : 'Shared with you to view.'}</span></div>
-          ${EK_MATERIAL_TYPES.map(m => ekItemHtml(ev, m, onTeam)).join('')}
-        </section>
-      </div>
-
-      <div class="ek-side-cards">
-        <section class="ek-card">
-          <div class="ek-card-hd"><h3>Event team</h3><span>${_ek.office
-            ? (kit && kit.group_name ? `From the ${esc(kit.group_name)} team. Change a role here for this event only.` : 'Set the producer group\'s team on the Portfolio page, or pick people for this event.')
-            : ''}</span></div>
-          ${EK_TEAM_ROLES.map(r => ekTeamRowHtml(kit, r)).join('')}
-          ${kit && kit.co_producer_name ? `<div class="ek-team-row"><span>Co-producer</span><strong>${kit.co_producer_id ? `<button type="button" class="emp-link" onclick="openEmployeeProfile(${kit.co_producer_id})">${esc(kit.co_producer_name)}</button>` : esc(kit.co_producer_name)}${kit.co_producer_id && kit.co_producer_id === (currentUser && currentUser.employee_id) ? ' <small>(you)</small>' : ''}</strong></div>` : ''}
-          ${_ek.office ? ekSharedHtml(kit) : ''}
-        </section>
-      </div>
-    </div>`;
-}
-
-function ekStaffMaySee(kit) { return !!kit && !_ek.office; }
-
-function ekItemHtml(ev, m, onTeam) {
-  const kit = ev.kit;
-  const status = ekItemStatus(kit, m.key);
-  const review = kit && kit.item_reviews && kit.item_reviews[m.key];
-  const fin = kit && kit.item_finals && kit.item_finals[m.key];
-  const url = kit && kit[`${m.key}_url`];
-  const file = kit && kit[`${m.key}_file`];
-  const furl = kit && kit[`${m.key}_final_url`];
-  const ffile = kit && kit[`${m.key}_final_file`];
-  const eid = ev.event_id;
-  const editing = _ek.editing === `link:${m.key}` || _ek.editing === `flink:${m.key}`;
-  const finalLink = _ek.editing === `flink:${m.key}`;
-  const asking = _ek.editing === `changes:${m.key}`;
-  const s = EK_STATUS[status];
-
-  const asset = (href, text, ext) => `<a class="ek-asset" href="${esc(href)}" target="_blank"${ext ? ' rel="noopener"' : ''}>${esc(text)}</a>`;
-  const drafts = [url ? asset(url, 'Open link ↗', true) : '', file ? asset(`/api/event-kits/${eid}/file/${m.key}`, file) : ''].filter(Boolean).join('');
-  const finals = [furl ? asset(furl, 'Open link ↗', true) : '', ffile ? asset(`/api/event-kits/${eid}/file/${m.key}_final`, ffile) : ''].filter(Boolean).join('');
-  const who = review && review.by && (status === 'approved' || status === 'changes' || status === 'final')
-    ? `<div class="ek-review ${status === 'changes' ? 'is-changes' : ''}">${status === 'changes' ? `<strong>${esc(review.by)}:</strong> ${esc(review.note)}` : `Approved by ${esc(review.by)}`} · ${fmtDateShort(review.at)}</div>` : '';
-
-  let actions = '';
-  if (_ek.office) {
-    if (status === 'approved' || status === 'final') {
-      actions = `<label class="btn ${status === 'approved' ? 'btn-primary' : 'btn-ghost'} btn-sm">${ffile ? 'Replace final' : 'Upload final'}<input type="file" accept="${m.accept}" hidden onchange="ekUploadFinal(${eid},'${m.key}',this)"></label>
-        <button class="btn btn-ghost btn-sm" onclick="ekStartEdit('flink:${m.key}')">${furl ? 'Edit final link' : 'Final link'}</button>
-        ${finals ? `<button class="btn btn-ghost btn-sm ek-icon" title="Remove final" aria-label="Remove final ${m.label}" onclick="ekClearFinal(${eid},'${m.key}')">✕</button>` : ''}
-        <span class="ek-act-sep"></span>
-        <label class="btn btn-ghost btn-sm ek-quiet">New draft<input type="file" accept="${m.accept}" hidden onchange="ekUploadItem(${eid},'${m.key}',this)"></label>`;
-    } else {
-      actions = `<label class="btn btn-ghost btn-sm">${file ? 'Replace draft' : 'Upload draft'}<input type="file" accept="${m.accept}" hidden onchange="ekUploadItem(${eid},'${m.key}',this)"></label>
-        <button class="btn btn-ghost btn-sm" onclick="ekStartEdit('link:${m.key}')">${url ? 'Edit link' : 'Add link'}</button>
-        ${url || file ? `<button class="btn btn-ghost btn-sm ek-icon" title="Remove" aria-label="Remove ${m.label}" onclick="ekClearItem(${eid},'${m.key}')">✕</button>` : ''}
-        ${status === 'pending' ? `<button class="btn btn-ghost btn-sm" title="Approve on the team's behalf" onclick="ekReview(${eid},'${m.key}','approved')">Mark approved</button>` : ''}`;
-    }
-  } else if (onTeam && (status === 'pending' || status === 'changes')) {
-    actions = `<button class="btn btn-primary btn-sm" onclick="ekReview(${eid},'${m.key}','approved')">Approve</button>
-       <button class="btn btn-ghost btn-sm" onclick="ekStartEdit('changes:${m.key}')">Request changes</button>`;
-  } else if (onTeam && status === 'approved') {
-    actions = `<button class="btn btn-ghost btn-sm" onclick="ekStartEdit('changes:${m.key}')">Request changes</button>`;
-  }
-
-  const linkVal = finalLink ? furl : url;
-  return `<div class="ek-item ek-item--${status}">
-    <div class="ek-item-top">
-      <div class="ek-item-name">${m.label}</div>
-      <span class="ek-pill ek-pill--${s.cls}">${s.label}</span>
-    </div>
-    ${finals ? `<div class="ek-files"><span class="ek-files-lbl is-final">Final</span><div class="ek-assets">${finals}</div></div>` : ''}
-    ${drafts ? `<div class="ek-files${finals ? ' is-old' : ''}"><span class="ek-files-lbl">Draft</span><div class="ek-assets">${drafts}</div></div>` : ''}
-    ${who}
-    ${editing ? `<div class="ek-inline">
-        <input type="url" id="ekLinkInput" placeholder="${finalLink ? 'Final version link' : 'https://www.canva.com/…'}" value="${esc(linkVal || '')}" onkeydown="if(event.key==='Enter')ekSaveLink(${eid},'${m.key}',${finalLink});if(event.key==='Escape')ekStartEdit(null)">
-        <button class="btn btn-primary btn-sm" onclick="ekSaveLink(${eid},'${m.key}',${finalLink})">Save</button>
-        <button class="btn btn-ghost btn-sm" onclick="ekStartEdit(null)">Cancel</button>
-      </div>` : ''}
-    ${asking ? `<div class="ek-inline ek-inline--col">
-        <textarea id="ekChangesInput" rows="2" placeholder="What needs changing?"></textarea>
-        <div><button class="btn btn-primary btn-sm" onclick="ekSendChanges(${eid},'${m.key}')">Send to the office</button>
-        <button class="btn btn-ghost btn-sm" onclick="ekStartEdit(null)">Cancel</button></div>
-      </div>` : ''}
-    ${actions && !editing && !asking ? `<div class="ek-item-act">${actions}</div>` : ''}
-  </div>`;
-}
-
-function ekTeamRowHtml(kit, role) {
-  const id = kit && kit[`${role.key}_id`];
-  const own = kit && kit[`own_${role.key}_id`];
-  const name = kit && kit[`${role.key}_name`];
-  const groupName = kit && kit[`group_${role.key}_name`];
-  if (!_ek.office) {
-    return `<div class="ek-team-row"><span>${role.label}</span><strong>${name ? esc(name) : '<em>Not set</em>'}${id && id === (currentUser && currentUser.employee_id) ? ' <small>(you)</small>' : ''}</strong></div>`;
-  }
-  // "" means the producer group's person; picking someone sets this event only.
-  const inDept = _ek.staff.filter(e => (e.active || e.id === own) && role.dept.test(e.department || ''));
-  const rest = _ek.staff.filter(e => (e.active || e.id === own) && !role.dept.test(e.department || ''));
-  const opt = e => `<option value="${e.id}"${e.id === own ? ' selected' : ''}>${esc(e.name)}${e.active ? '' : ' (left)'}</option>`;
-  return `<div class="ek-team-row ek-team-row--edit">
-    <label for="ekTeam_${role.key}">${role.label}${own && groupName ? '<small class="ek-team-from">this event only</small>' : ''}</label>
-    <div class="ek-team-pick">
-      <select id="ekTeam_${role.key}" data-search="person" onchange="ekSaveTeam()">
-        <option value="">${groupName ? `${esc(groupName)} (team)` : 'Not set'}</option>
-        ${inDept.length ? `<optgroup label="${esc([...new Set(inDept.map(e => e.department))].join(' / '))}">${inDept.map(opt).join('')}</optgroup>` : ''}
-        ${rest.length ? `<optgroup label="${inDept.length ? 'Everyone else' : 'Staff'}">${rest.map(opt).join('')}</optgroup>` : ''}
-      </select>
-      ${id ? `<button class="btn btn-ghost btn-sm ek-icon" title="Open ${esc(name || '')}'s profile" onclick="openEmployeeProfile(${id})">↗</button>` : ''}
-    </div>
-  </div>`;
-}
-
-function ekSharedHtml(kit) {
-  const emails = (kit && kit.access_emails) || [];
-  return `<div class="ek-shared">
-    <span class="ek-shared-lbl">Also shared with</span>
-    <div class="ek-tags">${emails.map(e => `<span class="ek-tag">${esc(e)}<button type="button" aria-label="Remove ${esc(e)}" onclick="ekRemoveShare(${JSON.stringify(e).replace(/"/g, '&quot;')})">✕</button></span>`).join('') || '<span class="ek-muted">Only the team</span>'}</div>
-    <div class="ek-inline"><input type="email" id="ekShareInput" placeholder="name@company.com" onkeydown="if(event.key==='Enter')ekAddShare()">
-      <button class="btn btn-ghost btn-sm" onclick="ekAddShare()">Add</button></div>
-  </div>`;
-}
-
-function ekAgendaHtml(ev, n, canUpload) {
-  const kit = ev.kit;
-  const file = kit && (n === 1 ? kit.agenda_file : kit.agenda_file_2);
-  const by = kit && (n === 1 ? kit.agenda_uploader_name : kit.agenda_uploader_name_2);
-  const type = n === 1 ? 'agenda' : 'agenda2';
-  return `<div class="ek-agenda">
-    <div class="ek-agenda-main">
-      <span class="ek-agenda-lbl">Agenda ${n}</span>
-      ${file ? `<a class="ek-asset" href="/api/event-kits/${ev.event_id}/file/${type}" target="_blank">${esc(file)}</a>${by ? `<small>by ${esc(by)}</small>` : ''}` : '<span class="ek-muted">Not uploaded</span>'}
-    </div>
-    ${canUpload ? `<div class="ek-item-act">
-      <label class="btn btn-ghost btn-sm">${file ? 'Replace' : 'Upload'}<input type="file" accept=".pdf,.pptx,.ppt,.png,.jpg,.jpeg" hidden onchange="ekUploadAgenda(${ev.event_id},${n},this)"></label>
-      ${file ? `<button class="btn btn-ghost btn-sm ek-icon" aria-label="Remove agenda ${n}" onclick="ekClearAgenda(${ev.event_id},${n})">✕</button>` : ''}
-    </div>` : ''}
-  </div>`;
-}
-
-function ekStartEdit(key) {
-  _ek.editing = key;
-  ekRenderDetail();
-  const el = document.getElementById(key && /link:/.test(key) ? 'ekLinkInput' : 'ekChangesInput');
-  if (el) el.focus();
-}
-
-function ekReadFile(input) {
-  return new Promise((resolve, reject) => {
-    const file = input.files[0];
-    if (!file) return reject(new Error('No file'));
-    if (file.size > EK_MAX_FILE) { input.value = ''; return reject(new Error('File too large (max 10 MB)')); }
-    const r = new FileReader();
-    r.onload = e => resolve({ name: file.name, data: String(e.target.result).split(',')[1] });
-    r.onerror = () => reject(new Error('Could not read the file'));
-    r.readAsDataURL(file);
-  });
-}
-
-async function ekSend(url, method, body, okMsg) {
-  const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) { showToast(data.error || 'Something went wrong', 'error'); return null; }
-  if (okMsg) showToast(okMsg, 'success');
-  _ek.editing = null;
-  ekReplaceKit(data);
-  return data;
-}
-
-async function ekUploadItem(eid, type, input) {
-  try {
-    const kit = ekCurrent()?.kit;
-    if (ekItemStatus(kit, type) === 'approved' || ekHasFinal(kit, type)) {
-      if (!await showConfirm('Upload a new draft? It goes back to the team for approval' + (ekHasFinal(kit, type) ? ' and the final version is removed.' : '.'))) { input.value = ''; return; }
-    }
-    const f = await ekReadFile(input);
-    await ekSend(`/api/event-kits/${eid}/items/${type}`, 'PUT', { url: (kit && kit[`${type}_url`]) || '', file: f.name, data: f.data }, 'Draft uploaded · sent to the team for approval');
-  } catch (e) { showToast(e.message, 'error'); }
-}
-
-async function ekSaveLink(eid, type, final) {
-  const url = (document.getElementById('ekLinkInput')?.value || '').trim();
-  if (final) {
-    await ekSend(`/api/event-kits/${eid}/items/${type}/final`, 'PUT', { url }, url ? 'Final version saved' : 'Final link removed');
-    return;
-  }
-  await ekSend(`/api/event-kits/${eid}/items/${type}`, 'PUT', { url }, url ? 'Link saved · sent to the team for approval' : 'Link removed');
-}
-
-async function ekUploadFinal(eid, type, input) {
-  try {
-    const f = await ekReadFile(input);
-    const kit = ekCurrent()?.kit;
-    await ekSend(`/api/event-kits/${eid}/items/${type}/final`, 'PUT', { url: (kit && kit[`${type}_final_url`]) || '', file: f.name, data: f.data }, 'Final version uploaded');
-  } catch (e) { showToast(e.message, 'error'); }
-}
-
-async function ekClearFinal(eid, type) {
-  const m = EK_MATERIAL_TYPES.find(x => x.key === type);
-  if (!await showConfirm(`Remove the final ${m ? m.label.toLowerCase() : 'version'}? The approved draft stays.`)) return;
-  await ekSend(`/api/event-kits/${eid}/items/${type}/final`, 'PUT', { url: '', clear_file: true }, 'Final removed');
-}
-
-async function ekClearItem(eid, type) {
-  const m = EK_MATERIAL_TYPES.find(x => x.key === type);
-  if (!await showConfirm(`Remove the ${m ? m.label.toLowerCase() : 'item'}? Its link and file are both cleared.`)) return;
-  await ekSend(`/api/event-kits/${eid}/items/${type}`, 'PUT', { url: '', clear_file: true }, 'Removed');
-}
-
-async function ekReview(eid, type, decision, note) {
-  await ekSend(`/api/event-kits/${eid}/items/${type}/review`, 'POST', { decision, note }, decision === 'approved' ? 'Approved' : 'Changes sent to the office');
-}
-
-async function ekSendChanges(eid, type) {
-  const note = (document.getElementById('ekChangesInput')?.value || '').trim();
-  if (!note) { showToast('Say what needs changing', 'error'); return; }
-  await ekReview(eid, type, 'changes', note);
-}
-
-function ekTeamBody(kit, emails) {
-  const body = {};
-  EK_TEAM_ROLES.forEach(r => {
-    const sel = document.getElementById(`ekTeam_${r.key}`);
-    const v = sel ? sel.value : (kit && kit[`own_${r.key}_id`]);
-    if (v) body[`${r.key}_id`] = parseInt(v, 10);
-  });
-  body.access_emails = emails;
-  return body;
-}
-
-async function ekSaveTeam() {
-  const ev = ekCurrent();
-  if (!ev) return;
-  await ekSend(`/api/event-kits/${ev.event_id}/team`, 'PATCH', ekTeamBody(ev.kit, (ev.kit && ev.kit.access_emails) || []), 'Team saved');
-}
-
-async function ekAddShare() {
-  const ev = ekCurrent();
-  const input = document.getElementById('ekShareInput');
-  const email = (input?.value || '').trim().toLowerCase();
-  if (!ev || !email) return;
-  if (!/^[^\s@]+@[^\s@]+$/.test(email)) { showToast('Enter a valid email', 'error'); return; }
-  const emails = [...new Set([...((ev.kit && ev.kit.access_emails) || []), email])];
-  await ekSend(`/api/event-kits/${ev.event_id}/team`, 'PATCH', ekTeamBody(ev.kit, emails), 'Shared');
-}
-
-async function ekRemoveShare(email) {
-  const ev = ekCurrent();
-  if (!ev) return;
-  const emails = ((ev.kit && ev.kit.access_emails) || []).filter(e => e !== email);
-  await ekSend(`/api/event-kits/${ev.event_id}/team`, 'PATCH', ekTeamBody(ev.kit, emails), null);
-}
-
-async function ekUploadAgenda(eid, slot, input) {
-  try {
-    const f = await ekReadFile(input);
-    await ekSend(`/api/event-kits/${eid}/agenda`, 'PATCH', { agenda_file: f.name, agenda_data: f.data, slot },
-      _ek.office ? 'Agenda uploaded' : 'Agenda uploaded · the office has been told');
-  } catch (e) { showToast(e.message, 'error'); }
-}
-
-async function ekClearAgenda(eid, slot) {
-  if (!await showConfirm(`Remove agenda ${slot}?`)) return;
-  await ekSend(`/api/event-kits/${eid}/agenda`, 'PATCH', { agenda_file: '', agenda_data: '', slot }, 'Agenda removed');
-}
-
-async function ekDeleteKit(eid) {
-  const ev = ekCurrent();
-  if (!await showConfirm(`Delete the kit for "${ev ? ev.event_name : 'this event'}"? Its team, materials, approvals and agendas are removed. This cannot be undone.`)) return;
-  const res = await fetch(`/api/event-kits/${eid}`, { method: 'DELETE' });
-  if (!res.ok) { showToast('Delete failed', 'error'); return; }
-  showToast('Kit deleted', 'success');
-  if (ev) ev.kit = null;
-  ekRenderList();
-  ekRenderDetail();
-}
-
 // ─── MY DEALS (staff portal, sales team) ─────────────────────────────────────
 // Sellers add the deals they sign. Each one lands in the main Deal Tracker
 // under their name and the office is notified; the seller can change or
@@ -14088,13 +13615,13 @@ function mdTake(data) {
 async function loadMyDealsPage() {
   const root = document.getElementById('mdRoot');
   if (!root) return;
-  if (!_md.deals.length && !_md.events.length) root.innerHTML = '<div class="ek-loading">Loading…</div>';
+  if (!_md.deals.length && !_md.events.length) root.innerHTML = '<div class="md-loading">Loading…</div>';
   try {
     const res = await fetch('/api/my-deals');
     if (!res.ok) throw new Error();
     mdTake(await res.json());
     mdRender();
-  } catch { root.innerHTML = '<div class="ek-loading">Could not load your deals.</div>'; }
+  } catch { root.innerHTML = '<div class="md-loading">Could not load your deals.</div>'; }
 }
 
 function mdRender() {
@@ -15287,7 +14814,7 @@ const cbxFold = s => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ
 function cbxPerson(value) {
   const id = Number(value);
   if (!id) return null;
-  for (const pool of [employees, _dealStaffCache, _portTeamStaff, _ek && _ek.staff]) {
+  for (const pool of [employees, _dealStaffCache, _portTeamStaff]) {
     const hit = Array.isArray(pool) && pool.find(e => Number(e.id) === id);
     if (hit) return hit;
   }
@@ -15839,7 +15366,7 @@ const QS_WORDS = {
   dashboard: 'home overview', calendar: 'holiday leave days off time off bank holidays reminders', salary: 'pay payroll wages payslips',
   employees: 'staff people team', hotels: 'events rooms', deals: 'sponsorship sales invoices',
   portfolio: 'events programme teams', expenses: 'costs receipts invoices', subscriptions: 'recurring software', spending: 'costs year budget', vat: 'vat return hmrc quarter tax submission receipt',
-  companies: 'filing deadlines companies house hmrc', admins: 'users sign in logins passwords', eventkit: 'packing kit', mydeals: 'sales',
+  companies: 'filing deadlines companies house hmrc', admins: 'users sign in logins passwords', mydeals: 'sales',
   profile: 'my details', payslips: 'pay', directory: 'team people',
 };
 

@@ -136,6 +136,8 @@ async function runLateMigrations() {
     `ALTER TABLE company_expenses ADD COLUMN IF NOT EXISTS vat_amount NUMERIC(12,2)`,
     `ALTER TABLE company_expenses ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'paid'`,
     `ALTER TABLE company_expenses ADD COLUMN IF NOT EXISTS due_date DATE`,
+    // The Event kit page was taken out in December 2026. Its table is still kept (here and
+    // in the lines for it below), so nothing that was stored in it is lost.
     `CREATE TABLE IF NOT EXISTS event_kits (
       id SERIAL PRIMARY KEY,
       event_id INT NOT NULL,
@@ -323,7 +325,6 @@ const STAFF_ROUTES = [
   /^\/(login|logout|employee-login|me)$/,
   /^\/employee\//,                                  // their own profile, records, onboarding, payslips…
   /^\/my-deals(\/\d+)?$/,                            // sales staff: their own deals
-  /^\/event-kits(\/\d+(\/.*)?)?$/,                   // event kits checks the person is on the team
   /^\/(contracts|payslips)\/\d+\/file$/,              // their own files (checked by owner)
   /^\/onboarding\/templates\/[a-z_]+\/file$/, /^\/nda-text$/,
 ];
@@ -365,7 +366,6 @@ function requireAdmin(req, res, next) {
 // not on offer: they stay with the admin whatever is saved.
 const ROLE_PAGES = [
   { key: 'calendar',      label: 'Calendar',      about: 'Days off, bank holidays and reminders' },
-  { key: 'eventkit',      label: 'Event kit',     about: 'What to pack and send for each event' },
   { key: 'hotels',        label: 'Hotels',        about: 'What each event costs, and what has been paid' },
   { key: 'deals',         label: 'Deals',         about: 'Sponsorship deals, invoices and what has been paid' },
   { key: 'portfolio',     label: 'Portfolio',     about: 'The events programme, and what each event has brought in' },
@@ -375,7 +375,7 @@ const ROLE_PAGES = [
 ];
 // What each role opens until the admin says otherwise: as the tracker has always worked
 const ROLE_PAGE_DEFAULTS = {
-  manager:  ['calendar', 'eventkit', 'hotels', 'deals', 'portfolio', 'expenses', 'subscriptions'],
+  manager:  ['calendar', 'hotels', 'deals', 'portfolio', 'expenses', 'subscriptions'],
   accounts: ['calendar', 'hotels', 'deals', 'portfolio', 'expenses', 'subscriptions', 'vat'],
 };
 const ROLE_PAGES_KEY = 'role_pages';
@@ -411,7 +411,7 @@ function hasPage(req, ...pages) {
 function requirePage(...pages) {
   return (req, res, next) => (hasPage(req, ...pages) ? next() : res.status(403).json({ error: 'Access restricted' }));
 }
-// For what the staff portal shares with the office (the calendar, event kits): staff as
+// For what the staff portal shares with the office (the calendar): staff as
 // before, the office by page
 function officePage(...pages) {
   return (req, res, next) => ((req.admin?.role === 'employee' || hasPage(req, ...pages)) ? next() : res.status(403).json({ error: 'Access restricted' }));
@@ -3848,12 +3848,11 @@ function myDealEmployeeId(req) {
   return req.admin && req.admin.role === 'employee' ? parseInt(req.admin.employee_id, 10) : null;
 }
 
-// Sales department, or named as sales on a portfolio or an event team.
+// Sales department, or named as sales on a producer team.
 async function isSalesStaff(empId) {
   const { rows } = await q(`
     SELECT 1 FROM employees WHERE id=? AND active=1 AND (department ILIKE '%sales%'
-      OR EXISTS (SELECT 1 FROM producer_teams WHERE sales_id=?)
-      OR EXISTS (SELECT 1 FROM event_kits WHERE sales_id=?))`, [empId, empId, empId]);
+      OR EXISTS (SELECT 1 FROM producer_teams WHERE sales_id=?))`, [empId, empId]);
   return rows.length > 0;
 }
 
@@ -4419,261 +4418,6 @@ app.post('/api/generate-invoice', requireAuth, requirePage('deals'), async (req,
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.send(buf);
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-// ─── EVENT KITS ─────────────────────────────────────────────────────────────
-// One kit per event, worked in this order: the producer uploads the agenda,
-// the office builds a draft of each material from it, the event team
-// (producer, delegates, sales) approves each draft or asks for changes in
-// their staff portal, and the office uploads the final version.
-// A material's review is missing, pending, changes (with a note) or approved;
-// a final version can only go on an approved draft.
-const EK_MATERIALS = ['brochure', 'banner', 'roundtable', 'presentation', 'backdrop', 'name_badges'];
-const EK_FILE_TYPES = { agenda: ['agenda_file', 'agenda_data'], agenda2: ['agenda_file_2', 'agenda_data_2'] };
-EK_MATERIALS.forEach(t => {
-  EK_FILE_TYPES[t] = [`${t}_file`, `${t}_data`];
-  EK_FILE_TYPES[`${t}_final`] = [`${t}_final_file`, `${t}_final_data`];
-});
-// The kit's team comes from the event's producer group; a kit can name a
-// different person for any role (own_<role>_id), which wins for that event.
-// The group's co-producer is on the team too.
-const EK_TEAM = ['producer', 'delegates', 'sales'];
-const EK_ACCESS = [...EK_TEAM, 'co_producer'];
-
-// Every event, with its kit (if one exists yet) minus the base64 file bodies,
-// and the team with names. Events without a kit row have id NULL.
-const EK_SELECT = `
-  SELECT ek.id, pe.id AS event_id, ek.agenda_file, ek.agenda_file_2, ek.agenda_uploader_name, ek.agenda_uploader_name_2,
-    ${EK_MATERIALS.map(t => `ek.${t}_url, ek.${t}_file, ek.${t}_final_url, ek.${t}_final_file`).join(', ')},
-    ek.access_emails, ek.notes, ek.item_reviews, ek.item_finals, ek.updated_at,
-    ${EK_TEAM.map(r => `COALESCE(ek.${r}_id, pt.${r}_id) AS ${r}_id, ek.${r}_id AS own_${r}_id,
-      COALESCE(e_${r}.name, CASE WHEN ek.${r}_id IS NULL THEN NULLIF(pt.${r}, '') END) AS ${r}_name,
-      COALESCE(g_${r}.name, NULLIF(pt.${r}, '')) AS group_${r}_name`).join(',\n    ')},
-    pt.co_producer_id, COALESCE(g_co.name, NULLIF(pt.co_producer, '')) AS co_producer_name, pt.name AS group_name,
-    pe.name AS event_name, pe.event_date, pe.date_tbc, pe.programme_year, pe.location, pe.producer AS producer_team
-  FROM portfolio_events pe
-  LEFT JOIN event_kits ek ON ek.event_id = pe.id
-  LEFT JOIN producer_teams pt ON pt.key = UPPER(TRIM(pe.producer))
-  LEFT JOIN employees g_co ON g_co.id = pt.co_producer_id
-  ${EK_TEAM.map(r => `LEFT JOIN employees e_${r} ON e_${r}.id = COALESCE(ek.${r}_id, pt.${r}_id)
-  LEFT JOIN employees g_${r} ON g_${r}.id = pt.${r}_id`).join('\n  ')}`;
-
-function ekShape(row) {
-  return { ...row, access_emails: safeJsonParse(row.access_emails, []), item_reviews: safeJsonParse(row.item_reviews, {}),
-    item_finals: safeJsonParse(row.item_finals, {}) };
-}
-
-// Staff see a kit when they are on its team or their email is on its list.
-function ekStaffCanSee(kit, user) {
-  if (EK_ACCESS.some(r => kit[`${r}_id`] && kit[`${r}_id`] === user.employee_id)) return true;
-  const email = String(user.email || '').trim().toLowerCase();
-  return !!email && (kit.access_emails || []).some(e => String(e).trim().toLowerCase() === email);
-}
-// The office: the admin, and a manager or accounts sign-in the admin has given the Event kit page
-const ekIsOffice = user => user.role === 'admin' || ((user.role === 'manager' || user.role === 'accounts') && !!user.pages && user.pages.has('eventkit'));
-const ekIsTeam = (kit, user) => user.role === 'employee' && EK_ACCESS.some(r => kit[`${r}_id`] && kit[`${r}_id`] === user.employee_id);
-
-async function ekLoad(eventId) {
-  const { rows } = await q(`${EK_SELECT} WHERE pe.id=?`, [eventId]);
-  return rows.length ? ekShape(rows[0]) : null;
-}
-
-// The kit for an event, created empty the first time the office touches it.
-async function ekEnsure(eventId, userId) {
-  const { rows: ev } = await q('SELECT id FROM portfolio_events WHERE id=?', [eventId]);
-  if (!ev.length) return false;
-  await q('INSERT INTO event_kits (event_id, created_by) VALUES (?,?) ON CONFLICT (event_id) DO NOTHING', [eventId, userId || null]);
-  return true;
-}
-
-app.get('/api/event-kits', requireAuth, async (req, res) => {
-  try {
-    const { rows } = await q(`${EK_SELECT} ORDER BY pe.event_date ASC NULLS LAST, pe.name`);
-    const kits = rows.map(ekShape);
-    if (ekIsOffice(req.admin)) return res.json(kits);
-    if (req.admin.role === 'employee') return res.json(kits.filter(k => ekStaffCanSee(k, req.admin)));
-    res.status(403).json({ error: 'Access restricted' });
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-app.get('/api/event-kits/:eventId', requireAuth, async (req, res) => {
-  try {
-    const kit = await ekLoad(parseInt(req.params.eventId, 10));
-    if (!kit) return res.status(404).json({ error: 'No such event' });
-    if (!ekIsOffice(req.admin) && !(req.admin.role === 'employee' && ekStaffCanSee(kit, req.admin))) return res.status(404).json({ error: 'Not found' });
-    res.json(kit);
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-app.get('/api/event-kits/:eventId/file/:type', requireAuth, async (req, res) => {
-  try {
-    const cols = EK_FILE_TYPES[req.params.type];
-    if (!cols) return res.status(400).json({ error: 'Unknown file' });
-    const eventId = parseInt(req.params.eventId, 10);
-    const kit = await ekLoad(eventId);
-    if (!kit || (!ekIsOffice(req.admin) && !(req.admin.role === 'employee' && ekStaffCanSee(kit, req.admin)))) return res.status(404).json({ error: 'No file' });
-    const [nameCol, dataCol] = cols;
-    const { rows } = await q(`SELECT ${nameCol} AS name, ${dataCol} AS data FROM event_kits WHERE event_id=?`, [eventId]);
-    if (!rows.length || !rows[0].data) return res.status(404).json({ error: 'No file' });
-    const name = rows[0].name || 'file';
-    const ext = name.split('.').pop().toLowerCase();
-    const mimes = { pdf:'application/pdf', pptx:'application/vnd.openxmlformats-officedocument.presentationml.presentation', ppt:'application/vnd.ms-powerpoint', png:'image/png', jpg:'image/jpeg', jpeg:'image/jpeg' };
-    res.setHeader('Content-Type', mimes[ext] || 'application/octet-stream');
-    res.setHeader('Content-Disposition', `inline; filename="${name.replace(/["\\\r\n]/g, '')}"`);
-    res.send(Buffer.from(rows[0].data, 'base64'));
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-// The event team and anyone else (by email) who should see the kit.
-app.patch('/api/event-kits/:eventId/team', requireAuth, requirePage('eventkit'), async (req, res) => {
-  try {
-    const eventId = parseInt(req.params.eventId, 10);
-    if (!(await ekEnsure(eventId, req.admin.id))) return res.status(404).json({ error: 'No such event' });
-    const ids = [];
-    for (const r of EK_TEAM) {
-      const id = parseInt(req.body[`${r}_id`], 10);
-      if (Number.isInteger(id)) {
-        const { rows } = await q('SELECT id FROM employees WHERE id=?', [id]);
-        if (!rows.length) return res.status(400).json({ error: `No such employee for ${r}` });
-        ids.push(id);
-      } else ids.push(null);
-    }
-    const emails = Array.isArray(req.body.access_emails)
-      ? [...new Set(req.body.access_emails.map(e => String(e).trim().toLowerCase()).filter(e => /^[^\s@]+@[^\s@]+$/.test(e)))].slice(0, 50)
-      : null;
-    await q(`UPDATE event_kits SET producer_id=?, delegates_id=?, sales_id=?${emails ? ', access_emails=?' : ''}, updated_at=NOW() WHERE event_id=?`,
-      emails ? [...ids, JSON.stringify(emails), eventId] : [...ids, eventId]);
-    res.json(await ekLoad(eventId));
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-// One material's draft: a link, a file, both, or cleared. A new draft goes
-// back to the team for approval and drops any final version made from the
-// old one.
-app.put('/api/event-kits/:eventId/items/:type', requireAuth, requirePage('eventkit'), async (req, res) => {
-  try {
-    const type = req.params.type;
-    if (!EK_MATERIALS.includes(type)) return res.status(400).json({ error: 'Unknown material' });
-    const eventId = parseInt(req.params.eventId, 10);
-    if (!(await ekEnsure(eventId, req.admin.id))) return res.status(404).json({ error: 'No such event' });
-    const url = String(req.body.url ?? '').trim().slice(0, 1000);
-    if (url && !/^https?:\/\//i.test(url)) return res.status(400).json({ error: 'Links must start with http:// or https://' });
-    const before = await ekLoad(eventId);
-    const changed = !!req.body.data || !!req.body.clear_file || url !== (before[`${type}_url`] || '');
-    if (!changed) return res.json(before);
-    const sets = [`${type}_url=?`], vals = [url];
-    if (req.body.clear_file) { sets.push(`${type}_file=?`, `${type}_data=?`); vals.push('', ''); }
-    else if (req.body.data) { sets.push(`${type}_file=?`, `${type}_data=?`); vals.push(String(req.body.file || 'file').slice(0, 200), String(req.body.data)); }
-    sets.push(`${type}_final_url=?`, `${type}_final_file=?`, `${type}_final_data=?`); vals.push('', '', '');
-    await q(`UPDATE event_kits SET ${sets.join(', ')}, updated_at=NOW() WHERE event_id=?`, [...vals, eventId]);
-    const kit = await ekLoad(eventId);
-    const reviews = kit.item_reviews || {};
-    const finals = kit.item_finals || {};
-    if (kit[`${type}_url`] || kit[`${type}_file`]) reviews[type] = { status: 'pending', at: new Date().toISOString() };
-    else delete reviews[type];
-    delete finals[type];
-    await q('UPDATE event_kits SET item_reviews=?, item_finals=? WHERE event_id=?', [JSON.stringify(reviews), JSON.stringify(finals), eventId]);
-    res.json(await ekLoad(eventId));
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-// One material's final version, uploaded by the office once the draft is
-// approved: a link, a file, both, or cleared.
-app.put('/api/event-kits/:eventId/items/:type/final', requireAuth, requirePage('eventkit'), async (req, res) => {
-  try {
-    const type = req.params.type;
-    if (!EK_MATERIALS.includes(type)) return res.status(400).json({ error: 'Unknown material' });
-    const eventId = parseInt(req.params.eventId, 10);
-    const kit = await ekLoad(eventId);
-    if (!kit || !kit.id) return res.status(404).json({ error: 'No kit for this event' });
-    const url = String(req.body.url ?? '').trim().slice(0, 1000);
-    if (url && !/^https?:\/\//i.test(url)) return res.status(400).json({ error: 'Links must start with http:// or https://' });
-    const adding = !!url || !!req.body.data;
-    if (adding && (kit.item_reviews?.[type]?.status) !== 'approved') return res.status(400).json({ error: 'The team has to approve the draft first' });
-    const sets = [`${type}_final_url=?`], vals = [url];
-    if (req.body.clear_file) { sets.push(`${type}_final_file=?`, `${type}_final_data=?`); vals.push('', ''); }
-    else if (req.body.data) { sets.push(`${type}_final_file=?`, `${type}_final_data=?`); vals.push(String(req.body.file || 'file').slice(0, 200), String(req.body.data)); }
-    await q(`UPDATE event_kits SET ${sets.join(', ')}, updated_at=NOW() WHERE event_id=?`, [...vals, eventId]);
-    const after = await ekLoad(eventId);
-    const finals = after.item_finals || {};
-    if (after[`${type}_final_url`] || after[`${type}_final_file`]) finals[type] = { by: req.admin.name || req.admin.username || '', at: new Date().toISOString() };
-    else delete finals[type];
-    await q('UPDATE event_kits SET item_finals=? WHERE event_id=?', [JSON.stringify(finals), eventId]);
-    res.json(await ekLoad(eventId));
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-// The team (or the office) approves a material or asks for changes.
-app.post('/api/event-kits/:eventId/items/:type/review', requireAuth, async (req, res) => {
-  try {
-    const type = req.params.type;
-    if (!EK_MATERIALS.includes(type)) return res.status(400).json({ error: 'Unknown material' });
-    const eventId = parseInt(req.params.eventId, 10);
-    const kit = await ekLoad(eventId);
-    if (!kit || !kit.id) return res.status(404).json({ error: 'No kit for this event' });
-    if (!ekIsOffice(req.admin) && !ekIsTeam(kit, req.admin)) return res.status(403).json({ error: 'Only the event team can review materials' });
-    if (!kit[`${type}_url`] && !kit[`${type}_file`]) return res.status(400).json({ error: 'Nothing uploaded to review yet' });
-    if (!ekIsOffice(req.admin) && (kit[`${type}_final_url`] || kit[`${type}_final_file`])) return res.status(409).json({ error: 'The final version is in. Ask the office if it needs changing.' });
-    const decision = req.body.decision;
-    if (!['approved', 'changes', 'pending'].includes(decision)) return res.status(400).json({ error: 'Unknown decision' });
-    const note = String(req.body.note || '').trim().slice(0, 1000);
-    if (decision === 'changes' && !note) return res.status(400).json({ error: 'Say what needs changing' });
-    const reviews = kit.item_reviews || {};
-    reviews[type] = {
-      status: decision, note: decision === 'changes' ? note : '',
-      by: req.admin.name || req.admin.username || '', by_id: req.admin.employee_id || null,
-      at: new Date().toISOString(),
-    };
-    await q('UPDATE event_kits SET item_reviews=?, updated_at=NOW() WHERE event_id=?', [JSON.stringify(reviews), eventId]);
-    res.json(await ekLoad(eventId));
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-// Agendas: uploaded by the event team (usually the producer) or the office.
-app.patch('/api/event-kits/:eventId/agenda', requireAuth, async (req, res) => {
-  try {
-    const eid = parseInt(req.params.eventId, 10);
-    const { agenda_file, agenda_data, slot } = req.body;
-    const kit = await ekLoad(eid);
-    const office = ekIsOffice(req.admin);
-    if (!office && !(kit && ekIsTeam(kit, req.admin))) return res.status(403).json({ error: 'Only the event team can upload agendas' });
-    if (!(await ekEnsure(eid, office ? req.admin.id : null))) return res.status(404).json({ error: 'No such event' });
-    const useSlot2 = Number(slot) === 2;
-    const fileCol = useSlot2 ? 'agenda_file_2'          : 'agenda_file';
-    const dataCol = useSlot2 ? 'agenda_data_2'          : 'agenda_data';
-    const nameCol = useSlot2 ? 'agenda_uploader_name_2' : 'agenda_uploader_name';
-    const uploaderName = req.admin.name || req.admin.username || '';
-    await q(`UPDATE event_kits SET ${fileCol}=?, ${dataCol}=?, ${nameCol}=?, updated_at=NOW() WHERE event_id=?`,
-      [String(agenda_file || '').slice(0, 200), agenda_data || '', agenda_file ? uploaderName : '', eid]);
-    // Tell the office when someone on the team uploads.
-    if (agenda_file && req.admin.role === 'employee') {
-      const { rows: ev } = await q('SELECT name FROM portfolio_events WHERE id=?', [eid]);
-      await q('INSERT INTO agenda_notifications (event_id, event_name, employee_id, employee_name) VALUES (?,?,?,?)',
-        [eid, ev[0]?.name || `Event #${eid}`, req.admin.employee_id || null, uploaderName || 'Employee']);
-    }
-    res.json(await ekLoad(eid));
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-app.get('/api/agenda-notifications', requireAuth, requireAdminOrManager, async (req, res) => {
-  try {
-    const { rows } = await q('SELECT * FROM agenda_notifications WHERE is_read = FALSE ORDER BY uploaded_at DESC');
-    res.json(rows);
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-app.put('/api/agenda-notifications/:id/read', requireAuth, requireAdminOrManager, async (req, res) => {
-  try {
-    await q('UPDATE agenda_notifications SET is_read = TRUE WHERE id = ?', [req.params.id]);
-    res.json({ ok: true });
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-app.delete('/api/event-kits/:eventId', requireAuth, requirePage('eventkit'), async (req, res) => {
-  try {
-    await q('DELETE FROM event_kits WHERE event_id=?', [req.params.eventId]);
-    res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
