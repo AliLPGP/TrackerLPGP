@@ -7383,13 +7383,15 @@ function renderProgrammeNotice() {
 // Dates and names the list took from the confirmed calendar since anyone last looked: said once, then put away
 function renderConfirmedDatesNote() {
   const data = _programme2027.status === 'ready' ? _programme2027.data : null;
-  const ups = ((data && data.date_updates) || []).filter(u => u && (u.to || u.was));
+  const ups = ((data && data.date_updates) || []).filter(u => u && (u.to || u.was || u.hotels));
   if (!ups.length) return '';
   const when = x => fmtEventDate({ event_date: x && x.date, date_tbc: x && x.tbc, programme_year: data.year }, { long: true });
   const rows = ups.map(u => {
     const renamed = u.was ? ` <span class="pf-dates-was">(was ${esc(u.was)})</span>` : '';
     const dated = u.to ? ` is now ${esc(when(u.to))} <span class="pf-dates-was">(was ${esc(when(u.from))})</span>` : '';
-    return `<li><b>${esc(u.name)}</b>${renamed}${dated}</li>`;
+    // the same event's rows on the Hotels page took the new name as well
+    const hotels = u.hotels ? ` <span class="pf-dates-was">· ${u.was && !u.hotels_only ? 'on the Hotels page too' : 'renamed on the Hotels page'}</span>` : '';
+    return `<li><b>${esc(u.name)}</b>${renamed}${dated}${hotels}</li>`;
   }).join('');
   const dates = ups.filter(u => u.to).length, names = ups.filter(u => u.was).length;
   const count = (n, one, many) => (n === 1 ? `1 ${one}` : `${n} ${many}`);

@@ -90,6 +90,8 @@ function keptDate(target, row) {
 // same confirmed date is never applied twice.
 // `named` does the same for an event the calendar has renamed (its `was`): the
 // name the list was last given, so a name somebody types afterwards stands too.
+// `hotels` is that again for the Hotels page, which files its rows by a typed
+// event name and a year rather than by a link to the list.
 const CONFIRMED_KEY = 'programme_2027_confirmed';
 const dateMark = (e) => `${e.date || ''}|${e.tbc || ''}`;
 const sameName = (a, b) => String(a || '').trim().replace(/\s+/g, ' ').toLowerCase() === String(b || '').trim().replace(/\s+/g, ' ').toLowerCase();
@@ -99,27 +101,29 @@ async function loadConfirmed(q) {
     const { rows } = await q(`SELECT value FROM app_settings WHERE key = ?`, [CONFIRMED_KEY]);
     saved = rows.length ? JSON.parse(rows[0].value || '{}') : {};
   } catch { saved = {}; }
-  const applied = {}, named = {};
-  if (saved && saved.applied && typeof saved.applied === 'object') {
-    for (const [k, v] of Object.entries(saved.applied)) if (CALENDAR_KEYS.has(k)) applied[k] = String(v);
-  }
-  if (saved && saved.named && typeof saved.named === 'object') {
-    for (const [k, v] of Object.entries(saved.named)) if (CALENDAR_KEYS.has(k)) named[k] = String(v);
-  }
-  return { applied, named, updates: Array.isArray(saved && saved.updates) ? saved.updates : [] };
+  const marks = (from) => {
+    const out = {};
+    if (from && typeof from === 'object') for (const [k, v] of Object.entries(from)) if (CALENDAR_KEYS.has(k)) out[k] = String(v);
+    return out;
+  };
+  return {
+    applied: marks(saved && saved.applied), named: marks(saved && saved.named), hotels: marks(saved && saved.hotels),
+    updates: Array.isArray(saved && saved.updates) ? saved.updates : [],
+  };
 }
 async function saveConfirmed(q, state) {
   await q(
     `INSERT INTO app_settings (key, value) VALUES (?, ?)
      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
-    [CONFIRMED_KEY, JSON.stringify({ applied: state.applied, named: state.named || {}, updates: state.updates.slice(-50) })]);
+    [CONFIRMED_KEY, JSON.stringify({ applied: state.applied, named: state.named || {}, hotels: state.hotels || {}, updates: state.updates.slice(-50) })]);
 }
 
 /**
  * Give every event in the list its confirmed date from the calendar, where it
  * has not had that date already, and its confirmed name where the calendar
- * has renamed it. Returns the changes made this time; they are also kept
- * until somebody has read them (GET /2027 hands them out).
+ * has renamed it. A renamed event's hotel rows for the year take the new name
+ * as well. Returns the changes made this time; they are also kept until
+ * somebody has read them (GET /2027 hands them out).
  *
  * Safe to run on every start: an event whose confirmed date (and name) has
  * been applied is skipped without a look at the list, and with nothing to do
@@ -130,10 +134,11 @@ async function applyConfirmedDates(q) {
   const due = programme.EVENTS.filter((e) => state.applied[e.key] !== dateMark(e));
   // Only an event the calendar has renamed is ever given a name: the others keep whatever they are called
   const dueNames = programme.EVENTS.filter((e) => Array.isArray(e.was) && e.was.length && state.named[e.key] !== e.name);
-  if (!due.length && !dueNames.length) return [];
-  const { rows } = await q(
+  const dueHotels = programme.EVENTS.filter((e) => Array.isArray(e.was) && e.was.length && state.hotels[e.key] !== e.name);
+  if (!due.length && !dueNames.length && !dueHotels.length) return [];
+  const { rows } = (due.length || dueNames.length) ? await q(
     `SELECT id, name, notes, to_char(event_date, 'YYYY-MM-DD') AS event_date, date_tbc, programme_key
-       FROM portfolio_events WHERE programme_key IS NOT NULL`);
+       FROM portfolio_events WHERE programme_key IS NOT NULL`) : { rows: [] };
   const byKey = new Map(rows.map((r) => [r.programme_key, r]));
   const made = [];
   let marked = false;
@@ -175,15 +180,46 @@ async function applyConfirmedDates(q) {
     state.applied[e.key] = dateMark(e);
     marked = true;
   }
+
+  // The Hotels page has no link to the list: a row there is an event name somebody typed and
+  // a year. A row of this programme's year still under the calendar's earlier name is that
+  // event, so it takes the new name too. Rows of other years are other editions and are left
+  // alone, as is any row under a name of somebody's own.
+  const hotelsOnly = [];
+  for (const e of dueHotels) {
+    let n = 0;
+    try {
+      for (const old of e.was) {
+        const { rows: done } = await q(
+          `UPDATE hotel_expenses SET event_name = ? WHERE event_year = ? AND lower(btrim(event_name)) = lower(btrim(?)) RETURNING id`,
+          [e.name, programme.PROGRAMME_YEAR, old]);
+        n += done.length;
+      }
+    } catch (err) {
+      console.warn(`Hotel rows for ${e.key} not renamed:`, err.message);
+      continue;                               // not marked: tried again at the next start
+    }
+    state.hotels[e.key] = e.name;
+    marked = true;
+    if (!n) continue;
+    const told = made.find((m) => m.key === e.key && m.was);
+    if (told) told.hotels = n;
+    else hotelsOnly.push({ key: e.key, name: e.name, was: e.was[0], hotels: n });
+  }
+
   if (marked) {
     // One note per event: a newer change of the same kind replaces the older one,
     // and a new name and a new date for the same event are told together.
     const notes = new Map(state.updates.filter((u) => u && u.key).map((u) => [u.key, u]));
     for (const m of made) notes.set(m.key, { ...(notes.get(m.key) || {}), ...m });
+    for (const h of hotelsOnly) {
+      const have = notes.get(h.key);
+      notes.set(h.key, have ? { ...have, hotels: h.hotels } : { ...h, hotels_only: true });
+    }
     state.updates = [...notes.values()];
     await saveConfirmed(q, state);
   }
-  return made;
+  return [...made, ...hotelsOnly];
 }
 
 /**
