@@ -9386,8 +9386,27 @@ a.btn { text-decoration: none; }
 .vat-ask-says { margin: 2px 0 14px; font: 500 13.5px/1.4 var(--font-sans); color: var(--text); }
 .vat-ask-says.is-bad { color: var(--negative); }
 .vat-ask-acts { display: flex; justify-content: flex-end; gap: 10px; margin-top: 6px; }
+/* Earlier quarters, and a quarter typed in by hand */
+.vat-gap-acts { display: flex; flex-wrap: wrap; gap: 8px; flex-shrink: 0; }
+.vat-earlier { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 14px 22px; border: 1px solid var(--border); border-radius: var(--radius-lg, 6px); background: var(--surface-2); }
+.vat-earlier h3 { margin: 0; font: 600 15px/1.3 var(--font-sans); color: var(--text); }
+.vat-earlier p { margin: 4px 0 0; font: 400 13.5px/1.5 var(--font-sans); color: var(--muted); }
+.vat-typed { color: var(--text); font-weight: 500; }
+.vat-type-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; }
+.vat-type label small { margin-left: 4px; font-size: inherit; font-weight: 400; color: var(--muted); text-transform: none; letter-spacing: 0; }
+.vat-type-net { min-height: 1.4em; margin: 0 0 14px; font: 500 13.5px/1.4 var(--font-sans); color: var(--text); }
+.vat-type-more { margin: 0 0 16px; }
+.vat-type-more summary { width: fit-content; cursor: pointer; font: 600 13px/1.4 var(--font-sans); color: var(--accent); border-radius: 3px; }
+.vat-type-more summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.vat-type-more[open] summary { margin-bottom: 12px; }
+.vat-type-hint { margin: -4px 0 0; font: 400 12.5px/1.5 var(--font-sans); color: var(--muted); }
+.vat-type-err { margin: 0 0 12px; font: 500 13.5px/1.4 var(--font-sans); color: var(--negative); }
 @media (max-width: 720px) {
   .vat-figs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .vat-earlier { flex-direction: column; align-items: stretch; padding: 14px 16px; }
+  .vat-type-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 560px) {
   :root .vat-drop { grid-template-columns: auto minmax(0, 1fr); padding: 16px; }
