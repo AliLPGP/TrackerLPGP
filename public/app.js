@@ -3480,20 +3480,30 @@ const paySince = () => (/^\d{4}-\d{2}$/.test(_pay.since || '') ? Number(_pay.sin
 // they go. So nobody who has left is shown as owed anything, nor chased.)
 function payLeaverOwed() { return 0; }
 
+// Whether last year still counts towards what needs attention. Everyone should be paid up by
+// the end of December and nothing rolls into January, so what a year ended still owing stays
+// on the list all through the next year, until it is paid or marked nothing owed. That holds
+// for a year this page was keeping watch over (`_pay.since`); when that is not known, last
+// year counts until the end of March, as it always has.
+function payLastYearCounts() {
+  const now = payNow(), since = paySince();
+  return since ? since <= (now.year - 1) * 12 + 12 : now.month <= 3;
+}
 // What still needs dealing with as of today: months that have gone by unpaid, months set
 // aside to pay later, and months paid short or only in part. Newest first. Unpaid and short months are
-// looked for in this year (and in last year until the end of March), and only from the
+// looked for in this year and in last year (see payLastYearCounts), and only from the
 // month this page began keeping watch (`_pay.since`): what went before is history, kept in
 // the year view, not a list of jobs. A month set aside to pay later stays on the list from
 // any year, until it is paid or marked nothing owed. People who have left are not chased
 // here: what they are still owed is under the Left tab. Someone self-employed paid less
 // than a month's pay is not listed either: the rest is asked for with the next month's pay
-// (the month's row says "includes ... from earlier months").
+// (the month's row says "includes ... from earlier months"). That stops at the year end:
+// what they are still owed for last year is listed, and is no part of January's pay.
 function payAttention(overviews) {
-  const now = payNow(), items = [], since = paySince();
+  const now = payNow(), items = [], since = paySince(), lastYear = payLastYearCounts();
   Object.keys(overviews || {}).map(Number).sort().forEach(year => {
     if (year > now.year) return;
-    const recent = year === now.year || (year === now.year - 1 && now.month <= 3);
+    const recent = year === now.year || (year === now.year - 1 && lastYear);
     (overviews[year] || []).filter(row => !payHasLeft(row)).forEach(row => (row.months || []).forEach(m => {
       // (self-employed: a month paid less rolls onto the next one and is paid with it, so what
       // rolled over is part of the month in hand and no job of its own. Only what a year gone
@@ -3544,11 +3554,11 @@ function payToDoCount(overviews) {
   const now = payNow(), rows = overviews[now.year] || [];
   return (payWeekStarted() ? getUnpaidThisMonth(rows, now.year, now.month).length : 0) + payAttention(overviews).length;
 }
-// The years that count towards what needs attention now: this year, last year until the end
-// of March, and an earlier year with a month still set aside (as last fetched)
+// The years that count towards what needs attention now: this year, last year (see
+// payLastYearCounts), and an earlier year with a month still set aside (as last fetched)
 function payAttentionYears() {
-  const now = payNow();
-  return Object.fromEntries(Object.entries(_pay.data).filter(([y]) => Number(y) === now.year || (Number(y) === now.year - 1 && now.month <= 3) || (_pay.laterYears || []).includes(Number(y))));
+  const now = payNow(), lastYear = payLastYearCounts();
+  return Object.fromEntries(Object.entries(_pay.data).filter(([y]) => Number(y) === now.year || (Number(y) === now.year - 1 && lastYear) || (_pay.laterYears || []).includes(Number(y))));
 }
 function paySetBadge() {
   if (!_pay.data[payNow().year]) return;
@@ -3573,17 +3583,21 @@ async function payFetchYear(year) {
   } finally { clearTimeout(timer); }
 }
 
-// This year's figures, last year's until the end of March, and any earlier year with a month
-// still set aside to pay later: what the badge, the dashboard and the reminders count from.
-// `more` are other years on show somewhere (the page, an open dialog); a year that only one
-// of those needs does not stop the rest loading.
+// This year's figures, last year's while it still counts (see payLastYearCounts), and any
+// earlier year with a month still set aside to pay later: what the badge, the dashboard and
+// the reminders count from. `more` are other years on show somewhere (the page, an open
+// dialog); a year that only one of those needs does not stop the rest loading.
 async function payLoadYears(more = []) {
   const now = payNow(), core = [now.year, ...(now.month <= 3 ? [now.year - 1] : [])];
   const extra = [...new Set(more)].filter(y => y && !core.includes(y));
-  const [later] = await Promise.all([payLaterBefore(), ...core.map(payFetchYear), ...extra.map(y => payFetchYear(y).catch(() => {}))]);
-  _pay.laterYears = later.years; _pay.since = later.since || null;
-  await Promise.all(later.years.filter(y => !core.includes(y) && !extra.includes(y)).map(y => payFetchYear(y).catch(() => {})));
-  return [...core, ...extra, ...later.years];
+  // (whether last year counts after March is known once `since` is; it is fetched alongside
+  // the rest as soon as that answer is in, not after them)
+  const laterAsk = payLaterBefore().then(later => { _pay.laterYears = later.years; _pay.since = later.since || null; return later; });
+  const lastYear = laterAsk.then(() => (!core.includes(now.year - 1) && payLastYearCounts() ? payFetchYear(now.year - 1).then(() => [now.year - 1]) : []));
+  const [later, last] = await Promise.all([laterAsk, lastYear, ...core.map(payFetchYear), ...extra.map(y => payFetchYear(y).catch(() => {}))]);
+  const have = [...core, ...last, ...extra];
+  await Promise.all(later.years.filter(y => !have.includes(y)).map(y => payFetchYear(y).catch(() => {})));
+  return [...new Set([...have, ...later.years])];
 }
 
 // The page this one replaced kept "skip for this month" in the browser. Anyone skipped
@@ -3825,8 +3839,12 @@ function payAttentionHtml(all) {
         <button class="btn btn-ghost btn-sm" onclick="payNothingMore(${id}, ${year}, ${m.month})" title="What was paid is right and nothing more is owed for this month">Nothing more owed</button>`;
     } else {
       text = it.kind === 'later' ? `${when}: set aside to pay later` : !payIsPayroll(row) ? `Still owed for ${year}` : `${when}: no payment logged`;
+      // (someone self-employed: what the year ended still owing is one figure across its months,
+      // so "nothing owed" settles the whole of it, not only the last month's own pay)
       btns = `<button class="btn btn-primary btn-sm" onclick="openPayModal({ id: ${id}, year: ${year}, month: ${m.month} })">Mark paid</button>`
-        + `<button class="btn btn-ghost btn-sm" onclick="paySkip(${id}, ${year}, ${m.month}, 'none')">Nothing owed</button>`;
+        + (it.kind === 'missed' && !payIsPayroll(row)
+          ? `<button class="btn btn-ghost btn-sm" onclick="payNothingMoreYear(${id}, ${year}, ${m.month})" title="Nothing more is owed for ${year}">Nothing owed</button>`
+          : `<button class="btn btn-ghost btn-sm" onclick="paySkip(${id}, ${year}, ${m.month}, 'none')">Nothing owed</button>`);
     }
     return `<div class="pay-att is-${it.kind}">
         <div class="pay-who"><button class="emp-link" onclick="openPayPerson(${id}, ${year})">${esc(row.name || '')}</button><small>${esc(text)}</small></div>
@@ -4167,6 +4185,20 @@ async function payNothingMore(id, year, month) {
   const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
   if (await spSend('POST', '/api/office-deductions', { employee_id: id, amount: m.short, description: `Nothing more owed for ${MONTHS[month]} ${year}`,
     deduction_date: `${year}-${String(month).padStart(2, '0')}-${String(last).padStart(2, '0')}`, notes: 'Agreed on the Salary page: what was paid is right' })) { showToast(`${MONTHS[month]} settled`, 'success'); loadSalaryPage(); }
+}
+
+// Someone self-employed whose year ended still owed something that is not owed after all.
+// The whole of it is settled the way a month paid short is: a deduction on the year's last
+// month, which can be deleted from their year. (Marking that month "nothing owed" would only
+// take off the month's own pay and leave what rolled onto it from the months before.)
+async function payNothingMoreYear(id, year, month) {
+  const row = payPerson(id, year), m = payMonthOf(row, month);
+  if (!row || !m || !(m.left > 0.005)) return;
+  const cur = payCur(row);
+  if (!await showConfirm(`Nothing more is owed to ${row.name} for ${year}? The ${payMoney(m.left, cur)} still owed is recorded as a deduction for ${MONTHS[month]} ${year}. You can delete it from their year.`)) return;
+  const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  if (await spSend('POST', '/api/office-deductions', { employee_id: id, amount: m.left, description: `Nothing more owed for ${year}`,
+    deduction_date: `${year}-${String(month).padStart(2, '0')}-${String(last).padStart(2, '0')}`, notes: 'Agreed on the Salary page: nothing more is owed for the year' })) { showToast(`${year} settled for ${row.name}`, 'success'); loadSalaryPage(); }
 }
 
 // A month flagged short where the full amount did go out: correct what was logged. For a
