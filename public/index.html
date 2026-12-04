@@ -300,7 +300,9 @@
           </div>
         </div>
         <div class="emp-depts" id="empDeptChips"></div>
-        <div class="card emp-card">
+        <!-- By department: a box for each department. By salary: one list (the card beneath). -->
+        <div class="emp-boxes" id="empBoxes"></div>
+        <div class="card emp-card hidden" id="empListCard">
           <div class="table-wrap">
             <table class="emp-table">
               <thead>
@@ -485,6 +487,13 @@
       <!-- ══ SPENDING (admin): a tab inside Expenses ══ -->
       <div class="page" id="page-spending"><nav class="money-tabs" aria-label="Expenses, subscriptions and spending"></nav><div id="spendingBody"></div></div>
 
+      <!-- ══ VAT RETURNS (admin and accounts): a tab inside Expenses ══ -->
+      <div class="page" id="page-vat">
+        <nav class="money-tabs" aria-label="Expenses, subscriptions and spending"></nav>
+        <input type="file" id="vatFile" accept="application/pdf,image/png,image/jpeg" multiple hidden onchange="vatTakeFiles(this.files)">
+        <div id="vatBody"></div>
+      </div>
+
       <!-- ══ COMPANIES (admin): Companies House filing deadlines ══ -->
       <div class="page" id="page-companies"><div id="companiesBody"></div></div>
 
@@ -526,65 +535,87 @@
       <!-- ══ PORTFOLIO ══ -->
       <div class="page" id="page-portfolio">
         <div id="portfolioGrid"></div>
-        <div id="portfolioEmpty" class="empty-state hidden"><div class="empty-title">No events in this year yet</div><div class="empty-hint">Add one, or apply the 2027 programme.</div></div>
+        <div id="portfolioEmpty" class="empty-state hidden"><div class="empty-title">No events in this year yet</div><div class="empty-hint">Add one with "+ Add event".</div></div>
       </div>
 
       <!-- ══ DEAL TRACKER ══ -->
 <div class="page" id="page-deals">
 
-  <!-- Last invoice banner -->
   <div id="dealRefileBanner" class="deal-refile-banner hidden"></div>
-  <div id="dealLastInvoice" class="deal-inv-banner">
-    <span class="deal-inv-label">Last invoice:</span>
-    <a id="dealLastInvLink" href="#" class="deal-inv-link" onclick="scrollToLastInvoice(event)"></a>
-    <span class="deal-inv-arrow">→ Next suggested:</span>
-    <span id="dealNextInvNum" class="deal-inv-next"></span>
-    <button class="deal-inv-copy btn btn-ghost" onclick="copyNextInvoice()">Copy</button>
-  </div>
 
-  <!-- Year + Quarter filter row -->
-  <div class="deal-filter-card">
-    <div class="deal-q-filters" id="dealYearFilters">
-      <button class="deal-q-btn active" data-yr="all" onclick="setDealYear(this,'all')">All years</button>
-      <button class="deal-q-btn" data-yr="2027" onclick="setDealYear(this,'2027')">2027</button>
-      <button class="deal-q-btn deal-q-add" onclick="addDealYear()" title="Add year">+</button>
+  <!-- Find and filter: one panel. Top row finds and adds, the row beneath narrows by period. -->
+  <section class="dl-bar" aria-label="Find deals">
+    <div class="dl-row">
+      <label class="dl-search">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input type="search" id="dealSearch" class="deal-search-input" placeholder="Search company, title or invoice number" aria-label="Search deals" oninput="renderDealsTable()" />
+      </label>
+      <select id="dealByFilter" class="deal-select" aria-label="Rep" onchange="renderDealsTable()">
+        <option value="">All reps</option>
+      </select>
+      <select id="dealEventFilter" class="deal-select" data-search aria-label="Event" onchange="setDealEvent(this.value)">
+        <option value="">All events</option>
+      </select>
+      <span class="dl-grow"></span>
+      <button class="btn btn-ghost" onclick="openDealImport()">Import CSV</button>
+      <button class="btn btn-primary deal-add-btn" onclick="openDealModal()">+ Add deal</button>
     </div>
-    <div class="deal-q-sep"></div>
-    <div class="deal-q-filters">
-      <button class="deal-q-btn active" data-q="all" onclick="setDealQ(this,'all')">All quarters</button>
-      <button class="deal-q-btn" data-q="Q1" onclick="setDealQ(this,'Q1')" title="Nov · Dec · Jan">Q1</button>
-      <button class="deal-q-btn" data-q="Q2" onclick="setDealQ(this,'Q2')" title="Feb · Mar · Apr">Q2</button>
-      <button class="deal-q-btn" data-q="Q3" onclick="setDealQ(this,'Q3')" title="May · Jun · Jul">Q3</button>
-      <button class="deal-q-btn" data-q="Q4" onclick="setDealQ(this,'Q4')" title="Aug · Sep · Oct">Q4</button>
+    <div class="dl-row dl-row--period">
+      <div class="dl-field">
+        <span class="dl-k" id="dealYearLabel">Year</span>
+        <div class="deal-q-filters" id="dealYearFilters" role="group" aria-labelledby="dealYearLabel">
+          <button class="deal-q-btn active" data-yr="all" onclick="setDealYear(this,'all')">All</button>
+          <button class="deal-q-btn" data-yr="2027" onclick="setDealYear(this,'2027')">2027</button>
+          <button class="deal-q-btn deal-q-add" onclick="addDealYear()" title="Add a year" aria-label="Add a year">+</button>
+        </div>
+      </div>
+      <div class="dl-field">
+        <span class="dl-k" id="dealQLabel">VAT quarter</span>
+        <div class="deal-q-filters" role="group" aria-labelledby="dealQLabel">
+          <button class="deal-q-btn active" data-q="all" onclick="setDealQ(this,'all')">All</button>
+          <button class="deal-q-btn" data-q="Q1" onclick="setDealQ(this,'Q1')" title="November, December, January">Q1</button>
+          <button class="deal-q-btn" data-q="Q2" onclick="setDealQ(this,'Q2')" title="February, March, April">Q2</button>
+          <button class="deal-q-btn" data-q="Q3" onclick="setDealQ(this,'Q3')" title="May, June, July">Q3</button>
+          <button class="deal-q-btn" data-q="Q4" onclick="setDealQ(this,'Q4')" title="August, September, October">Q4</button>
+        </div>
+      </div>
+      <div class="dl-field">
+        <span class="dl-k" id="dealRangeLabel">Months</span>
+        <div class="deal-range-wrap" role="group" aria-labelledby="dealRangeLabel">
+          <select id="dealRangeFrom" class="deal-range-input" aria-label="From month" onchange="setDealRange()"><option value="">From any month</option></select>
+          <span class="deal-range-to">to</span>
+          <select id="dealRangeTo" class="deal-range-input" aria-label="To month" onchange="setDealRange()"><option value="">any month</option></select>
+          <button class="deal-range-clear hidden" id="dealRangeClear" onclick="clearDealRange()" title="Clear the months" aria-label="Clear the months">✕</button>
+        </div>
+      </div>
+      <span class="dl-grow"></span>
+      <div id="dealLastInvoice" class="dl-field dl-inv" style="display:none">
+        <span class="dl-k">Next invoice number</span>
+        <div class="dl-inv-line">
+          <button type="button" class="dl-inv-next" onclick="copyNextInvoice()" title="Copy this number">
+            <span id="dealNextInvNum"></span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+            <span class="dl-inv-copy">Copy</span>
+          </button>
+          <span class="dl-inv-last">Last used <a id="dealLastInvLink" href="#" onclick="scrollToLastInvoice(event)" title="Show this deal in the list"></a></span>
+        </div>
+      </div>
     </div>
-    <div class="deal-q-sep"></div>
-    <div class="deal-range-wrap">
-      <span class="deal-range-label">Range</span>
-      <input type="month" id="dealRangeFrom" class="deal-range-input" title="From (invoice date)" onchange="setDealRange()" />
-      <span class="deal-range-to">→</span>
-      <input type="month" id="dealRangeTo" class="deal-range-input" title="To (invoice date)" onchange="setDealRange()" />
-      <button class="deal-range-clear hidden" id="dealRangeClear" onclick="clearDealRange()" title="Clear range">✕</button>
-    </div>
-  </div>
+  </section>
 
-  <!-- Search + Actions filter row -->
-  <div class="deal-filter-card deal-filter-actions">
-    <input type="search" id="dealSearch" class="deal-search-input" placeholder="Search company, title, inv…" oninput="renderDealsTable()" />
-    <select id="dealByFilter" class="deal-select" onchange="renderDealsTable()">
-      <option value="">All reps</option>
-    </select>
-    <select id="dealEventFilter" class="deal-select" data-search aria-label="Event" onchange="setDealEvent(this.value)">
-      <option value="">All events</option>
-    </select>
-    <button class="btn btn-ghost" onclick="selectAllDeals()">Select all</button>
+  <!-- The four figures for the deals listed -->
+  <div id="dealTotals"></div>
+
+  <!-- Choosing deals to act on together, and what is listed -->
+  <div class="dl-count">
+    <button type="button" class="btn btn-ghost dl-pick" id="dealSelectAll" onclick="selectAllDeals()">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><polyline class="dl-pick-tick" points="8 12.5 11 15.5 16 9"/></svg>
+      <span>Select all</span>
+    </button>
     <button id="moveYearDealsBtn" class="btn btn-ghost" onclick="moveDealsToYear()" style="display:none">Move to year</button>
     <button id="deleteSelectedDealsBtn" class="btn btn-danger" onclick="deleteSelectedDeals()" style="display:none">Delete selected</button>
-    <button class="btn btn-ghost" onclick="openDealImport()">Import CSV</button>
-    <button class="btn btn-primary deal-add-btn" onclick="openDealModal()">+ Add deal</button>
+    <span id="dealShown" aria-live="polite"></span>
   </div>
-
-  <!-- Stat summary cards -->
-  <div id="dealTotals"></div>
 
   <!-- Deals table -->
   <div class="card deal-table-card">
@@ -626,7 +657,7 @@
       <tbody id="dealsTableBody"></tbody>
       <tfoot id="dealsTfoot"></tfoot>
     </table>
-    <div id="dealsEmpty" class="empty-state hidden"><div class="empty-title">No deals here yet</div><div class="empty-hint">Add a deal, or bring them in from a spreadsheet with Import CSV.</div><button class="btn btn-primary btn-sm" onclick="openDealModal()">+ Add deal</button></div>
+    <div id="dealsEmpty" class="empty-state hidden"><div class="empty-title">No deals here yet</div><div class="empty-hint">Add a deal, or bring them in from a spreadsheet with Import CSV.</div><button class="btn btn-primary btn-sm" data-empty="add" onclick="openDealModal()">+ Add deal</button><button class="btn btn-ghost btn-sm" data-empty="clear" onclick="clearDealFilters()" hidden>Clear filters</button></div>
   </div>
   <p class="deal-hint">Click any cell to change it. Click a company name to open the whole deal.</p>
 

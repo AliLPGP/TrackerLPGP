@@ -156,7 +156,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Deep-link / PWA shortcut support: /?page=salary opens that page directly
   try {
     const startPage = new URLSearchParams(window.location.search).get('page');
-    const validPages = ['dashboard','salary','employees','calendar','admins','hotels','expenses','subscriptions','portfolio','deals','eventkit','spending','companies'];
+    const validPages = ['dashboard','salary','employees','calendar','admins','hotels','expenses','subscriptions','vat','portfolio','deals','eventkit','spending','companies'];
     if (startPage && validPages.includes(startPage)) {
       navigate(startPage);
       // tidy the URL so a manual refresh doesn't re-trigger
@@ -249,20 +249,21 @@ function initSidebarCollapse() {
 
 // ─── NAVIGATION ──────────────────────────────────────────────────────────────
 // What the accounts login can open: deals and invoices, costs, the portfolio's revenue, the calendar
-const ACCOUNTS_PAGES = ['dashboard', 'calendar', 'deals', 'portfolio', 'expenses', 'subscriptions', 'hotels'];
+const ACCOUNTS_PAGES = ['dashboard', 'calendar', 'deals', 'portfolio', 'expenses', 'subscriptions', 'vat', 'hotels'];
 
 // Subscriptions and Spending sit inside Expenses: one entry in the menu, and the same row of tabs on all three
 const MONEY_ICON = d => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const MONEY_VIEWS = [
   { page: 'expenses', label: 'Expenses', icon: MONEY_ICON('<path d="M4 4h16v16H4z"/><path d="M9 9h6M9 13h6M9 17h3"/>') },
   { page: 'subscriptions', label: 'Subscriptions', icon: MONEY_ICON('<rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/>') },
-  { page: 'spending', label: 'Spending', adminOnly: true, icon: MONEY_ICON('<line x1="4" y1="20" x2="4" y2="10"/><line x1="10" y1="20" x2="10" y2="4"/><line x1="16" y1="20" x2="16" y2="13"/><line x1="22" y1="20" x2="2" y2="20"/>') },
+  { page: 'vat', label: 'VAT returns', roles: ['admin', 'accounts'], icon: MONEY_ICON('<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><polyline points="9 15 11 17 15 13"/>') },
+  { page: 'spending', label: 'Spending', roles: ['admin'], icon: MONEY_ICON('<line x1="4" y1="20" x2="4" y2="10"/><line x1="10" y1="20" x2="10" y2="4"/><line x1="16" y1="20" x2="16" y2="13"/><line x1="22" y1="20" x2="2" y2="20"/>') },
 ];
 const MONEY_PAGES = MONEY_VIEWS.map(v => v.page);
 // The entry in the menu a page belongs to
 const menuPage = page => (MONEY_PAGES.includes(page) ? 'expenses' : page);
-// The tabs this person can open (Spending is for the admin)
-const moneyViews = () => MONEY_VIEWS.filter(v => !v.adminOnly || currentUser?.role === 'admin');
+// The tabs this person can open (Spending is for the admin; VAT returns for the admin and the accounts login)
+const moneyViews = () => MONEY_VIEWS.filter(v => !v.roles || v.roles.includes(currentUser?.role));
 
 function renderMoneyTabs(page) {
   const html = moneyViews().map(v => `<button type="button" class="money-tab${v.page === page ? ' is-active' : ''}" data-view="${v.page}"${v.page === page ? ' aria-current="page"' : ''} onclick="moneyGo('${v.page}')"><span class="money-tab-ico" aria-hidden="true">${v.icon}</span><span class="money-tab-label">${v.label}</span></button>`).join('');
@@ -293,6 +294,7 @@ function navigate(page) {
   // Salary and Employees sections are admin-only
   if (['salary', 'employees', 'spending', 'companies'].includes(page) && currentUser?.role !== 'admin') return;
   if (currentUser?.role === 'accounts' && !ACCOUNTS_PAGES.includes(page)) return;
+  if (MONEY_PAGES.includes(page) && !moneyViews().some(v => v.page === page)) return;
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
   document.querySelectorAll('.bottom-nav-item').forEach(n => n.classList.remove('active'));
@@ -302,7 +304,7 @@ function navigate(page) {
   if (page !== 'employee' && _profileMode === 'page') { _profileEmpId = null; const pb = document.getElementById('empPageBody'); if (pb) pb.innerHTML = ''; }
   document.querySelector(`.nav-item[data-page="${navPage}"]`)?.classList.add('active');
   document.querySelector(`.bottom-nav-item[data-page="${navPage}"]`)?.classList.add('active');
-  const titles = { dashboard:'Dashboard', salary:'Salary', employees:'Employees', calendar:'Calendar', admins:'Admin', hotels:'Hotels', expenses:'Expenses', subscriptions:'Expenses', portfolio:'Portfolio', deals:'Deals', eventkit:'Event kit', employee:'Employee', spending:'Expenses', companies:'Companies', mydeals:'My deals', profile:'My profile', payslips:'Payslips', directory:'Team' };
+  const titles = { dashboard:'Dashboard', salary:'Salary', employees:'Employees', calendar:'Calendar', admins:'Admin', hotels:'Hotels', expenses:'Expenses', subscriptions:'Expenses', vat:'Expenses', portfolio:'Portfolio', deals:'Deals', eventkit:'Event kit', employee:'Employee', spending:'Expenses', companies:'Companies', mydeals:'My deals', profile:'My profile', payslips:'Payslips', directory:'Team' };
   // One plain line under the page name saying what the page is for (the dashboard keeps its own look)
   const subs = {
     salary: 'Who to pay this month, and what has been paid',
@@ -312,6 +314,7 @@ function navigate(page) {
     hotels: 'What each event costs, and what has been paid',
     expenses: 'Company costs, receipts and invoices waiting to be paid',
     subscriptions: 'What the company pays for regularly',
+    vat: 'Each quarter\u2019s VAT return, with its receipt from HMRC',
     portfolio: 'The events programme, team by team',
     deals: 'Sponsorship deals, invoices and what has been paid',
     eventkit: 'What to pack and send for each event',
@@ -416,6 +419,316 @@ async function spDelete(id, name) {
   if (!await showConfirm(`Remove ${name} from your spending?`)) return;
   if (await spSend('DELETE', `/api/spending-items/${id}`)) loadSpendingPage();
 }
+
+// ─── VAT RETURNS (admin and accounts) ────────────────────────────────────────
+// Each quarter's VAT return, with the submission receipt the accountant sends once HMRC
+// has taken it. A receipt dropped here is read by the server (the quarter, the nine boxes,
+// when it was sent, HMRC's receipt ID) and filed under its quarter; one that cannot be
+// read is filed under the quarter the person picks. Quarters with nothing stored show as
+// gaps, so a missing receipt is noticed.
+let _vat = { rows: [], busy: 0, fresh: null, hint: null, open: new Set(), drawn: '' };
+const VAT_MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const VAT_MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const VAT_BOXES = [
+  [1, 'VAT due on sales'], [2, 'VAT due on goods bought from the EU (Northern Ireland)'], [3, 'Total VAT due'],
+  [4, 'VAT reclaimed on purchases'], [5, 'Net VAT to pay or reclaim'], [6, 'Total sales, before VAT'], [7, 'Total purchases, before VAT'],
+  [8, 'Goods supplied to the EU from Northern Ireland, before VAT'], [9, 'Goods bought from the EU in Northern Ireland, before VAT'],
+];
+const VAT_ICON = {
+  up: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>',
+  ok: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>',
+  clock: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>',
+};
+const vatMoney = v => '£' + fmt(v);
+// The last day of a month ("2026-10-31"); m is 1 to 12 and may run over into other years
+const vatMonthEnd = (y, m) => new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+const vatAddMonths = (end, n) => vatMonthEnd(+end.slice(0, 4), +end.slice(5, 7) + n);
+// A return is due one month and seven days after its quarter ends
+const vatDue = end => { const d = new Date(vatAddMonths(end, 1) + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 7); return d.toISOString().slice(0, 10); };
+// "2026-10-31" -> "Aug – Oct 2026"; over the new year -> "Nov 2026 – Jan 2027"
+function vatPeriodLabel(end) {
+  const y = +end.slice(0, 4), m = +end.slice(5, 7), from = new Date(Date.UTC(y, m - 3, 1));
+  return `${VAT_MON[from.getUTCMonth()]}${from.getUTCFullYear() !== y ? ' ' + from.getUTCFullYear() : ''} \u2013 ${VAT_MON[m - 1]} ${y}`;
+}
+// The quarter names the Expenses filters use (Q1 is Nov to Jan), for a business on those quarters
+const vatQuarterTag = end => ({ 1: 'Q1', 4: 'Q2', 7: 'Q3', 10: 'Q4' })[+end.slice(5, 7)] || '';
+
+// What the return comes to: money to pay HMRC, or a refund from it
+function vatNet(r) {
+  const b = r.boxes || {}, has = k => typeof b[k] === 'number';
+  if (has(3) && has(4)) {
+    const d = Math.round((b[3] - b[4]) * 100) / 100;
+    return d > 0 ? { kind: 'pay', label: 'To pay HMRC', amount: d } : d < 0 ? { kind: 'refund', label: 'Refund from HMRC', amount: -d } : { kind: 'nil', label: 'Nothing to pay', amount: 0 };
+  }
+  return has(5) ? { kind: 'net', label: 'Net VAT', amount: Math.abs(b[5]) } : null;
+}
+const vatNetWords = net => (!net ? '' : net.kind === 'pay' ? `${vatMoney(net.amount)} to pay` : net.kind === 'refund' ? `a refund of ${vatMoney(net.amount)}` : net.kind === 'nil' ? 'nothing to pay' : `net VAT of ${vatMoney(net.amount)}`);
+
+// The quarters with nothing stored: gaps between stored ones, and those since the latest
+function vatMissing(rows) {
+  const ends = rows.map(r => r.period_end).sort();
+  if (!ends.length) return [];
+  const mod = +ends[0].slice(5, 7) % 3;
+  if (ends.some(e => +e.slice(5, 7) % 3 !== mod)) return [];   // not filed in quarters: nothing to work out
+  const have = new Set(ends), t = today(), out = [];
+  for (let e = vatAddMonths(ends[0], 3), n = 0; n < 80; e = vatAddMonths(e, 3), n++) {
+    const due = vatDue(e);
+    if (!have.has(e)) out.push({ period_end: e, due, state: e >= t ? 'open' : due >= t ? 'due' : 'missing' });
+    if (e >= t) break;
+  }
+  return out;
+}
+
+async function loadVatPage() {
+  const box = document.getElementById('vatBody');
+  if (!box) return;
+  if (!box.innerHTML) box.innerHTML = '<div class="vat-wrap"><div class="skeleton" style="height:96px;border-radius:16px"></div><div class="skeleton" style="height:240px;border-radius:16px"></div></div>';
+  const res = await fetch('/api/vat-returns').catch(() => null);
+  if (!res || !res.ok) {
+    if (!_vat.drawn) box.innerHTML = '<div class="vat-wrap"><div class="card vat-fail"><p>The VAT returns could not be loaded.</p><button class="btn btn-ghost btn-sm" onclick="loadVatPage()">Try again</button></div></div>';
+    return;
+  }
+  const rows = await res.json().catch(() => []);
+  _vat.rows = Array.isArray(rows) ? rows : [];
+  renderVat();
+}
+
+function vatCard(r, many) {
+  const net = vatNet(r), b = r.boxes || {}, tag = vatQuarterTag(r.period_end);
+  const fig = (label, k) => (typeof b[k] === 'number' ? `<div><dt>${label}</dt><dd>${vatMoney(b[k])}</dd></div>` : '');
+  const figs = fig('VAT on sales', 1) + fig('VAT reclaimed', 4) + fig('Sales before VAT', 6) + fig('Purchases before VAT', 7);
+  let chips = '';
+  if (r.submitted_at) {
+    const day = r.submitted_at.slice(0, 10), time = r.submitted_at.slice(11, 16);
+    const late = Math.round((new Date(day + 'T00:00:00Z') - new Date(r.due + 'T00:00:00Z')) / 86400000);
+    chips = `<span class="vat-chip vat-chip--ok">${VAT_ICON.ok}Sent to HMRC on ${esc(fmtDateShort(day))}${time && time !== '00:00' ? ' at ' + esc(time) : ''}</span>`
+      + (late > 0 ? `<span class="vat-chip vat-chip--late">${VAT_ICON.clock}${late} day${late === 1 ? '' : 's'} after the deadline of ${esc(fmtDateShort(r.due))}</span>`
+        : `<span class="vat-chip">${VAT_ICON.clock}On time, it was due by ${esc(fmtDateShort(r.due))}</span>`);
+  } else {
+    chips = `<span class="vat-chip">${VAT_ICON.clock}Due by ${esc(fmtDateShort(r.due))}</span>`;
+  }
+  const boxes = VAT_BOXES.filter(([k]) => typeof b[k] === 'number');
+  const meta = [
+    r.receipt_id ? `<span>HMRC receipt <code>${esc(r.receipt_id)}</code><button type="button" class="vat-copy" onclick="vatCopy(${r.id})">Copy</button></span>` : '',
+    r.filed_by ? `<span>Filed by ${esc(r.filed_by)}</span>` : '',
+    r.notes ? `<span class="vat-note">Note: ${esc(r.notes)}</span>` : '',
+  ].filter(Boolean).join('');
+  return `<article class="card vat-card${_vat.fresh === r.id ? ' is-new' : ''}" data-id="${r.id}" data-end="${r.period_end}">
+    <header class="vat-card-hd">
+      <div class="vat-when"><h3>${esc(vatPeriodLabel(r.period_end))}</h3>${tag ? `<span class="vat-q">${tag}</span>` : ''}${many && r.business_name ? `<span class="vat-biz">${esc(r.business_name)}</span>` : ''}</div>
+      ${net ? `<div class="vat-net vat-net--${net.kind}"><small>${net.label}</small><b>${vatMoney(net.amount)}</b></div>` : '<div class="vat-net vat-net--none"><small>Figures</small><b>Not read</b></div>'}
+    </header>
+    <div class="vat-chips">${chips}</div>
+    ${figs ? `<dl class="vat-figs">${figs}</dl>` : `<p class="vat-nofigs">The figures could not be read from this file. Open the receipt to see them.</p>`}
+    ${meta ? `<div class="vat-meta">${meta}</div>` : ''}
+    ${boxes.length ? `<details class="vat-boxes"${_vat.open.has(r.id) ? ' open' : ''} ontoggle="this.open ? _vat.open.add(${r.id}) : _vat.open.delete(${r.id})"><summary>All nine boxes</summary>
+      <div class="vat-box-list">${boxes.map(([k, label]) => `<div><span>${k}</span><span>${label}</span><b>${vatMoney(b[k])}</b></div>`).join('')}</div></details>` : ''}
+    <footer class="vat-acts">
+      <a class="btn btn-ghost btn-sm" href="/api/vat-returns/${r.id}/file" target="_blank" rel="noopener">View receipt</a>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="vatEdit(${r.id})">Edit</button>
+      <button type="button" class="btn btn-ghost btn-sm ep-danger" onclick="vatRemove(${r.id})">Remove</button>
+      <span class="vat-file">${esc(r.file_name)}</span>
+    </footer>
+  </article>`;
+}
+
+function vatGap(m) {
+  const tag = vatQuarterTag(m.period_end);
+  const says = m.state === 'open' ? `This quarter ends on ${fmtDateShort(m.period_end)}. Its return is due by ${fmtDateShort(m.due)}.`
+    : m.state === 'due' ? `The quarter has ended. Its return is due by ${fmtDateShort(m.due)}; add the receipt here once it is sent.`
+    : `Nothing is stored for this quarter. Its return was due by ${fmtDateShort(m.due)}.`;
+  return `<article class="vat-gap vat-gap--${m.state}" data-end="${m.period_end}">
+    <div class="vat-gap-text"><div class="vat-when"><h3>${esc(vatPeriodLabel(m.period_end))}</h3>${tag ? `<span class="vat-q">${tag}</span>` : ''}</div><p>${esc(says)}</p></div>
+    ${m.state === 'open' ? '' : `<button type="button" class="btn btn-ghost btn-sm" onclick="vatChoose('${m.period_end}')">Add the receipt</button>`}
+  </article>`;
+}
+
+function renderVat() {
+  const box = document.getElementById('vatBody');
+  if (!box) return;
+  const rows = _vat.rows, busy = _vat.busy;
+  // Drawn again only when something changed, so an open list of boxes is not shut by the regular refresh
+  const sig = JSON.stringify([rows, busy, _vat.fresh, today()]);
+  if (sig === _vat.drawn && box.querySelector('.vat-wrap')) return;
+  _vat.drawn = sig;
+  const key = r => r.vat_number || r.business_name || '';
+  const groups = [...new Set(rows.map(key))];
+  const many = groups.length > 1;
+  const list = mine => [...mine.map(r => ({ end: r.period_end, html: vatCard(r, many) })), ...vatMissing(mine).map(m => ({ end: m.period_end, html: vatGap(m) }))]
+    .sort((a, b) => b.end.localeCompare(a.end)).map(x => x.html).join('');
+  const body = !rows.length
+    ? `<div class="card vat-empty"><div class="empty-title">No VAT returns stored yet</div><div class="empty-hint">Add the first receipt above. Each quarter then has its own row here, and a quarter with no receipt is pointed out.</div></div>`
+    : groups.map(g => {
+      const mine = rows.filter(r => key(r) === g);
+      return (many ? `<h3 class="vat-group">${esc(mine[0].business_name || 'Other returns')}</h3>` : '') + list(mine);
+    }).join('');
+  box.innerHTML = `<div class="vat-wrap">
+    <section class="card vat-drop${busy ? ' is-busy' : ''}" id="vatDrop">
+      <div class="vat-drop-ico">${VAT_ICON.up}</div>
+      <div class="vat-drop-text">
+        <h3>${busy ? 'Reading the receipt\u2026' : 'Add a VAT return'}</h3>
+        <p>Drop the receipt your accountant sends after each quarter here, or choose the file. The tracker reads the quarter and the figures from it and files it in the right place.</p>
+      </div>
+      <button type="button" class="btn btn-primary" onclick="vatChoose()"${busy ? ' disabled' : ''}>Choose file</button>
+    </section>
+    ${rows.length ? `<div class="vat-list-hd"><h3>Quarter by quarter</h3><span>${rows.length} return${rows.length === 1 ? '' : 's'} stored</span></div>` : ''}
+    <div class="vat-list">${body}</div>
+  </div>`;
+  if (_vat.fresh) {
+    box.querySelector('.vat-card.is-new')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    _vat.fresh = null;
+  }
+}
+
+// Open the file chooser; `hint` is the quarter to file under when the file itself does not say
+function vatChoose(hint) {
+  if (_vat.busy) return;
+  _vat.hint = hint || null;
+  const input = document.getElementById('vatFile');
+  if (input) { input.value = ''; input.click(); }
+}
+
+async function vatTakeFiles(list) {
+  const files = [...(list || [])], hint = _vat.hint, input = document.getElementById('vatFile');
+  _vat.hint = null;
+  if (input) input.value = '';   // so choosing the same file again is noticed
+  if (!files.length || _vat.busy) return;
+  _vat.busy = files.length; renderVat();
+  let last = null;
+  for (const f of files) { const out = await vatStore(f, hint && files.length === 1 ? { period_hint: hint } : {}); if (out) last = out; }
+  _vat.busy = 0;
+  if (last) _vat.fresh = last.id;
+  await loadVatPage();
+  renderVat();   // (already drawn when the list loaded; this clears "Reading" if it did not)
+}
+
+// Send one file to be read and stored. Asks for the quarter when it cannot be read, and before replacing one already stored.
+async function vatStore(file, extra = {}) {
+  if (file.size > 3 * 1024 * 1024) { showToast(`${file.name} is over 3 MB. Save a smaller copy and try again.`, 'error', 6000); return null; }
+  const file_data = await new Promise(done => { const r = new FileReader(); r.onload = () => done(String(r.result).replace(/^data:[^,]*,/, '')); r.onerror = () => done(''); r.readAsDataURL(file); });
+  if (!file_data) { showToast(`${file.name} could not be opened`, 'error'); return null; }
+  let body = { file_name: file.name, file_data, ...extra };
+  for (let tries = 0; tries < 4; tries++) {
+    const res = await fetch('/api/vat-returns', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
+    const out = res ? await res.json().catch(() => ({})) : {};
+    if (res && res.ok) {
+      const what = vatNetWords(vatNet(out));
+      showToast(`${out.replaced ? 'Replaced the return for' : 'Stored under'} ${vatPeriodLabel(out.period_end)}${what ? ', ' + what : ''}.`
+        + (out.ticked && currentUser?.role === 'admin' ? ' Its VAT deadline on the Companies page is ticked off too.' : ''), 'success', 6000);
+      return out;
+    }
+    if (res && res.status === 422 && out.need === 'period') {
+      const pick = await vatAskQuarter({ title: 'Which quarter is this for?', lead: `The quarter could not be read from ${file.name}. Choose it and the file is stored there.`, ok: 'Store it' });
+      if (!pick) return null;
+      body = { ...body, period_end: pick.period_end, notes: pick.notes };
+      continue;
+    }
+    if (res && res.status === 409 && out.check === 'exists') {
+      if (!await showConfirm(out.error)) return null;
+      body = { ...body, replace: true };
+      continue;
+    }
+    showToast(out.error || 'The return could not be stored. Try again.', 'error', 6000);
+    return null;
+  }
+  return null;
+}
+
+// The quarter to offer first: the latest ended quarter with nothing stored, else the last month that has ended
+function vatDefaultQuarter() {
+  const t = today(), key = r => r.vat_number || r.business_name || '';
+  const mine = _vat.rows.filter(r => key(r) === key(_vat.rows[0] || {}));
+  const gaps = vatMissing(mine).filter(m => m.state !== 'open').map(m => m.period_end).sort();
+  return gaps.length ? gaps[gaps.length - 1] : vatMonthEnd(+t.slice(0, 4), +t.slice(5, 7) - 1);
+}
+
+// A small dialog to pick the quarter a return is for, and a note. Resolves to { period_end, notes } or null.
+function vatAskQuarter({ title, lead, ok, period_end, notes }) {
+  return new Promise(resolve => {
+    const t = today(), nowY = +t.slice(0, 4), start = period_end || vatDefaultQuarter();
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay open';
+    overlay.id = 'vatAskModal';
+    overlay.innerHTML = `<div class="modal" style="max-width:440px" role="dialog" aria-modal="true" aria-labelledby="vatAskTitle">
+      <div class="modal-header"><h2 id="vatAskTitle">${esc(title)}</h2><button type="button" class="modal-close" aria-label="Close" data-x>✕</button></div>
+      <div class="vat-ask">
+        <p class="vat-ask-lead">${esc(lead)}</p>
+        <div class="vat-ask-row">
+          <div class="form-group"><label for="vatAskMonth">The quarter ends in</label>
+            <select id="vatAskMonth" class="form-control">${VAT_MONTHS_LONG.map((m, i) => `<option value="${i + 1}"${i + 1 === +start.slice(5, 7) ? ' selected' : ''}>${m}</option>`).join('')}</select></div>
+          <div class="form-group"><label for="vatAskYear">Year</label>
+            <select id="vatAskYear" class="form-control">${Array.from({ length: 8 }, (_, k) => nowY - k).concat(+start.slice(0, 4) < nowY - 7 ? [+start.slice(0, 4)] : []).map(y => `<option${y === +start.slice(0, 4) ? ' selected' : ''}>${y}</option>`).join('')}</select></div>
+        </div>
+        <p class="vat-ask-says" id="vatAskSays" aria-live="polite"></p>
+        <div class="form-group"><label for="vatAskNotes">Note (optional)</label><input id="vatAskNotes" class="form-control" maxlength="500" autocomplete="off" value="${esc(notes || '')}"></div>
+        <div class="vat-ask-acts"><button type="button" class="btn btn-ghost" data-x>Cancel</button><button type="button" class="btn btn-primary" id="vatAskOk">${esc(ok)}</button></div>
+      </div>
+    </div>`;
+    document.body.appendChild(overlay);
+    const el = id => overlay.querySelector('#' + id);
+    const chosen = () => vatMonthEnd(+el('vatAskYear').value, +el('vatAskMonth').value);
+    const say = () => {
+      const end = chosen(), future = end > t;
+      el('vatAskSays').textContent = future ? 'That quarter has not ended yet.' : `That is the quarter ${vatPeriodLabel(end)}.`;
+      el('vatAskSays').classList.toggle('is-bad', future);
+      el('vatAskOk').disabled = future;
+    };
+    let done = false;
+    const close = val => { if (done) return; done = true; overlay.remove(); resolve(val); };
+    // Esc closes the dialog by taking "open" off it: that is a Cancel
+    new MutationObserver(() => { if (!overlay.classList.contains('open')) close(null); }).observe(overlay, { attributes: true, attributeFilter: ['class'] });
+    overlay.addEventListener('click', e => { if (e.target === overlay || e.target.closest('[data-x]')) close(null); });
+    el('vatAskMonth').onchange = say; el('vatAskYear').onchange = say;
+    el('vatAskOk').onclick = () => close({ period_end: chosen(), notes: el('vatAskNotes').value.trim() });
+    el('vatAskNotes').addEventListener('keydown', e => { if (e.key === 'Enter' && !el('vatAskOk').disabled) el('vatAskOk').click(); });
+    say();
+    el('vatAskMonth').focus();
+  });
+}
+
+async function vatEdit(id) {
+  const r = _vat.rows.find(x => x.id === id);
+  if (!r) return;
+  const pick = await vatAskQuarter({ title: 'Edit this return', lead: 'Change the quarter it is filed under, or its note. The stored receipt stays as it is.', ok: 'Save', period_end: r.period_end, notes: r.notes });
+  if (!pick || (pick.period_end === r.period_end && pick.notes === (r.notes || ''))) return;
+  const res = await fetch(`/api/vat-returns/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pick) }).catch(() => null);
+  if (!res || !res.ok) { const e = res ? await res.json().catch(() => ({})) : {}; showToast(e.error || 'Could not save', 'error', 6000); return; }
+  showToast(pick.period_end !== r.period_end ? `Moved to ${vatPeriodLabel(pick.period_end)}` : 'Note saved', 'success');
+  _vat.fresh = id;
+  loadVatPage();
+}
+
+async function vatRemove(id) {
+  const r = _vat.rows.find(x => x.id === id);
+  if (!r || !await showConfirm(`Remove the VAT return for ${vatPeriodLabel(r.period_end)}? Its stored receipt is deleted.`)) return;
+  const res = await fetch(`/api/vat-returns/${id}`, { method: 'DELETE' }).catch(() => null);
+  if (!res || !res.ok) { showToast('Could not remove it. Try again.', 'error'); return; }
+  showToast(`Removed the return for ${vatPeriodLabel(r.period_end)}`, 'success');
+  loadVatPage();
+}
+
+async function vatCopy(id) {
+  const r = _vat.rows.find(x => x.id === id);
+  if (!r || !r.receipt_id) return;
+  try { await navigator.clipboard.writeText(r.receipt_id); showToast('Receipt ID copied', 'success', 2500); }
+  catch { showToast('Could not copy. Select the receipt ID and copy it by hand.', 'error'); }
+}
+
+// A receipt dropped anywhere on the VAT returns tab
+const vatOnPage = () => !!document.getElementById('page-vat')?.classList.contains('active');
+document.addEventListener('dragover', e => {
+  if (!vatOnPage() || !e.dataTransfer || ![...e.dataTransfer.types].includes('Files')) return;
+  e.preventDefault();
+  document.getElementById('vatDrop')?.classList.add('is-over');
+});
+document.addEventListener('dragleave', e => { if (!e.relatedTarget) document.getElementById('vatDrop')?.classList.remove('is-over'); });
+document.addEventListener('drop', e => {
+  if (!vatOnPage() || !e.dataTransfer || !e.dataTransfer.files.length) return;
+  e.preventDefault();
+  document.getElementById('vatDrop')?.classList.remove('is-over');
+  if (document.querySelector('.modal-overlay.open')) return;
+  vatTakeFiles(e.dataTransfer.files);
+});
 
 // ─── COMPANIES (admin) ────────────────────────────────────────────────────────
 // The owner's companies and when each one's confirmation statement and accounts are due
@@ -658,6 +971,7 @@ const PAGE_LOADERS = {
   deals: () => loadDeals(),
   eventkit: () => loadEventKitPage(),
   spending: () => loadSpendingPage(),
+  vat: () => loadVatPage(),
   companies: () => loadCompaniesPage(),
   employee: () => { if (_profileEmpId) openEmployeeProfile(_profileEmpId); },
 };
@@ -732,7 +1046,13 @@ function restoreEmpTableHead() {
   const head = document.querySelector('#page-employees .emp-table thead');
   if (head && head.dataset.view !== 'dept') { head.innerHTML = EMP_TABLE_HEAD; head.dataset.view = 'dept'; }
 }
+// Which of the two layouts is on the page: the department boxes, or the one list by salary
+function empShowLayout(view) {
+  document.getElementById('empBoxes')?.classList.toggle('hidden', view !== 'dept');
+  document.getElementById('empListCard')?.classList.toggle('hidden', view === 'dept');
+}
 function renderEmpSalaryList(base) {
+  empShowLayout('salary');
   const list = base.filter(e => !_empFilter.dept || (e.department || 'No department') === _empFilter.dept)
     .sort((a, b) => gbpSalary(b) - gbpSalary(a) || a.name.localeCompare(b.name));
   const head = document.querySelector('#page-employees .emp-table thead');
@@ -782,42 +1102,61 @@ function renderEmpTable() {
   document.querySelectorAll('#empViewSeg button').forEach(b => b.classList.toggle('active', b.dataset.v === _empFilter.view));
   if (_empFilter.view === 'salary') return renderEmpSalaryList(base);
   restoreEmpTableHead();
+  renderEmpBoxes(base, search);
+}
 
-  const list = base.filter(e => !_empFilter.dept || (e.department || 'No department') === _empFilter.dept)
-    // Within each department, highest salary first, compared in GBP so ₱ and
-    // AED salaries rank fairly against £ ones.
-    .sort((a, b) => (a.department || '~').localeCompare(b.department || '~')
-      || salFxToGBP(parseFloat(b.annual_salary) || 0, b.currency) - salFxToGBP(parseFloat(a.annual_salary) || 0, a.currency)
-      || a.name.localeCompare(b.name));
-  const tbody = document.getElementById('empTable');
+// By department: each department in a box of its own, the people in it highest salary
+// first (compared in GBP so ₱ and AED rank fairly against £). Salaries and the box's
+// total are the admin's only; everyone else gets the same boxes without them.
+const EMP_BOX_TONES = 8;
+// Each department keeps one colour: its place in the A to Z of every department, so
+// neighbours differ and the colour does not change with the filters
+function empDeptTone(name) {
+  const all = [...new Set((allEmployeesData || []).map(e => e.department).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  return Math.max(0, all.indexOf(name)) % EMP_BOX_TONES;
+}
+const empDeptMark = name => { const w = String(name).trim().split(/\s+/).filter(Boolean); return ((w.length > 1 ? w[0][0] + w[1][0] : (w[0] || '?').slice(0, 2))).toUpperCase(); };
+function renderEmpBoxes(base, search) {
+  empShowLayout('dept');
+  const box = document.getElementById('empBoxes');
+  if (!box) return;
+  const NONE = 'No department';
+  const list = base.filter(e => !_empFilter.dept || (e.department || NONE) === _empFilter.dept);
   if (!list.length) {
-    tbody.innerHTML = `<tr><td colspan="7"><div class="emp-empty">${search || _empFilter.dept || _empFilter.type ? 'Nobody matches these filters.' : 'No employees yet.'}</div></td></tr>`;
+    box.className = 'emp-boxes is-one';
+    box.innerHTML = `<div class="card emp-card"><div class="emp-empty">${search || _empFilter.dept || _empFilter.type ? 'Nobody matches these filters.' : 'No employees yet.'}</div></div>`;
     return;
   }
   const isAdmin = currentUser && currentUser.role === 'admin';
-  let lastDept = null;
-  tbody.innerHTML = list.map(emp => {
-    const dept = emp.department || 'No department';
-    const groupRow = !_empFilter.dept && dept !== lastDept
-      ? `<tr class="emp-group"><td colspan="7">${esc(dept)}<span>${counts[dept] || ''}</span></td></tr>` : '';
-    lastDept = dept;
-    const status = emp.active
-      ? '<span class="emp-dot emp-dot--on"></span>Active'
-      : `<span class="emp-dot"></span>${emp.termination_date ? 'Left ' + fmtDateShort(emp.termination_date) : 'Inactive'}`;
-    return groupRow + `<tr class="emp-row${emp.active ? '' : ' is-left'}" onclick="openEmployeeProfile(${emp.id})">
-      <td>
-        <div class="emp-name-cell">
+  const groups = {};
+  list.forEach(e => { const d = e.department || NONE; (groups[d] = groups[d] || []).push(e); });
+  const names = Object.keys(groups).sort((a, b) => (a === NONE) - (b === NONE) || a.localeCompare(b));
+  const EDIT = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>';
+  box.className = 'emp-boxes' + (names.length === 1 ? ' is-one' : '');
+  box.innerHTML = names.map(dept => {
+    const people = groups[dept].slice().sort((a, b) => gbpSalary(b) - gbpSalary(a) || a.name.localeCompare(b.name));
+    const here = people.filter(e => e.active), n = people.length;
+    const payroll = here.filter(e => e.employment_type !== 'self_employed').length, self = here.length - payroll, gone = n - here.length;
+    const made = [payroll ? `${payroll} payroll` : '', self ? `${self} self-employed` : '', gone ? `${gone} left` : ''].filter(Boolean).join(' · ');
+    const total = here.reduce((a, e) => a + gbpSalary(e), 0), mixed = here.some(e => e.currency && e.currency !== 'GBP' && e.annual_salary > 0);
+    return `<section class="emp-box${dept === NONE ? ' is-none' : ` is-t${empDeptTone(dept)}`}" data-dept="${esc(dept)}">
+      <header class="emp-box-head">
+        <span class="emp-box-ico" aria-hidden="true">${dept === NONE ? '–' : esc(empDeptMark(dept))}</span>
+        <div class="emp-box-title"><h3>${esc(dept)}</h3><p>${n} ${n === 1 ? 'person' : 'people'}${made ? ` · ${made}` : ''}</p></div>
+        ${isAdmin && total > 0 ? `<div class="emp-box-total"><strong>${mixed ? 'about ' : ''}${poundsWhole(total)}</strong> <span>a year</span></div>` : ''}
+      </header>
+      <ul class="emp-box-list">${people.map(emp => {
+        const type = emp.employment_type === 'self_employed' ? 'Self-employed' : 'Payroll';
+        const when = emp.active ? (emp.start_date ? `since ${fmtDateShort(emp.start_date)}` : '') : (emp.termination_date ? `left ${fmtDateShort(emp.termination_date)}` : 'no longer active');
+        const pay = isAdmin && emp.annual_salary > 0 ? fmtMoney(emp.annual_salary, emp.currency).replace(/\.00$/, '') : '';
+        return `<li class="emp-row${emp.active ? '' : ' is-left'}" role="button" tabindex="0" onclick="openEmployeeProfile(${emp.id})" onkeydown="if (event.target === this && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); openEmployeeProfile(${emp.id}); }">
           <span class="emp-avatar">${esc(empInitials(emp.name))}</span>
-          <span><span class="emp-name">${esc(emp.name)}${probationOpen(emp) ? ' <span class="emp-probation" title="On probation">Probation</span>' : ''}</span><small>${esc(emp.job_title || emp.email || '')}</small></span>
-        </div>
-      </td>
-      <td>${esc(emp.department || '—')}</td>
-      <td>${emp.employment_type === 'self_employed' ? 'Self-employed' : 'Payroll'}${emp.currency && emp.currency !== 'GBP' ? ` <span class="es-cur">${esc(emp.currency)}</span>` : ''}</td>
-      <td class="dt-r">${isAdmin && emp.annual_salary > 0 ? fmtMoney(emp.annual_salary, emp.currency).replace(/\.00$/, '') : '—'}</td>
-      <td>${emp.start_date ? fmtDateShort(emp.start_date) : '—'}</td>
-      <td class="emp-status">${status}</td>
-      <td class="emp-act"><button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();epEdit(${emp.id})">Edit</button></td>
-    </tr>`;
+          <div class="emp-box-who"><span class="emp-name">${esc(emp.name)}${probationOpen(emp) ? ' <span class="emp-probation" title="On probation">Probation</span>' : ''}</span><small>${esc(emp.job_title || emp.email || '')}</small></div>
+          <div class="emp-box-meta">${pay ? `<strong>${pay}</strong>` : ''}<small>${type}${when ? ` · ${when}` : ''}</small></div>
+          <button type="button" class="emp-box-edit" title="Edit ${esc(emp.name)}" aria-label="Edit ${esc(emp.name)}" onclick="event.stopPropagation();epEdit(${emp.id})">${EDIT}</button>
+        </li>`;
+      }).join('')}</ul>
+    </section>`;
   }).join('');
 }
 
@@ -1464,14 +1803,17 @@ function renderDashOverview(o) {
     : '<div class="db-coll-more">Every deal is paid.</div>'}` : dashEmpty('No deals yet.'));
 
   // ── Hotels still to pay, and contracts ending
-  const hotelsOpen = (o.hotelData || []).filter(h => h.status !== 'paid');
+  // Each says which year's event it is for, the nearest year first
+  const hotelsOpen = (o.hotelData || []).filter(h => h.status !== 'paid')
+    .map((h, i) => ({ h, i, yr: parseInt(h.event_year, 10) || 0 }))
+    .sort((a, b) => (a.yr || 9999) - (b.yr || 9999) || a.i - b.i);
   const hotelsCard = dashCard('Hotels to pay', { page: 'hotels', label: 'Hotels' }, hotelsOpen.length ? `
     <ul class="db-list">
-      ${hotelsOpen.slice(0, 5).map(h => `<li class="db-row">
-        <span class="db-list-name">${esc(h.event_name || '')}<small>${esc(h.hotel || '')}</small></span>
+      ${hotelsOpen.slice(0, 5).map(({ h, yr }) => `<li class="db-row">
+        <span class="db-list-name"><span class="db-name-line"><span class="db-name-text">${esc(h.event_name || '')}</span>${yr ? `<span class="db-yr" title="For the ${yr} event">${yr}</span>` : ''}</span><small>${esc(h.hotel || '')}</small></span>
         <span class="db-tag ${h.status === 'partial' ? 'is-warn' : ''}">${h.status === 'partial' ? 'Part paid' : 'Pending'}</span>
       </li>`).join('')}
-    </ul>` : dashEmpty('All hotel bills are settled.'));
+    </ul>${hotelsOpen.length > 5 ? `<div class="db-coll-more">and ${hotelsOpen.length - 5} more on the Hotels page</div>` : ''}` : dashEmpty('All hotel bills are settled.'));
 
   const today = now.toISOString().slice(0, 10);
   const expiring = Array.isArray(o.expiring) ? o.expiring : [];
@@ -3163,11 +3505,35 @@ function payGroupOf(row) {
     sub: `Paid without a payslip, in ${inCur}` };
 }
 const PAY_GROUP_LEFT = { key: 'zz_left', label: 'Left', tag: '', tone: 'left', icon: PAY_ICONS.left, order: 9, sub: 'People who no longer work here' };
+// Sections can be minimised to their heading. Which ones are shut is remembered on this
+// device. While a search or one person is picked, every section shows, so nothing found is hidden.
+const PAY_SHUT_KEY = 'lpgp:payShut';
+function payShutSet() {
+  try { return new Set((JSON.parse(localStorage.getItem(PAY_SHUT_KEY)) || []).map(String)); } catch { return new Set(); }
+}
+const payShut = key => !_pay.emp && !(_pay.q || '').trim() && payShutSet().has(String(key));
+function payToggleGroup(key) {
+  const shut = payShutSet(), sec = [...document.querySelectorAll('#page-salary .pay-group')].find(el => el.dataset.group === String(key));
+  const now = sec ? !sec.classList.contains('is-shut') : !shut.has(String(key));
+  if (now) shut.add(String(key)); else shut.delete(String(key));
+  try { localStorage.setItem(PAY_SHUT_KEY, JSON.stringify([...shut])); } catch { /* it still shuts until the page is reloaded */ }
+  if (!sec) return;
+  sec.classList.toggle('is-shut', now);
+  const btn = sec.querySelector('.pay-group-toggle');
+  if (btn) { btn.setAttribute('aria-expanded', now ? 'false' : 'true'); btn.title = now ? 'Show the people' : 'Minimise'; }
+}
+// A click anywhere on the heading opens or shuts it, except on a button in it
+function payGroupHeadClick(e, key) {
+  if (e.target.closest('button, a, label, input, select')) return;
+  payToggleGroup(key);
+}
 // The heading of a section: what it is on the left, how it stands on the right
 function payGroupHead(g, stats, action = '') {
-  return `<header class="pay-group-head">
+  const shut = payShut(g.key), key = esc(g.key);
+  return `<header class="pay-group-head${action ? '' : ' no-act'}" onclick="payGroupHeadClick(event, '${key}')">
       <span class="pay-group-icon">${g.icon}</span>
       <div class="pay-group-title"><h3>${esc(g.label)}${g.tag ? ` <span class="pay-group-tag">${esc(g.tag)}</span>` : ''}</h3><p>${esc(g.sub)}</p></div>
+      <button type="button" class="pay-group-toggle" aria-expanded="${shut ? 'false' : 'true'}" aria-label="${esc(g.label)}${g.tag ? ' ' + esc(g.tag) : ''}: show or minimise" title="${shut ? 'Show the people' : 'Minimise'}" onclick="event.stopPropagation();payToggleGroup('${key}')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></button>
       <div class="pay-group-stats">${stats}</div>
       ${action}
     </header>`;
@@ -3627,10 +3993,16 @@ function payMonthHtml(year, month, attention, isNow) {
   const money = by => Object.keys(by).sort((a, b) => (a === 'GBP' ? -1 : b === 'GBP' ? 1 : a.localeCompare(b))).map(c => payMoney(by[c], c));
   const owed = totals(due, m => m.left), paidBy = totals(everyone.filter(x => x.m.logged > 0), m => m.logged);
   const gbp = Object.keys(owed).reduce((a, c) => a + salFxToGBP(owed[c], c), 0);
-  const hero = !everyone.length ? 'Nobody to pay' : due.length ? money(owed).join('<i> + </i>') : later ? `All paid except ${later} set aside` : 'All paid';
+  // Owed in more than pounds: each currency on its own line, one under the other, then
+  // what it all comes to in pounds beneath a rule, like a column of figures and its total
+  const owedCodes = Object.keys(owed).sort((a, b) => (a === 'GBP' ? -1 : b === 'GBP' ? 1 : a.localeCompare(b)));
+  const stacked = owedCodes.some(c => c !== 'GBP');
+  const owedHtml = !stacked ? money(owed).join('<i> + </i>')
+    : owedCodes.map(c => `<span class="pay-run-line"><span class="pay-run-fig">${payMoney(owed[c], c)}</span>${c !== 'GBP' && owedCodes.length > 1 ? ` <small>about ${poundsWhole(salFxToGBP(owed[c], c))}</small>` : ''}</span>`).join('') +
+      `<span class="pay-run-sum"><span>About</span> <b>${poundsWhole(gbp)}</b> <span>${owedCodes.length > 1 ? 'in all' : 'in pounds'}</span></span>`;
+  const hero = !everyone.length ? 'Nobody to pay' : due.length ? owedHtml : later ? `All paid except ${later} set aside` : 'All paid';
   const sub = !everyone.length ? `Nobody is on the books for ${label}.`
-    : [`${paidUp.length} of ${everyone.length} ${everyone.length === 1 ? 'person' : 'people'} paid`, part ? `${part} paid in part` : '', none ? `${none} with nothing owed` : '',
-      Object.keys(owed).length > 1 ? `about ${poundsWhole(gbp)} in all` : ''].filter(Boolean).join(' · ');
+    : [`${paidUp.length} of ${everyone.length} ${everyone.length === 1 ? 'person' : 'people'} paid`, part ? `${part} paid in part` : '', none ? `${none} with nothing owed` : ''].filter(Boolean).join(' · ');
   const done = everyone.length ? Math.round(paidUp.length / everyone.length * 100) : 0;
   // The pay run: what is still to pay, and the steps to get there
   const groupOf = key => everyone.filter(x => payGroupOf(x.row).key === key);
@@ -3655,7 +4027,7 @@ function payMonthHtml(year, month, attention, isNow) {
   const kpis = `<section class="card pay-run" id="payDrop">
       <div class="pay-run-total">
         <span class="pay-run-label">${due.length ? 'Still to pay for' : 'Pay for'} ${esc(label)}</span>
-        <div class="pay-run-amount${due.length || later ? '' : ' is-done'}">${hero}</div>
+        <div class="pay-run-amount${due.length || later ? '' : ' is-done'}${due.length && stacked ? ' is-stacked' : ''}">${hero}</div>
         <span class="pay-run-meta">${sub}</span>
         ${everyone.length ? `<span class="pay-run-bar" role="img" aria-label="${done}% of people paid"><span style="width:${done}%"></span></span>` : ''}
       </div>
@@ -3732,7 +4104,7 @@ function payGroupsHtml(list, year, month, partial) {
     // (people paid in part are topped up one by one: when there are any, the button says what it covers)
     const dueSum = due.reduce((a, x) => a + x.m.left, 0);
     const action = due.length > 1 ? `<button class="btn btn-ghost btn-sm pay-group-act" onclick="openPayAll('${g.key}')">${due.length === owing.length ? `Mark all ${due.length} paid` : `Mark ${due.length} paid (${payMoney(dueSum, cur)})`}</button>` : '';
-    return `<section class="pay-group is-${g.tone}" data-group="${esc(g.key)}">${payGroupHead(g, stats, action)}<div class="pay-rows">${rows}</div></section>`;
+    return `<section class="pay-group is-${g.tone}${payShut(g.key) ? ' is-shut' : ''}" data-group="${esc(g.key)}">${payGroupHead(g, stats, action)}<div class="pay-rows">${rows}</div></section>`;
   }).join('');
 }
 
@@ -3757,7 +4129,7 @@ function payLeftHtml(year, month) {
       </div>`;
   }).join('');
   const stats = `<div class="pay-group-sum"><strong${owedTo ? '' : ' class="is-done"'}>${owedTo ? `${owedTo} still owed` : 'Nothing owed'}</strong><span>${rows.length} ${rows.length === 1 ? 'person' : 'people'} with pay in ${year}</span></div>`;
-  return `<section class="pay-group is-left" data-group="left">${payGroupHead(PAY_GROUP_LEFT, stats)}<div class="pay-rows">${body}</div></section>`;
+  return `<section class="pay-group is-left${payShut(PAY_GROUP_LEFT.key) ? ' is-shut' : ''}" data-group="${PAY_GROUP_LEFT.key}">${payGroupHead(PAY_GROUP_LEFT, stats)}<div class="pay-rows">${body}</div></section>`;
 }
 
 // Someone self-employed who ended last year with more paid and deducted than that year came
@@ -3928,7 +4300,7 @@ function payYearHtml(year) {
     const stats = gone ? `<div class="pay-group-sum"><strong${owed ? '' : ' class="is-done"'}>${owed ? `${owed} still owed` : 'Nothing owed'}</strong><span>${n} ${people} with pay in ${year}</span></div>`
       : `<div class="pay-group-sum"><strong${leftSum > 0.5 ? '' : ' class="is-done"'}>${leftSum > 0.5 ? payMoney(leftSum, cur) : 'All paid'}</strong><span>${leftSum > 0.5 ? `left to pay in ${year}` : `for ${year}`}</span></div>
         <div class="pay-group-prog"><span class="pay-bar" role="img" aria-label="${payMoneyShort(paidSum, cur)} paid so far"><span style="width:${paidSum + leftSum > 0.5 ? Math.round(paidSum / (paidSum + leftSum) * 100) : 0}%"></span></span><small>${payMoneyShort(paidSum, cur)} paid · ${n} ${people}</small></div>`;
-    return `<section class="pay-group is-${g.tone}" data-group="${esc(g.key)}">${payGroupHead(g, stats)}
+    return `<section class="pay-group is-${g.tone}${payShut(g.key) ? ' is-shut' : ''}" data-group="${esc(g.key)}">${payGroupHead(g, stats)}
         <div class="pay-rows">${g.items.slice().sort((a, b) => String(a.name).localeCompare(String(b.name))).map(r => {
           const cur = payCur(r), left = payHasLeft(r), rem = leftOf(r), onBooks = (r.months || []).length > 0, prog = left || !onBooks ? null : payProgress(r, asOf);
           // The last column: what is left; for someone who has left, what they are still owed;
@@ -5403,6 +5775,8 @@ function showConfirm(msg) {
       </div>`;
     document.body.appendChild(overlay);
     const cleanup = (val) => { overlay.remove(); resolve(val); };
+    // Esc closes the dialog by taking "open" off it: that is a Cancel
+    new MutationObserver(() => { if (!overlay.classList.contains('open')) cleanup(false); }).observe(overlay, { attributes: true, attributeFilter: ['class'] });
     overlay.querySelector('#_cfOk').onclick     = () => cleanup(true);
     overlay.querySelector('#_cfCancel').onclick  = () => cleanup(false);
     overlay.addEventListener('click', e => { if (e.target === overlay) cleanup(false); });
@@ -6608,22 +6982,19 @@ let _portSearch = '';
 // is applied by reading it; decisions are collected here and only sent when
 // the person presses Apply.
 let _programme2027 = { status: 'idle', data: null, error: null };
-let _programmeDecisions = {};       // key -> 'rename' | 'create' | 'skip'
-// The 2027 programme panel is a tool for placing rows, not a fixture of the
-// page: once every confirmed event is linked it stays out of the way, opened
-// from the toolbar when wanted, and only a one-line notice appears when a
-// row needs a decision again. The choice is remembered per browser.
+let _programmeDecisions = {};       // key -> 'create' | 'rename' | 'skip' | 'merge' | 'leave'
+// The 2027 calendar panel only helps fill the events list. While the calendar
+// has events that are not in the list, a one-line notice says so and the panel
+// opens from it (or from the toolbar); once it has nothing left to offer,
+// neither is shown. Whether the panel is open is remembered per browser.
 let _portShowProgramme = (() => { try { return localStorage.getItem('portShowProgramme') === '1'; } catch { return false; } })();
 
 // How the event list at the foot of the page is laid out: a section for each producer team,
 // or every event in date order with a section for each month. Remembered per browser.
 let _portListView = (() => { try { return localStorage.getItem('portListView') === 'timeline' ? 'timeline' : 'team'; } catch { return 'team'; } })();
-function setPortListView(view) {
-  const v = view === 'timeline' ? 'timeline' : 'team';
-  if (v === _portListView) return;
-  _portListView = v;
-  try { localStorage.setItem('portListView', v); } catch { /* private mode: not remembered */ }
-  // (the list is redrawn in place: its heading stays where it was on the screen)
+// The event list is redrawn in place: its heading stays where it was on the screen, and the
+// keyboard stays on the button that was pressed
+function portRedrawList(focusSel) {
   const head = () => document.querySelector('#portfolioGrid .pf-list--events .pf-list-hd');
   const was = head() ? head().getBoundingClientRect().top : null;
   renderPortfolioGrid();
@@ -6634,8 +7005,23 @@ function setPortListView(view) {
     while (box && box !== document.body && !(box.scrollHeight > box.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
     if (Math.abs(by) > 1) { if (box && box !== document.body) box.scrollTop += by; else window.scrollBy(0, by); }
   }
-  const on = document.querySelector(`#portfolioGrid .pf-view-seg button[data-v="${v}"]`);
+  const on = focusSel && document.querySelector(focusSel);
   if (on) on.focus({ preventScroll: true });
+}
+function setPortListView(view) {
+  const v = view === 'timeline' ? 'timeline' : 'team';
+  if (v === _portListView) return;
+  _portListView = v;
+  try { localStorage.setItem('portListView', v); } catch { /* private mode: not remembered */ }
+  portRedrawList(`#portfolioGrid .pf-view-seg button[data-v="${v}"]`);
+}
+// The event list narrowed to one producer team ('' is every team). Pressing the team that
+// is already chosen goes back to every team.
+const PORT_NO_TEAM = '~none';
+let _portTeamFilter = '';
+function setPortTeam(key) {
+  _portTeamFilter = key && key !== _portTeamFilter ? key : '';
+  portRedrawList(`#portfolioGrid .pf-teams button[data-team="${CSS.escape(_portTeamFilter)}"]`);
 }
 
 const PORT_PRODUCERS = ['Gio & Karam', 'Tara & Maryam', 'Fidak', 'Santos', 'Arj & Leena'];
@@ -6783,7 +7169,7 @@ function togglePortfolioProgramme() {
   renderPortfolioGrid();
 }
 
-// What the programme still needs from a person, from the last reconcile.
+// What the 2027 calendar still needs from a person, from the last check.
 function programmePending() {
   const p = _programme2027;
   if (p.status !== 'ready' || !p.data) return null;
@@ -6796,16 +7182,16 @@ function programmePending() {
 function renderProgrammeNotice() {
   const p = _programme2027;
   if (p.status === 'error') {
-    return `<div class="pf-prog-notice"><span class="pf-prog-dot pf-prog-dot--missing"></span><span>The 2027 programme could not be checked: ${esc(p.error || '')}</span><button class="btn btn-ghost btn-sm" onclick="loadProgramme2027()">Retry</button></div>`;
+    return `<div class="pf-prog-notice"><span class="pf-prog-dot pf-prog-dot--missing"></span><span>The 2027 calendar could not be checked: ${esc(p.error || '')}</span><button class="btn btn-ghost btn-sm" onclick="loadProgramme2027()">Retry</button></div>`;
   }
   const pend = programmePending();
   if (!pend || !pend.total) return '';
   const parts = [
-    pend.suggested ? `${pend.suggested} matched, awaiting confirmation` : '',
-    pend.duplicates ? `${pend.duplicates} older row${pend.duplicates === 1 ? '' : 's'} look${pend.duplicates === 1 ? 's' : ''} like ${pend.duplicates === 1 ? 'a linked event' : 'linked events'}` : '',
-    pend.missing ? `${pend.missing} to create` : '',
+    pend.missing ? `${pend.missing} event${pend.missing === 1 ? ' is' : 's are'} not in your list yet` : '',
+    pend.suggested ? `${pend.suggested} may already be in your list under another name` : '',
+    pend.duplicates ? `${pend.duplicates} older entr${pend.duplicates === 1 ? 'y looks' : 'ies look'} like ${pend.duplicates === 1 ? 'an event' : 'events'} you already have` : '',
   ].filter(Boolean).join(' · ');
-  return `<div class="pf-prog-notice"><span class="pf-prog-dot pf-prog-dot--suggested"></span><span><b>2027 programme</b> · ${parts}</span><button class="btn btn-ghost btn-sm" onclick="togglePortfolioProgramme()">Review</button></div>`;
+  return `<div class="pf-prog-notice"><span class="pf-prog-dot pf-prog-dot--suggested"></span><span><b>2027 calendar</b> · ${parts}</span><button class="btn btn-ghost btn-sm" onclick="togglePortfolioProgramme()">Review</button></div>`;
 }
 
 function renderPortfolioGrid() {
@@ -6836,12 +7222,13 @@ function renderPortfolioGrid() {
       `</div>` +
       `<input class="port-search" id="portSearch" style="width:260px" placeholder="Search events, cities, teams" oninput="portFilterCards(this.value)" value="${esc(_portSearch)}">` +
       `<span style="flex:1"></span>` +
-      `<button class="btn btn-ghost btn-sm" onclick="togglePortfolioProgramme()">${_portShowProgramme ? 'Hide' : 'Show'} 2027 programme</button>` +
+      (programmeOpenItems().length ? `<button class="btn btn-ghost btn-sm" onclick="togglePortfolioProgramme()">${_portShowProgramme ? 'Hide' : 'Show'} 2027 calendar</button>` : '') +
       `<button class="btn btn-ghost btn-sm" onclick="openPortTeamModal(null)">+ New team</button>` +
       `<button class="btn btn-primary btn-sm" onclick="openPortfolioModal()">+ Add event</button>` +
     `</div>`;
 
-  const programmeHtml = _portShowProgramme ? renderProgrammePanel() : renderProgrammeNotice();
+  // Nothing left on the calendar to add or confirm: no panel, no strip, just the events list
+  const programmeHtml = _portShowProgramme && programmeOpenItems().length ? renderProgrammePanel() : renderProgrammeNotice();
 
   const teamsWithoutEvents = _portTeams.filter(t => !portfolioData.some(e => portGroupKey(e.producer) === t.key));
   if (!filtered.length) {
@@ -6941,13 +7328,28 @@ function renderPortfolioGrid() {
     </section>`;
 
   // ── Event list by producer team ──
-  const byProducer = new Map();
+  const producerRank = (p) => { const i = PORT_PRODUCERS.map(portGroupKey).indexOf(portGroupKey(p)); return i === -1 ? PORT_PRODUCERS.length : i; };
+  // The teams as pills, to show one team's events at a time (in either layout)
+  const teamKeyOf = e => (e.producer ? portGroupKey(e.producer) : PORT_NO_TEAM);
+  const teamPills = new Map();
   filtered.forEach(e => {
+    const k = teamKeyOf(e);
+    if (!teamPills.has(k)) teamPills.set(k, { key: k, name: e.producer || 'Other events', n: 0 });
+    teamPills.get(k).n++;
+  });
+  _portTeams.filter(t => !teamPills.has(t.key) && !portfolioData.some(e => portGroupKey(e.producer) === t.key)).forEach(t => teamPills.set(t.key, { key: t.key, name: t.name, n: 0 }));
+  if (_portTeamFilter && !teamPills.has(_portTeamFilter)) _portTeamFilter = '';
+  const pills = [...teamPills.values()].sort((a, b) => (a.key === PORT_NO_TEAM) - (b.key === PORT_NO_TEAM) || producerRank(a.name) - producerRank(b.name) || a.name.localeCompare(b.name));
+  const listed = _portTeamFilter ? filtered.filter(e => teamKeyOf(e) === _portTeamFilter) : filtered;
+  const teamPillsHtml = pills.length > 1 ? `<div class="pf-teams" role="group" aria-label="Show one team's events">
+          ${[{ key: '', name: 'All teams', n: filtered.length }, ...pills].map(t => `<button type="button" class="emp-chip${_portTeamFilter === t.key ? ' active' : ''}" data-team="${esc(t.key)}" aria-pressed="${_portTeamFilter === t.key}" onclick="setPortTeam(this.dataset.team)">${esc(t.name)}<span>${t.n}</span></button>`).join('')}
+        </div>` : '';
+  const byProducer = new Map();
+  listed.forEach(e => {
     const k = e.producer || '';
     if (!byProducer.has(k)) byProducer.set(k, []);
     byProducer.get(k).push(e);
   });
-  const producerRank = (p) => { const i = PORT_PRODUCERS.map(portGroupKey).indexOf(portGroupKey(p)); return i === -1 ? PORT_PRODUCERS.length : i; };
   const producers = [...byProducer.keys()].sort((a, b) => {
     if (!a) return 1; if (!b) return -1;
     return producerRank(a) - producerRank(b) || a.localeCompare(b);
@@ -6956,6 +7358,7 @@ function renderPortfolioGrid() {
   const listedKeys = new Set(producers.map(portGroupKey));
   const newTeams = _portTeams
     .filter(t => !listedKeys.has(t.key) && !portfolioData.some(e => portGroupKey(e.producer) === t.key))
+    .filter(t => !_portTeamFilter || t.key === _portTeamFilter)
     .sort((a, b) => a.name.localeCompare(b.name));
   // Dated first, soonest first; a month with the day TBC keeps its month;
   // no date at all goes last.
@@ -6989,7 +7392,7 @@ function renderPortfolioGrid() {
   const monthGroups = () => {
     const monthOf = e => (e.event_date && e.date_tbc !== 'date' ? String(e.event_date).slice(0, 7) : '');
     const day = e => String(e.event_date || '').slice(0, 10);
-    const inOrder = [...filtered].sort((a, b) => {
+    const inOrder = [...listed].sort((a, b) => {
       const am = monthOf(a), bm = monthOf(b);
       if (am !== bm) return !am ? 1 : !bm ? -1 : am.localeCompare(bm);
       return ((a.date_tbc === 'day' ? 1 : 0) - (b.date_tbc === 'day' ? 1 : 0)) || day(a).localeCompare(day(b)) || String(a.name).localeCompare(String(b.name));
@@ -7012,9 +7415,10 @@ function renderPortfolioGrid() {
   const timeline = _portListView === 'timeline';
   const listHtml =
     `<section class="pf-list pf-list--events${timeline ? ' pf-list--timeline' : ''}">
-      <div class="pf-list-hd">
+      <div class="pf-list-hd${teamPillsHtml ? ' has-teams' : ''}">
         <h2 class="pf-panel-title">${timeline ? 'Events in date order' : 'Events by producer team'}</h2>
-        <span class="pf-panel-aside">${count(filtered.length)} · see each event's deals under Revenue by series</span>
+        ${teamPillsHtml}
+        <span class="pf-panel-aside">${_portTeamFilter ? `${listed.length} of ${count(filtered.length)}` : count(filtered.length)} · see each event's deals under Revenue by series</span>
         <div class="emp-seg pf-view-seg" role="group" aria-label="How the events are listed">
           <button type="button" data-v="team" class="${timeline ? '' : 'active'}" aria-pressed="${!timeline}" onclick="setPortListView('team')">By producer team</button>
           <button type="button" data-v="timeline" class="${timeline ? 'active' : ''}" aria-pressed="${timeline}" onclick="setPortListView('timeline')">In date order</button>
@@ -7545,7 +7949,7 @@ function renderPortfolioEventCard(ev, opts = {}) {
               ${ev.location ? `<span class="pf-meta-item">${PF_ICON_PIN}${esc(ev.location)}</span>` : ''}
               <span class="pf-meta-item${isTbc ? ' pf-meta-tbc' : ''}">${esc(when)}</span>
               <span class="pf-meta-item">${PF_ICON_USERS}${dealCount}</span>
-              ${looksLike ? `<span class="pf-meta-item pf-meta-dup" title="The 2027 programme panel above can fold this row into it">looks like ${esc(looksLike)}</span>` : ''}
+              ${looksLike ? `<span class="pf-meta-item pf-meta-dup" title="The 2027 calendar panel above can make these one event">looks like ${esc(looksLike)}</span>` : ''}
             </span>
           </span>
         </div>
@@ -7588,251 +7992,202 @@ function viewEventDeals(eventId, eventName) {
   else { loadDeals().then(apply); }
 }
 
-// ── 2027 programme panel ──
+// ── 2027 calendar: events not in the list yet ──
 //
-// The confirmed programme reconciled against what the tracker holds. Every
-// row shows what will happen and nothing happens until "Apply" is pressed:
-// a rename keeps the row (and every deal on it), a create adds a row.
+// The events list on this page is the one set of events and dates. The 2027
+// calendar that came with the app only helps fill it: it offers its events
+// that are not in the list yet, and asks before treating an event already in
+// the list as one of its own. Once an event is in the list, its name and date
+// are whatever the list says; the calendar never changes them.
 
+/** The calendar entries a person can still do something about. */
+function programmeOpenItems() {
+  const items = (_programme2027.status === 'ready' && _programme2027.data && _programme2027.data.items) || [];
+  return items.filter(it => it.status !== 'linked' || it.duplicate);
+}
 function programmeDefaultDecision(item) {
-  if (item.status === 'suggested') return '';        // a person must choose
-  if (item.status === 'missing') return 'create';
-  if (item.duplicate) return '';                     // linked, but an older row looks like it: choose
-  return 'linked';
+  if (item.status === 'linked') return '';                  // an older entry looks like it: a person must choose
+  if (item.left_out) return 'skip';                         // left out before, and remembered
+  return item.status === 'missing' ? 'create' : '';         // a likely match needs a person to choose
 }
 function programmeNeedsChoice(item) {
-  return item.status === 'suggested' ? !!item.suggestion : (item.status === 'linked' && !!item.duplicate);
+  return item.status === 'linked' ? !!item.duplicate : (item.status === 'suggested' && !!item.suggestion && !item.left_out);
 }
 function programmeDecision(item) {
   return _programmeDecisions[item.key] || programmeDefaultDecision(item);
 }
 function programmeUndecided() {
-  const items = (_programme2027.data && _programme2027.data.items) || [];
-  return items.filter(it => programmeNeedsChoice(it) && !programmeDecision(it)).length;
+  return programmeOpenItems().filter(it => programmeNeedsChoice(it) && !programmeDecision(it)).length;
 }
 function acceptAllSuggestedRenames() {
-  const items = (_programme2027.data && _programme2027.data.items) || [];
-  items.forEach(it => {
+  programmeOpenItems().forEach(it => {
     if (it.status === 'suggested' && it.suggestion) _programmeDecisions[it.key] = 'rename';
     else if (it.status === 'linked' && it.duplicate) _programmeDecisions[it.key] = 'merge';
   });
   renderPortfolioGrid();
 }
-function setProgrammeDecision(key, action) {
+function programmeApplyLabel(t, undecided) {
+  if (undecided) return `Choose for ${undecided} possible match${undecided === 1 ? '' : 'es'} first`;
+  if (!t.total) return 'Nothing to save';
+  if (t.adds === t.total) return `Add ${t.adds} event${t.adds === 1 ? '' : 's'} to my list`;
+  return `Save ${t.total} choice${t.total === 1 ? '' : 's'}`;
+}
+function setProgrammeDecision(key, action, el) {
   _programmeDecisions[key] = action;
-  // Only the count on the Apply button changes; no need to redraw the page.
+  if (el) el.classList.toggle('pf-prog-select--undecided', !action);   // answered: the amber outline goes
+  // Only the count on the button changes; no need to redraw the page.
   const btn = document.getElementById('pfApplyBtn');
   const status = document.getElementById('pfApplyStatus');
-  if (btn || status) {
-    const { renames, creates, merges } = programmeTally();
-    const n = renames + creates + merges;
-    const undecided = programmeUndecided();
-    if (btn) {
-      btn.textContent = undecided ? `Choose for ${undecided} matched event${undecided === 1 ? '' : 's'} first` : `Apply ${n} decision${n === 1 ? '' : 's'}`;
-      btn.disabled = n === 0 || undecided > 0;
-    }
-    if (status) status.innerHTML = programmeTallyText(renames, creates, merges);
-  }
+  const t = programmeTally(), undecided = programmeUndecided();
+  if (btn) { btn.textContent = programmeApplyLabel(t, undecided); btn.disabled = !t.total || undecided > 0; }
+  if (status) status.innerHTML = programmeTallyText(t);
 }
+/** What pressing the button would do: events to add, matches to confirm, older entries to merge, and what is left alone. */
 function programmeTally() {
-  const items = (_programme2027.data && _programme2027.data.items) || [];
-  let renames = 0, creates = 0, merges = 0;
-  items.forEach(it => {
+  const t = { adds: 0, same: 0, merges: 0, out: 0, apart: 0, total: 0 };
+  programmeOpenItems().forEach(it => {
     const d = programmeDecision(it);
-    if (it.status === 'linked') { if (d === 'merge' && it.duplicate) merges++; return; }
-    if (d === 'rename' && it.suggestion) renames++;
-    else if (d === 'create') creates++;
+    if (it.status === 'linked') { if (d === 'merge') t.merges++; else if (d === 'leave') t.apart++; return; }
+    if (d === 'rename' && it.suggestion) t.same++;
+    else if (d === 'create') t.adds++;
+    else if (d === 'skip' && !it.left_out) t.out++;
   });
-  return { renames, creates, merges };
+  t.total = t.adds + t.same + t.merges + t.out + t.apart;
+  return t;
 }
-function programmeTallyText(renames, creates, merges) {
-  if (!renames && !creates && !merges) return 'Nothing to apply';
+function programmeTallyText(t) {
+  if (!t.total) return 'Nothing to save';
+  const n = (k, one, many) => (k ? `<b>${k}</b> ${k === 1 ? one : many}` : '');
   return [
-    renames ? `<b>${renames}</b> rename${renames === 1 ? '' : 's'}` : '',
-    creates ? `<b>${creates}</b> new event${creates === 1 ? '' : 's'}` : '',
-    merges ? `<b>${merges}</b> merge${merges === 1 ? '' : 's'}` : '',
-  ].filter(Boolean).join(' · ') + ' when applied';
+    n(t.adds, 'event to add', 'events to add'),
+    n(t.same, 'match to confirm', 'matches to confirm'),
+    n(t.merges, 'older entry to merge', 'older entries to merge'),
+    n(t.out, 'to leave out', 'to leave out'),
+    n(t.apart, 'kept as a separate event', 'kept as separate events'),
+  ].filter(Boolean).join(' · ');
 }
 
-// The confirmed event an unlinked row seems to be, per the reconcile: a
-// rename candidate, or an older duplicate of a row already linked.
+// The calendar event a row in the list seems to be, per the last check: a
+// likely match, or an older entry of an event that is already in the list.
 function programmeLooksLike(rowId) {
-  const items = (_programme2027.status === 'ready' && _programme2027.data && _programme2027.data.items) || [];
-  const it = items.find(i => (i.suggestion && i.suggestion.id === rowId) || (i.duplicate && i.duplicate.id === rowId));
+  const it = programmeOpenItems().find(i => (i.suggestion && i.suggestion.id === rowId && !i.left_out) || (i.duplicate && i.duplicate.id === rowId));
   return it ? it.name : '';
 }
 
 function renderProgrammePanel() {
-  const p = _programme2027;
-  const hd = (aside) => `<div class="pf-panel-hd">
-      <div>
-        <h2 class="pf-panel-title">2027 programme</h2>
-        <p class="pf-panel-desc">The confirmed calendar, 25 events across 5 producer teams, checked against what the tracker already holds. Renaming keeps a row and every deal allocated to it; merging moves an older row's deals onto the linked one and removes the old row. Nothing changes until you apply.</p>
-      </div>
-      <div class="pf-panel-aside">${aside || ''}</div>
-    </div>`;
-
-  if (p.status === 'loading' || p.status === 'idle') {
-    return `<section class="pf-panel">${hd('')}<p class="pf-prog-status">Loading the programme…</p></section>`;
-  }
-  if (p.status === 'error') {
-    return `<section class="pf-panel">${hd(`<button class="btn btn-ghost btn-sm" onclick="loadProgramme2027()">Retry</button>`)}<p class="pf-prog-status">Could not load the programme: ${esc(p.error || '')}</p></section>`;
-  }
-
-  const data = p.data;
-  const c = data.counts || { linked: 0, suggested: 0, missing: 0, duplicates: 0 };
+  const data = _programme2027.data;
+  const open = programmeOpenItems();
+  const c = data.counts || {};
   const dups = c.duplicates || 0;
-  const stale = c.out_of_date || 0;
+  const total = (data.items || []).length;
+  const year = data.year || 2027;
   const seriesShort = (id) => (data.series && data.series[id] && data.series[id].short) || (PORT_SERIES_MAP[id] && PORT_SERIES_MAP[id].short) || id;
-  const statusLine =
-    `<p class="pf-prog-status">` +
-      `<span class="pf-prog-dot pf-prog-dot--linked"></span><b>${c.linked}</b> linked &nbsp;·&nbsp; ` +
-      `<span class="pf-prog-dot pf-prog-dot--suggested"></span><b>${c.suggested}</b> matched, awaiting your confirmation &nbsp;·&nbsp; ` +
-      `<span class="pf-prog-dot pf-prog-dot--missing"></span><b>${c.missing}</b> to create` +
-      (dups ? ` &nbsp;·&nbsp; <span class="pf-prog-dot pf-prog-dot--suggested"></span><b>${dups}</b> older row${dups === 1 ? '' : 's'} look${dups === 1 ? 's' : ''} like ${dups === 1 ? 'a linked event' : 'linked events'}` : '') +
-      (stale ? ` &nbsp;·&nbsp; <b>${stale}</b> linked event${stale === 1 ? '' : 's'} behind the latest calendar` : '') +
-    `</p>`;
+  const dot = (kind) => `<span class="pf-prog-dot pf-prog-dot--${kind}"></span>`;
+  const statusLine = `<p class="pf-prog-status">` + [
+    `${dot('linked')}<b>${c.linked || 0}</b> of the calendar's ${total} events ${c.linked === 1 ? 'is' : 'are'} in your list`,
+    c.missing ? `${dot('missing')}<b>${c.missing}</b> not in it yet` : '',
+    c.suggested ? `${dot('suggested')}<b>${c.suggested}</b> may already be there under another name` : '',
+    dups ? `${dot('suggested')}<b>${dups}</b> older entr${dups === 1 ? 'y looks' : 'ies look'} like ${dups === 1 ? 'an event' : 'events'} already in it` : '',
+    c.left_out ? `<b>${c.left_out}</b> left out` : '',
+  ].filter(Boolean).join(' &nbsp;·&nbsp; ') + `</p>`;
 
+  const deals = (n) => `${n} deal${n === 1 ? '' : 's'}`;
   const decisionCell = (it) => {
     const d = programmeDecision(it);
     const opt = (v, label) => `<option value="${v}"${d === v ? ' selected' : ''}>${label}</option>`;
+    const select = (options, undecided) => `<select class="pf-prog-select${undecided ? ' pf-prog-select--undecided' : ''}" aria-label="What to do with ${esc(it.name)}" onchange="setProgrammeDecision('${esc(it.key)}', this.value, this)">${options}</select>`;
+    // Already in the list, but an older entry under a shorthand name sits beside it
     if (it.status === 'linked') {
-      const r = it.row || {};
-      const od = it.out_of_date;
-      const fmtD = (x) => fmtEventDate({ event_date: x.date, date_tbc: x.tbc, programme_year: data.year || 2027 }, { long: true });
-      const pending = od ? [
-        od.date ? `date ${esc(fmtD(od.date.from))} \u2192 ${esc(fmtD(od.date.to))}` : '',
-        od.name ? 'name updates to the calendar' : '',
-      ].filter(Boolean).join(' · ') : '';
-      let html = `<span class="pf-prog-linked">${pending ? `Linked · <span class="pf-prog-pending">will update: ${pending}</span>` : 'Linked'}` +
-        ` <button class="pf-prog-unlink" onclick="unlinkProgrammeRow(${parseInt(r.id, 10) || 0}, ${JSON.stringify(String(it.name || ''))})" title="Undo this link. The event, its date and its deals stay exactly as they are; it just stops counting as this programme entry.">Unlink</button></span>`;
-      // An older row under its shorthand name, still sitting beside the
-      // linked one. Merging moves its deals here and removes it.
-      if (it.duplicate) {
-        const dup = it.duplicate;
-        const n = parseInt(dup.deal_count) || 0;
-        const deals = `${n} deal${n === 1 ? '' : 's'}`;
-        html += `<div class="pf-prog-dup">` +
-          `<span class="pf-prog-dup-lbl">Older row <b>#${dup.id} ${esc(dup.name)}</b> (${deals}) looks like the same event.</span>` +
-          `<select class="pf-prog-select${d ? '' : ' pf-prog-select--undecided'}" onchange="setProgrammeDecision('${esc(it.key)}', this.value)">` +
-            opt('', 'Same event? Choose\u2026') +
-            opt('merge', `Yes \u2014 merge it in (moves its ${deals} here, removes "${esc(dup.name)}")`) +
-            opt('leave', 'No \u2014 a different event, leave it') +
-          `</select></div>`;
-      }
-      return html;
+      const dup = it.duplicate, n = parseInt(dup.deal_count) || 0;
+      return `<div class="pf-prog-dup">` +
+        `<span class="pf-prog-dup-lbl">Already in your list. So is <b>${esc(dup.name)}</b> (${deals(n)}), which looks like the same event.</span>` +
+        select(opt('', 'Same event? Choose…') +
+          opt('merge', `Yes: move its ${deals(n)} here and remove "${esc(dup.name)}"`) +
+          opt('leave', 'No: a different event, keep both'), !d) +
+        `</div>`;
     }
     if (it.status === 'suggested' && it.suggestion) {
-      const s = it.suggestion;
-      const n = parseInt(s.deal_count) || 0;
-      return `<select class="pf-prog-select${d ? '' : ' pf-prog-select--undecided'}" onchange="setProgrammeDecision('${esc(it.key)}', this.value)">` +
-        opt('', `Is this "${esc(s.name)}"? Choose\u2026`) +
-        opt('rename', `Yes \u2014 rename it (keeps its ${n} deal${n === 1 ? '' : 's'})`) +
-        opt('create', 'No \u2014 create as a new event') +
-        opt('skip', 'Skip for now') +
-      `</select>`;
+      const s = it.suggestion, n = parseInt(s.deal_count) || 0;
+      const takes = it.takes ? fmtEventDate({ event_date: it.takes.date, date_tbc: it.takes.tbc, programme_year: year }, { long: true }) : '';
+      return select(
+        opt('', `Is this "${esc(s.name)}" in your list? Choose…`) +
+        opt('rename', `Yes, the same event: it takes this name${takes ? `, dated ${esc(takes)},` : ''} and keeps its ${deals(n)}`) +
+        opt('create', 'No: add this as a new event') +
+        opt('skip', 'Leave it out'), !d);
     }
-    return `<select class="pf-prog-select" onchange="setProgrammeDecision('${esc(it.key)}', this.value)">` +
-      opt('create', 'Create') + opt('skip', 'Skip') + `</select>`;
+    return select(opt('create', 'Add to my list') + opt('skip', 'Leave it out'), false);
   };
 
   // By date through the year; month-only (day TBC) after the dated events in that
   // month, and anything with no date at all last.
   const sortKey = (it) => (it.date || '9999-12-31') + (it.tbc === 'day' ? 'z' : it.tbc === 'date' ? 'zz' : '');
-  const sorted = (data.items || []).slice().sort((a, b) => sortKey(a).localeCompare(sortKey(b)) || String(a.name).localeCompare(String(b.name)));
+  const sorted = open.slice().sort((a, b) => sortKey(a).localeCompare(sortKey(b)) || String(a.name).localeCompare(String(b.name)));
+  const where = { linked: 'In your list', suggested: 'May already be in your list', missing: 'Not in your list' };
   const rows = sorted.map(it => {
     const sid = it.series;
     const s = PORT_SERIES_MAP[sid];
     const chip = s
       ? `<span class="pf-series-chip"><span class="pf-chip" style="background:var(--chart-${s.chart})"></span>${esc(seriesShort(sid))}</span>`
       : renderSeriesChip(null);
-    return `<tr>
-      <td class="pf-td-name"><span class="pf-prog-dot pf-prog-dot--${esc(it.status)}" title="${esc(it.status)}"></span>${esc(it.name)}<div class="pf-row-meta">${chip}${it.location ? `<span class="pf-meta-item">${PF_ICON_PIN}${esc(it.location)}</span>` : ''}</div></td>
+    return `<tr${it.left_out ? ' class="is-out"' : ''}>
+      <td class="pf-td-name"><span class="pf-prog-dot pf-prog-dot--${esc(it.status)}" title="${where[it.status] || ''}"></span>${esc(it.name)}<div class="pf-row-meta">${chip}${it.location ? `<span class="pf-meta-item">${PF_ICON_PIN}${esc(it.location)}</span>` : ''}</div></td>
       <td class="pf-td-muted">${esc(it.producer)}</td>
-      <td class="pf-td-muted">${esc(fmtEventDate({ event_date: it.date, date_tbc: it.tbc, programme_year: data.year || 2027 }, { long: true }))}</td>
+      <td class="pf-td-muted">${esc(fmtEventDate({ event_date: it.date, date_tbc: it.tbc, programme_year: year }, { long: true }))}</td>
       <td>${decisionCell(it)}</td>
     </tr>`;
   }).join('');
 
-  const { renames, creates, merges } = programmeTally();
-  const n = renames + creates + merges;
+  const t = programmeTally();
   const undecided = programmeUndecided();
   const matches = (c.suggested || 0) + dups;
   const notRunning = (data.not_running || []);
   return `<section class="pf-panel" id="pfProgramme">
-    ${hd(`<button class="btn btn-ghost btn-sm" onclick="togglePortfolioProgramme()">Hide</button>`)}
+    <div class="pf-panel-hd">
+      <div>
+        <h2 class="pf-panel-title">On the ${year} calendar, not in your list</h2>
+        <p class="pf-panel-desc">Your events list below is the one place events and their dates are kept. This only helps fill it: add the events you want and leave out the rest. After that, change a name or a date in the list itself, like any other event.</p>
+      </div>
+      <div class="pf-panel-aside"><button class="btn btn-ghost btn-sm" onclick="togglePortfolioProgramme()">Hide</button></div>
+    </div>
     ${statusLine}
     <div class="pf-prog-scroll"><table class="pf-prog-table">
-      <thead><tr><th>Event</th><th>Producer</th><th>Date</th><th>Decision</th></tr></thead>
+      <thead><tr><th>Event</th><th>Team</th><th>Date</th><th>What to do</th></tr></thead>
       <tbody>${rows}</tbody>
     </table></div>
     <div class="pf-prog-actions">
-      <span class="pf-prog-status" id="pfApplyStatus">${programmeTallyText(renames, creates, merges)}</span>
-      ${stale ? `<button class="btn btn-ghost btn-sm" onclick="syncProgramme2027(${stale})" title="Sets each linked event's name and date to the calendar. Producer, location, notes and deals are not touched.">Update ${stale} linked event${stale === 1 ? '' : 's'} to the new calendar</button>` : ''}
-      ${matches ? `<button class="btn btn-ghost btn-sm" onclick="acceptAllSuggestedRenames()" title="Sets every matched event to Yes: renames for unlinked events, merges for older rows beside linked ones. You can still change any row before applying.">Accept all ${matches} match${matches === 1 ? '' : 'es'}</button>` : ''}
-      <button class="btn btn-primary btn-sm" id="pfApplyBtn" onclick="applyProgramme2027()"${(n === 0 || undecided > 0) ? ' disabled' : ''}>${undecided ? `Choose for ${undecided} matched event${undecided === 1 ? '' : 's'} first` : `Apply ${n} decision${n === 1 ? '' : 's'}`}</button>
+      <span class="pf-prog-status" id="pfApplyStatus">${programmeTallyText(t)}</span>
+      ${matches > 1 ? `<button class="btn btn-ghost btn-sm" onclick="acceptAllSuggestedRenames()" title="Answers Yes for every possible match. You can still change any of them before saving.">Yes to all ${matches} matches</button>` : ''}
+      <button class="btn btn-primary btn-sm" id="pfApplyBtn" onclick="applyProgramme2027()"${(!t.total || undecided > 0) ? ' disabled' : ''}>${programmeApplyLabel(t, undecided)}</button>
     </div>
-    ${notRunning.length ? `<p class="pf-prog-foot">Not running in 2027: ${notRunning.map(esc).join(', ')}. Listed so nobody re-creates ${notRunning.length === 1 ? 'it' : 'them'} by hand.</p>` : ''}
+    ${notRunning.length ? `<p class="pf-prog-foot">Not running in ${year}: ${notRunning.map(esc).join(', ')}. Listed so nobody adds ${notRunning.length === 1 ? 'it' : 'them'} by hand.</p>` : ''}
   </section>`;
 }
 
-/** Bring linked events' names and dates in line with the current calendar. */
-async function syncProgramme2027(n) {
-  if (!confirm(`Update ${n} linked event${n === 1 ? '' : 's'} to the latest calendar?\n\nOnly the event name and date change. Producer, location, notes and deals stay as they are.`)) return;
-  try {
-    const res = await fetch('/api/programme/2027/sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-    const out = await res.json().catch(() => ({}));
-    if (!res.ok) { showToast(out.error || 'Could not update', 'error'); return; }
-    const k = (out.updated || []).length;
-    showToast(k ? `Updated ${k} event${k === 1 ? '' : 's'} to the calendar` : 'Already up to date', 'success');
-  } catch (e) {
-    showToast('Could not update: ' + e.message, 'error');
-  }
-  await loadPortfolio();
-}
-
-/** Undo a confirmed link. Clears the programme key only; nothing else moves. */
-async function unlinkProgrammeRow(rowId, rowName) {
-  if (!rowId) return;
-  if (!confirm(`Unlink "${rowName}" from the 2027 programme?\n\nThe event keeps its name, date and every deal. It simply stops counting as this programme entry, and the panel can suggest it again.`)) return;
-  try {
-    const res = await fetch('/api/programme/2027/unlink', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ row_id: rowId }),
-    });
-    const out = await res.json().catch(() => ({}));
-    if (!res.ok) { showToast(out.error || 'Could not unlink', 'error'); return; }
-    showToast('Unlinked. The event itself is unchanged.', 'success');
-  } catch (e) {
-    showToast('Could not unlink: ' + e.message, 'error');
-  }
-  await loadPortfolio();
-}
-
 async function applyProgramme2027() {
-  const items = (_programme2027.data && _programme2027.data.items) || [];
   const decisions = [];
-  items.forEach(it => {
+  programmeOpenItems().forEach(it => {
     const d = programmeDecision(it);
     if (it.status === 'linked') {
-      if (d === 'merge' && it.duplicate) decisions.push({ key: it.key, action: 'merge', row_id: it.duplicate.id });
+      if (d === 'merge' || d === 'leave') decisions.push({ key: it.key, action: d, row_id: it.duplicate.id });
       return;
     }
     if (d === 'rename' && it.suggestion) decisions.push({ key: it.key, action: 'rename', row_id: it.suggestion.id });
-    else if (d === 'create') decisions.push({ key: it.key, action: 'create' });
+    else if (d === 'create') decisions.push({ key: it.key, action: 'create', ...(it.suggestion ? { not_row: it.suggestion.id } : {}) });
+    else if (d === 'skip' && !it.left_out) decisions.push({ key: it.key, action: 'skip' });
   });
-  if (!decisions.length) { showToast('Nothing to apply', 'info'); return; }
-  const renames = decisions.filter(d => d.action === 'rename').length;
-  const creates = decisions.filter(d => d.action === 'create').length;
-  const merges  = decisions.filter(d => d.action === 'merge').length;
-  const summary = [
-    renames ? `rename ${renames} existing event${renames === 1 ? '' : 's'} to the confirmed name (their deals stay allocated)` : '',
-    creates ? `create ${creates} new event${creates === 1 ? '' : 's'}` : '',
-    merges ? `merge ${merges} older event${merges === 1 ? '' : 's'} into the confirmed one${merges === 1 ? '' : 's'} (the deals move across and the old row${merges === 1 ? ' is' : 's are'} removed)` : '',
-  ].filter(Boolean).join(', ');
-  if (!confirm(`This will ${summary}. Skipped events are left as they are. Continue?`)) return;
+  if (!decisions.length) { showToast('Nothing to save', 'info'); return; }
+  const t = programmeTally();
+  // Adding and leaving out are easy to undo by hand; changing events already in the list is asked about first
+  if (t.same || t.merges) {
+    const what = [
+      t.same ? `${t.same} event${t.same === 1 ? '' : 's'} already in your list take${t.same === 1 ? 's' : ''} the calendar's name (${t.same === 1 ? 'its' : 'their'} deals stay)` : '',
+      t.merges ? `${t.merges} older entr${t.merges === 1 ? 'y is' : 'ies are'} merged into the event${t.merges === 1 ? '' : 's'} already in your list (the deals move across and the older entr${t.merges === 1 ? 'y is' : 'ies are'} removed)` : '',
+    ].filter(Boolean).join(', and ');
+    if (!await showConfirm(`${what.charAt(0).toUpperCase()}${what.slice(1)}. Continue?`)) return;
+  }
 
   const btn = document.getElementById('pfApplyBtn');
-  if (btn) { btn.disabled = true; btn.textContent = 'Applying…'; }
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
   try {
     const res = await fetch('/api/programme/2027/apply', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ decisions }),
@@ -7841,21 +8196,28 @@ async function applyProgramme2027() {
     const results = Array.isArray(out.results) ? out.results : [];
     const count = (o) => results.filter(r => r.outcome === o).length;
     const movedDeals = results.filter(r => r.outcome === 'merged').reduce((a, r) => a + (Number(r.deals_moved) || 0), 0);
-    const done = [`${count('renamed')} renamed`, `${count('created')} created`]
-      .concat(merges ? [`${count('merged')} merged (${movedDeals} deal${movedDeals === 1 ? '' : 's'} moved)`] : []).join(', ');
+    const done = [
+      count('created') ? `${count('created')} added to your list` : '',
+      count('renamed') ? `${count('renamed')} matched` : '',
+      count('merged') ? `${count('merged')} merged (${movedDeals} deal${movedDeals === 1 ? '' : 's'} moved)` : '',
+      count('skipped') ? `${count('skipped')} left out` : '',
+      count('left') ? `${count('left')} kept separate` : '',
+    ].filter(Boolean).join(', ') || 'nothing changed';
     if (!res.ok || !out.ok) {
-      showToast(`Programme apply stopped: ${out.error || `HTTP ${res.status}`} (${done})`, 'error', 7000);
+      showToast(`Stopped part way: ${out.error || `HTTP ${res.status}`} (${done})`, 'error', 7000);
     } else {
       const held = count('row-wrong-year') + count('row-changed-underneath') + count('row-already-linked') + count('not-linked') + count('row-not-found');
-      const other = results.length - count('renamed') - count('created') - count('merged') - count('skipped') - held;
-      showToast(`2027 programme applied: ${done}${held ? `, ${held} held (row changed underneath, or from another year)` : ''}${other ? `, ${other} left as they were` : ''}`, held ? 'warning' : 'success', 7000);
+      showToast(`${done.charAt(0).toUpperCase()}${done.slice(1)}${held ? `. ${held} could not be done because the event changed in the meantime; check and try again` : ''}`, held ? 'warning' : 'success', 7000);
     }
   } catch (e) {
-    showToast('Could not apply the programme: ' + e.message, 'error');
+    showToast('Could not save: ' + e.message, 'error');
   }
   _programmeDecisions = {};
   await loadPortfolio();
   await loadProgramme2027();
+  // Nothing left to decide: the panel folds away and the events list is what remains
+  const pend = programmePending();
+  if (_portShowProgramme && pend && !pend.total) togglePortfolioProgramme();
 }
 
 // ── Edit form ──
@@ -8034,6 +8396,8 @@ async function loadDeals() {
     } else {
       banner.style.display = 'none';
     }
+    renderDealYears();
+    renderDealMonths();
     renderDealsTable();
   } catch { showToast('Failed to load deals', 'error'); }
 }
@@ -8051,8 +8415,27 @@ function scrollToLastInvoice(e) {
 
 function copyNextInvoice() {
   const el = document.getElementById('dealNextInvNum');
-  if (!el) return;
-  navigator.clipboard.writeText(el.textContent).then(() => showToast('Copied!', 'success'));
+  if (!el || !el.textContent) return;
+  const done = () => showToast(`Copied ${el.textContent}`, 'success');
+  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(el.textContent).then(done, () => showToast('Could not copy. The number is ' + el.textContent, 'error'));
+  else showToast('The next number is ' + el.textContent, 'info');
+}
+
+// Years added with + are remembered on this device, so the tab is still there next time
+const DEAL_YEARS_KEY = 'lpgp:dealYears';
+function dealExtraYears() {
+  try { return (JSON.parse(localStorage.getItem(DEAL_YEARS_KEY)) || []).map(String).filter(y => /^\d{4}$/.test(y)); } catch { return []; }
+}
+// The year tabs: every year a deal is filed under, any year added with +, and 2027
+function renderDealYears() {
+  const box = document.getElementById('dealYearFilters');
+  if (!box) return;
+  const years = new Set(['2027', ...dealExtraYears()]);
+  dealsData.forEach(d => { const y = dealYearOf(d); if (y) years.add(y); });
+  if (_dealYearFilter !== 'all') years.add(_dealYearFilter);
+  const tab = (yr, label) => `<button class="deal-q-btn${_dealYearFilter === yr ? ' active' : ''}" data-yr="${yr}" onclick="setDealYear(this,'${yr}')">${label}</button>`;
+  box.innerHTML = tab('all', 'All') + [...years].sort((a, b) => b.localeCompare(a)).map(y => tab(y, y)).join('') +
+    '<button class="deal-q-btn deal-q-add" onclick="addDealYear()" title="Add a year" aria-label="Add a year">+</button>';
 }
 
 function setDealYear(btn, yr) {
@@ -8061,53 +8444,162 @@ function setDealYear(btn, yr) {
   renderDealsTable();
 }
 
+// + turns into a small box to type the year in; Enter adds it, Esc leaves it
 function addDealYear() {
-  const yr = prompt('Enter year (e.g. 2028):');
-  if (!yr || !/^\d{4}$/.test(yr.trim())) return;
-  const container = document.getElementById('dealYearFilters');
-  const addBtn = container.querySelector('.deal-q-add');
-  const btn = document.createElement('button');
-  btn.className = 'deal-q-btn';
-  btn.dataset.yr = yr.trim();
-  btn.textContent = yr.trim();
-  btn.onclick = () => setDealYear(btn, yr.trim());
-  container.insertBefore(btn, addBtn);
+  const box = document.getElementById('dealYearFilters');
+  const add = box?.querySelector('.deal-q-add');
+  if (!add || box.querySelector('.deal-q-yearin')) return;
+  const input = document.createElement('input');
+  input.className = 'deal-q-yearin'; input.type = 'text'; input.inputMode = 'numeric'; input.maxLength = 4;
+  input.placeholder = 'Year'; input.setAttribute('aria-label', 'Year to add');
+  let done = false;
+  const finish = keep => {
+    if (done) return;
+    done = true;
+    const yr = input.value.trim();
+    if (keep && /^20\d{2}$/.test(yr)) {
+      try { localStorage.setItem(DEAL_YEARS_KEY, JSON.stringify([...new Set([...dealExtraYears(), yr])])); } catch { /* the tab still shows until the page is reloaded */ }
+      _dealYearFilter = yr;
+      renderDealYears();
+      renderDealsTable();
+      document.querySelector(`#dealYearFilters [data-yr="${yr}"]`)?.focus();
+      return;
+    }
+    if (keep && yr) showToast('Type the year as four digits, like 2028', 'error');
+    renderDealYears();
+    document.querySelector('#dealYearFilters .deal-q-add')?.focus();
+  };
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
+  });
+  input.addEventListener('blur', () => finish(!!input.value.trim()));
+  add.replaceWith(input);
+  input.focus();
 }
 
 function setDealQ(btn, q) {
   _dealQFilter = q;
-  document.querySelectorAll('[data-q]').forEach(b => b.classList.toggle('active', b.dataset.q === q));
+  document.querySelectorAll('#page-deals [data-q]').forEach(b => b.classList.toggle('active', b.dataset.q === q));
   renderDealsTable();
+}
+
+// The two month lists run from the first month any deal belongs to, to the last
+function renderDealMonths() {
+  const from = document.getElementById('dealRangeFrom'), to = document.getElementById('dealRangeTo');
+  if (!from || !to) return;
+  const keys = dealsData.map(dealMonthKey).filter(Boolean).concat([_dealRangeFrom, _dealRangeTo].filter(Boolean)).sort();
+  const months = [];
+  if (keys.length) {
+    let [y, m] = keys[0].split('-').map(Number);
+    const [ly, lm] = keys[keys.length - 1].split('-').map(Number);
+    for (let i = 0; i < 240 && (y < ly || (y === ly && m <= lm)); i++) {
+      months.push(`${y}-${String(m).padStart(2, '0')}`);
+      if (++m > 12) { m = 1; y++; }
+    }
+  }
+  const label = k => `${DEAL_MONTHS[+k.slice(5) - 1]} ${k.slice(0, 4)}`;
+  const fill = (sel, any, cur, list) => {
+    sel.innerHTML = `<option value="">${any}</option>` + list.map(k => `<option value="${k}"${k === cur ? ' selected' : ''}>${label(k)}</option>`).join('');
+    sel.classList.toggle('is-set', !!cur);
+  };
+  fill(from, 'From any month', _dealRangeFrom, months);
+  fill(to, 'any month', _dealRangeTo, [...months].reverse());
 }
 
 function setDealRange() {
   _dealRangeFrom = document.getElementById('dealRangeFrom')?.value || '';
   _dealRangeTo   = document.getElementById('dealRangeTo')?.value   || '';
+  // Chosen the wrong way round: read it as the same two months in order
+  if (_dealRangeFrom && _dealRangeTo && _dealRangeFrom > _dealRangeTo) [_dealRangeFrom, _dealRangeTo] = [_dealRangeTo, _dealRangeFrom];
   const active = _dealRangeFrom || _dealRangeTo;
   document.getElementById('dealRangeClear')?.classList.toggle('hidden', !active);
   // When a range is active, clear Q/year filters so they don't conflict
   if (active) {
     _dealQFilter = 'all';
     _dealYearFilter = 'all';
-    document.querySelectorAll('[data-q]').forEach(b => b.classList.toggle('active', b.dataset.q === 'all'));
-    document.querySelectorAll('[data-yr]').forEach(b => b.classList.toggle('active', b.dataset.yr === 'all'));
+    document.querySelectorAll('#page-deals [data-q]').forEach(b => b.classList.toggle('active', b.dataset.q === 'all'));
+    document.querySelectorAll('#page-deals [data-yr]').forEach(b => b.classList.toggle('active', b.dataset.yr === 'all'));
   }
+  renderDealMonths();
   renderDealsTable();
 }
 
 function clearDealRange() {
   _dealRangeFrom = ''; _dealRangeTo = '';
-  const from = document.getElementById('dealRangeFrom');
-  const to   = document.getElementById('dealRangeTo');
-  if (from) from.value = '';
-  if (to)   to.value   = '';
   document.getElementById('dealRangeClear')?.classList.add('hidden');
+  renderDealMonths();
   renderDealsTable();
+}
+
+// Back to every deal: the search, the rep, the event, the year, the quarter and the months
+function clearDealFilters() {
+  const search = document.getElementById('dealSearch'), by = document.getElementById('dealByFilter'), ev = document.getElementById('dealEventFilter');
+  if (search) search.value = '';
+  if (by) by.value = '';
+  if (ev) ev.value = '';
+  _dealEventFilter = ''; _dealQFilter = 'all'; _dealYearFilter = 'all'; _dealRangeFrom = ''; _dealRangeTo = '';
+  document.getElementById('dealRangeClear')?.classList.add('hidden');
+  document.querySelectorAll('#page-deals [data-q]').forEach(b => b.classList.toggle('active', b.dataset.q === 'all'));
+  renderDealYears();
+  renderDealMonths();
+  renderDealsTable();
+}
+
+// Under the figures: how many deals are listed and what narrowed them, with one way back
+function renderDealShown(filtered) {
+  const el = document.getElementById('dealShown');
+  if (!el) return;
+  const total = dealsData.length, n = filtered.length;
+  const search = (document.getElementById('dealSearch')?.value || '').trim();
+  const by = document.getElementById('dealByFilter')?.value || '';
+  const evSel = document.getElementById('dealEventFilter');
+  const evName = _dealEventFilter ? [...(evSel?.options || [])].find(o => o.value === String(_dealEventFilter))?.textContent || 'one event' : '';
+  const mLabel = k => `${DEAL_MONTHS[+k.slice(5) - 1]} ${k.slice(0, 4)}`;
+  const Q_WORDS = { Q1: 'Nov to Jan', Q2: 'Feb to Apr', Q3: 'May to Jul', Q4: 'Aug to Oct' };
+  const chips = [];
+  if (_dealRangeFrom || _dealRangeTo) chips.push(_dealRangeFrom && _dealRangeTo ? (_dealRangeFrom === _dealRangeTo ? mLabel(_dealRangeFrom) : `${mLabel(_dealRangeFrom)} to ${mLabel(_dealRangeTo)}`) : _dealRangeFrom ? `From ${mLabel(_dealRangeFrom)}` : `Up to ${mLabel(_dealRangeTo)}`);
+  if (_dealYearFilter !== 'all') chips.push(_dealYearFilter);
+  if (_dealQFilter !== 'all') chips.push(`${_dealQFilter} (${Q_WORDS[_dealQFilter]})`);
+  if (by) chips.push(`Rep ${by}`);
+  if (evName) chips.push(evName);
+  if (search) chips.push(`\u201c${search}\u201d`);
+  const count = !chips.length || n === total ? `${n} deal${n === 1 ? '' : 's'}` : `${n} of ${total} deal${total === 1 ? '' : 's'}`;
+  el.innerHTML = `<b>${count}</b>` + chips.map(c => `<span class="dl-chip">${esc(c)}</span>`).join('') +
+    (chips.length ? '<button type="button" class="dl-link" onclick="clearDealFilters()">Clear filters</button>' : '');
+  const all = document.getElementById('dealSelectAll');
+  if (all) {
+    const every = n > 0 && filtered.every(d => _selectedDealIds.has(d.id));
+    all.hidden = !n;
+    all.classList.toggle('is-on', every);
+    all.setAttribute('aria-pressed', every ? 'true' : 'false');
+    all.querySelector('span').textContent = every ? 'Clear selection' : 'Select all';
+  }
 }
 
 function setDealEvent(eventId) {
   _dealEventFilter = eventId;
   renderDealsTable();
+}
+
+// The month a deal belongs to as YYYY-MM: its business month ("26 - Sep"), or
+// failing that the month of its invoice. null when neither is known.
+function dealMonthKey(d) {
+  const raw = (d.deal_month || '').trim();
+  if (!raw) return d.invoice_date ? String(d.invoice_date).slice(0, 7) : null;
+  const m = raw.match(/^(\d{2})\s*[-–]\s*([A-Za-z]{3})/);
+  if (!m) return null;
+  const yr2 = parseInt(m[1], 10);
+  const mo = DEAL_MONTHS.findIndex(mn => mn.toLowerCase() === m[2].toLowerCase()) + 1;
+  return mo ? `${yr2 >= 50 ? 1900 + yr2 : 2000 + yr2}-${String(mo).padStart(2, '0')}` : null;
+}
+// The year tab a deal sits under: the year it is filed for, else its invoice's
+// year, else the year of its business month.
+function dealYearOf(d) {
+  if (d.fiscal_year) return String(d.fiscal_year);
+  if (d.invoice_date) return String(d.invoice_date).slice(0, 4);
+  const mk = dealMonthKey(d);
+  return mk ? mk.slice(0, 4) : null;
 }
 
 function dealPassesFilter(d) {
@@ -8123,27 +8615,9 @@ function dealPassesFilter(d) {
   }
   // Q1/Q2/Q3/Q4 and Year tabs → invoice_date (tax purposes)
   const invDateStr   = d.invoice_date ? String(d.invoice_date).slice(0, 10) : null;
-  const invYear      = invDateStr ? parseInt(invDateStr.slice(0, 4), 10) : null;
   const invMonthNum  = invDateStr ? parseInt(invDateStr.slice(5, 7), 10) : null;
   // Range filter → deal_month field (business month, independent of invoice date)
-  // deal_month stored as "YY - Mon" text; convert to YYYY-MM for comparison
-  const MONTHS_SHORT_F = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-  const dealMonthStr = (() => {
-    const raw = (d.deal_month || '').trim();
-    if (!raw) {
-      // fall back to invoice_date
-      if (!invDateStr) return null;
-      return invDateStr.slice(0, 7); // YYYY-MM
-    }
-    // parse "YY - Mon" → YYYY-MM
-    const m = raw.match(/^(\d{2})\s*[-–]\s*([A-Za-z]{3})/);
-    if (!m) return null;
-    const yr2 = parseInt(m[1], 10);
-    const fullYr = yr2 >= 0 && yr2 <= 99 ? (yr2 >= 50 ? 1900 + yr2 : 2000 + yr2) : yr2;
-    const mo = MONTHS_SHORT_F.findIndex(mn => mn.toLowerCase() === m[2].toLowerCase()) + 1;
-    if (!mo) return null;
-    return `${fullYr}-${String(mo).padStart(2,'0')}`;
-  })();
+  const dealMonthStr = dealMonthKey(d);
   if (_dealRangeFrom || _dealRangeTo) {
     if (!dealMonthStr) return false;
     if (_dealRangeFrom && dealMonthStr < _dealRangeFrom) return false;
@@ -8155,10 +8629,7 @@ function dealPassesFilter(d) {
     // year encoded in the business month ("26 - Sep"), so a deal entered with
     // neither an explicit year nor an invoice date still lands on a year tab
     // instead of only showing under All Years.
-    const dealYear = d.fiscal_year ? String(d.fiscal_year)
-                   : invYear       ? String(invYear)
-                   : dealMonthStr  ? dealMonthStr.slice(0, 4)
-                   : null;
+    const dealYear = dealYearOf(d);
     if (!dealYear || dealYear !== yr) return false;
   }
   if (q !== 'all') {
@@ -8192,8 +8663,16 @@ function renderDealsTable() {
 
   if (!filtered.length) {
     tbody.innerHTML = ''; tfoot.innerHTML = '';
+    window._dealCurrentFiltered = [];
+    // Nothing matches the filters is not the same as no deals at all
+    const narrowed = dealsData.length > 0;
+    empty.querySelector('.empty-title').textContent = narrowed ? 'No deals match' : 'No deals here yet';
+    empty.querySelector('.empty-hint').textContent = narrowed ? 'Nothing fits the search and filters above. Clear them to see every deal.' : 'Add a deal, or bring them in from a spreadsheet with Import CSV.';
+    empty.querySelector('[data-empty="add"]').hidden = narrowed;
+    empty.querySelector('[data-empty="clear"]').hidden = !narrowed;
     empty.classList.remove('hidden');
     renderDealTotals([], tfoot);
+    renderDealShown([]);
     return;
   }
   empty.classList.add('hidden');
@@ -8290,6 +8769,7 @@ function renderDealsTable() {
   // Totals for one event count only its share of split deals
   renderDealTotals(filtered.map(d => { const sh = dealEventShare(d); return sh ? { ...d, amount: sh.amount, paid_inc_vat: sh.paid_inc_vat, tax_vat: sh.tax_vat } : d; }), tfoot);
   renderDealsByInitials(filtered);
+  renderDealShown(filtered);
   updateDealSelectionUI();
 }
 
@@ -8687,20 +9167,27 @@ function renderDealTotals(filtered, tfoot) {
   window._dealTotalsFiltered = filtered;
 
   const paidCount = filtered.filter(d => (parseFloat(d.paid_inc_vat) || 0) > 0).length;
-  const card = (label, value, sub, extra = '', attrs = '') => `
-      <div class="deal-stat-card ${extra}" ${attrs}>
-        <div class="deal-stat-label">${label}</div>
-        <div class="deal-stat-value">${value}</div>
-        <div class="deal-stat-sub">${sub}</div>
-      </div>`;
+  const n = filtered.length;
+  const ICON = d => `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const cell = (cls, icon, label, value, sub, tag = 'div', attrs = '') => `
+      <${tag} class="dl-sum-cell ${cls}" ${attrs}>
+        <span class="dl-sum-k">${ICON(icon)}${label}</span>
+        <span class="dl-sum-v">${value}</span>
+        <span class="dl-sum-s">${sub}</span>
+      </${tag}>`;
+  const share = n ? Math.round((paidCount / n) * 100) : 0;
   document.getElementById('dealTotals').innerHTML = `
-    <div class="deal-stat-cards">
-      ${card('Deal value', `£${fmt(totalDeal)}`, `${filtered.length} deal${filtered.length === 1 ? '' : 's'}`)}
-      ${card('Paid inc VAT', `£${fmt(totalPaid)}`, `${paidCount} of ${filtered.length} deals have paid`)}
-      ${card(`Tax / VAT${_dealQFilter !== 'all' ? ` · ${_dealQFilter}` : ''}`, `£${fmt(totalTax)}`,
-             '<span class="deal-stat-link">By company ›</span>', 'ds--vat', 'onclick="openVatBreakdown()" title="VAT by company"')}
-      ${card('Remaining', `£${fmt(Math.max(0, remaining))}`, remaining > 0 ? 'Still to collect' : 'Nothing outstanding',
-             remaining > 0 ? 'ds--remaining' : 'ds--remaining is-clear')}
+    <div class="dl-sum">
+      ${cell('dl-sum--value', '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/>',
+             'Deal value', `£${fmt(totalDeal)}`, `${n} deal${n === 1 ? '' : 's'}`)}
+      ${cell('dl-sum--paid', '<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/>',
+             'Paid inc VAT', `£${fmt(totalPaid)}`,
+             `<span class="dl-meter" role="img" aria-label="${paidCount} of ${n} deals have paid"><i style="width:${share}%"></i></span><span>${paidCount} of ${n} deal${n === 1 ? ' has' : 's have'} paid</span>`)}
+      ${cell('dl-sum--vat', '<line x1="19" y1="5" x2="5" y2="19"/><circle cx="6.5" cy="6.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/>',
+             `Tax / VAT${_dealQFilter !== 'all' ? ` · ${_dealQFilter}` : ''}`, `£${fmt(totalTax)}`,
+             '<span class="deal-stat-link">By company ›</span>', 'button', 'type="button" onclick="openVatBreakdown()" title="See the VAT company by company"')}
+      ${cell(remaining > 0 ? 'dl-sum--left' : 'dl-sum--left is-clear', '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+             'Remaining', `£${fmt(Math.max(0, remaining))}`, remaining > 0 ? 'Still to collect' : 'Nothing outstanding')}
     </div>`;
 }
 
@@ -14997,7 +15484,7 @@ const QS_ICON = {
 const QS_WORDS = {
   dashboard: 'home overview', calendar: 'holiday leave days off time off bank holidays reminders', salary: 'pay payroll wages payslips',
   employees: 'staff people team', hotels: 'events rooms', deals: 'sponsorship sales invoices',
-  portfolio: 'events programme teams', expenses: 'costs receipts invoices', subscriptions: 'recurring software', spending: 'costs year budget',
+  portfolio: 'events programme teams', expenses: 'costs receipts invoices', subscriptions: 'recurring software', spending: 'costs year budget', vat: 'vat return hmrc quarter tax submission receipt',
   companies: 'filing deadlines companies house hmrc', admins: 'users sign in logins passwords', eventkit: 'packing kit', mydeals: 'sales',
   profile: 'my details', payslips: 'pay', directory: 'team people',
 };
@@ -15029,6 +15516,7 @@ function qsItems() {
     job('Add a deal', 'sponsorship sale', 'deals', () => openDealModal());
     job('Add a hotel event', 'rooms booking', 'hotels', () => openHotelModal());
     job('Add a subscription', 'recurring software', 'subscriptions', () => openSubModal());
+    job('Add a VAT return', 'vat hmrc quarter tax submission receipt', 'vat', () => vatChoose());
     // People: admins and managers open the person; anyone else in the office can book their time off
     const canOpen = ['admin', 'manager'].includes(role);
     (employees || []).forEach(e => items.push({

@@ -4,19 +4,26 @@ const express = require('express');
 const programme = require('./programme-2027');
 
 /**
- * The confirmed programme, reconciled against what the tracker already holds.
+ * The 2027 calendar that came with the app, set beside the events list.
  *
- *   GET  /api/programme/2027        every canonical event with its status:
- *                                   linked (row carries the programme key),
- *                                   suggested (an existing 2027 row looks like
- *                                   it -- a person decides), or missing.
+ * The events list (portfolio_events) is the one set of events and dates. The
+ * calendar only helps fill it: it offers its events that are not in the list
+ * yet, and asks before treating an event already there as one of its own.
+ * Once an event is in the list, its name and date are whatever the list
+ * says; the calendar never changes them again.
+ *
+ *   GET  /api/programme/2027        every calendar event with where it stands:
+ *                                   linked (in the list, carrying the
+ *                                   calendar's key), suggested (an event in
+ *                                   the list looks like it; a person decides)
+ *                                   or missing (not in the list).
  *   POST /api/programme/2027/apply  the person's decisions, one per event:
- *                                   { key, action: 'rename' | 'create' | 'merge' | 'skip', row_id? }
+ *                                   { key, action: 'create' | 'rename' | 'merge' | 'skip' | 'leave', row_id? }
  *
  * Nothing is ever renamed without a decision in the request body. A rename
- * keeps the row's id, so every deal allocated to it stays allocated; that is
- * the whole reason this is a reconcile and not a reload. Re-running with the
- * same decisions is a no-op: a row that already carries the key is left alone.
+ * keeps the row's id, so every deal allocated to it stays allocated.
+ * Re-running with the same decisions is a no-op: a row that already carries
+ * the key is left alone.
  *
  * A merge is for the other way round: the event already has its linked row
  * and an older shorthand row ("OPS Miami") still sits beside it with deals
@@ -24,7 +31,50 @@ const programme = require('./programme-2027');
  * the old row goes. Money never sits nowhere: each step leaves every
  * allocation on one row or the other, and a step that finds nothing to do
  * is a no-op, so a merge that failed half way can simply be applied again.
+ *
+ * "Leave it out" (skip) and "a different event" (leave, or a create beside a
+ * row that looked like it) are remembered, so the panel asks about an event
+ * once and takes no for an answer.
  */
+
+// What a person has already said: the calendar entries to leave out of the
+// list, and the rows in the list that are events of their own, not a match
+// for anything on the calendar.
+const CHOICES_KEY = 'programme_2027_choices';
+const CALENDAR_KEYS = new Set(programme.EVENTS.map((e) => e.key));
+async function loadChoices(q) {
+  let saved = {};
+  try {
+    const { rows } = await q(`SELECT value FROM app_settings WHERE key = ?`, [CHOICES_KEY]);
+    saved = rows.length ? JSON.parse(rows[0].value || '{}') : {};
+  } catch { saved = {}; }
+  const list = (v) => (Array.isArray(v) ? v.map(String) : []);
+  return {
+    leftOut: new Set(list(saved && saved.left_out).filter((k) => CALENDAR_KEYS.has(k))),
+    ownRows: new Set(list(saved && saved.own_rows).map(Number).filter(Number.isInteger)),
+  };
+}
+async function saveChoices(q, c) {
+  await q(
+    `INSERT INTO app_settings (key, value) VALUES (?, ?)
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+    [CHOICES_KEY, JSON.stringify({ left_out: [...c.leftOut].sort(), own_rows: [...c.ownRows].sort((a, b) => a - b) })]);
+}
+
+/**
+ * An event from the calendar was deleted from the list on purpose: remember
+ * to leave it out, so it is not offered again as "not in your list yet".
+ */
+async function leaveOutProgrammeEntry(q, programmeKey) {
+  const key = String(programmeKey || '').replace(`${programme.PROGRAMME_YEAR}:`, '');
+  if (!CALENDAR_KEYS.has(key)) return false;
+  const choices = await loadChoices(q);
+  if (choices.leftOut.has(key)) return false;
+  choices.leftOut.add(key);
+  await saveChoices(q, choices);
+  return true;
+}
+
 function createProgrammeRouter({ q, requireAuth, requireAdminOrManager }) {
   const router = express.Router();
   router.use(express.json({ limit: '1mb' }));
@@ -52,18 +102,6 @@ function createProgrammeRouter({ q, requireAuth, requireAdminOrManager }) {
     return { date: target.date, tbc: target.tbc };
   }
 
-  // A linked row against the current calendar: the name and date it should carry,
-  // and whether it differs. A row that already holds a real day inside a month the
-  // calendar only calls TBC keeps that day (see keptDate).
-  function staleness(canon, row) {
-    const want = keptDate({ date: canon.date, tbc: canon.tbc }, row);
-    const have = { date: isoDate(row.event_date), tbc: row.date_tbc || '' };
-    const changes = {};
-    if ((row.name || '') !== canon.name) changes.name = { from: row.name || '', to: canon.name };
-    if (have.date !== want.date || have.tbc !== (want.tbc || '')) changes.date = { from: have, to: { date: want.date, tbc: want.tbc || '' } };
-    return Object.keys(changes).length ? changes : null;
-  }
-
   async function loadRows() {
     const { rows } = await q(`
       SELECT pe.id, pe.name, to_char(pe.event_date, 'YYYY-MM-DD') AS event_date, pe.location, pe.notes, pe.producer,
@@ -79,8 +117,14 @@ function createProgrammeRouter({ q, requireAuth, requireAdminOrManager }) {
   router.get('/2027', ...guards, async (_req, res) => {
     try {
       const rows = await loadRows();
-      const items = programme.reconcile(rows).map((it) => (
-        it.status === 'linked' ? { ...it, out_of_date: staleness(it, it.row) } : it));
+      const choices = await loadChoices(q);
+      const items = programme.reconcile(rows, choices.ownRows).map((it) => {
+        if (it.status === 'linked') return it;
+        // `takes`: the date the matched row would carry if a person says "same event"
+        const takes = it.suggestion ? keptDate({ date: it.date, tbc: it.tbc }, it.suggestion) : null;
+        return { ...it, left_out: choices.leftOut.has(it.key), ...(takes ? { takes: { date: takes.date, tbc: takes.tbc || '' } } : {}) };
+      });
+      const open = items.filter((i) => i.status !== 'linked' && !i.left_out);
       res.json({
         year: programme.PROGRAMME_YEAR,
         producers: programme.PRODUCERS,
@@ -88,10 +132,10 @@ function createProgrammeRouter({ q, requireAuth, requireAdminOrManager }) {
         not_running: programme.NOT_RUNNING,
         counts: {
           linked: items.filter((i) => i.status === 'linked').length,
-          suggested: items.filter((i) => i.status === 'suggested').length,
-          missing: items.filter((i) => i.status === 'missing').length,
+          suggested: open.filter((i) => i.status === 'suggested').length,
+          missing: open.filter((i) => i.status === 'missing').length,
           duplicates: items.filter((i) => i.status === 'linked' && i.duplicate).length,
-          out_of_date: items.filter((i) => i.out_of_date).length,
+          left_out: items.filter((i) => i.left_out).length,
         },
         items,
       });
@@ -109,12 +153,27 @@ function createProgrammeRouter({ q, requireAuth, requireAdminOrManager }) {
     try {
       const existing = await loadRows();
       const linked = new Set(existing.filter((r) => r.programme_key).map((r) => r.programme_key));
+      // Remembered as each decision lands, so a failure further down loses nothing
+      const choices = await loadChoices(q);
+      const remember = async (set, value, on = true) => {
+        if (set.has(value) === on) return;
+        if (on) set.add(value); else set.delete(value);
+        await saveChoices(q, choices);
+      };
 
       for (const d of decisions) {
         const canon = byKey.get(d && d.key);
         if (!canon) { results.push({ key: d && d.key, outcome: 'unknown-key' }); continue; }
         const pkey = programme.programmeKey(canon);
-        // A merge is the one action that wants the event already linked.
+        // "A different event": the older row beside a linked event stays as it is, and is not asked about again.
+        if (d.action === 'leave') {
+          const rowId = Number.parseInt(d.row_id, 10);
+          if (!Number.isInteger(rowId)) { results.push({ key: canon.key, outcome: 'row-not-found' }); continue; }
+          await remember(choices.ownRows, rowId);
+          results.push({ key: canon.key, outcome: 'left', id: rowId });
+          continue;
+        }
+        // A merge is the one other action that wants the event already linked.
         if (linked.has(pkey) && d.action !== 'merge') { results.push({ key: canon.key, outcome: 'already-linked' }); continue; }
 
         const fields = [
@@ -154,6 +213,7 @@ function createProgrammeRouter({ q, requireAuth, requireAdminOrManager }) {
           );
           if (!rows.length) { results.push({ key: canon.key, outcome: 'row-changed-underneath', id: rowId }); continue; }
           linked.add(pkey);
+          await remember(choices.leftOut, canon.key, false);
           results.push({ key: canon.key, outcome: 'renamed', id: rows[0].id, deals_kept: row.deal_count });
         } else if (d.action === 'create') {
           const { rows } = await q(
@@ -162,6 +222,10 @@ function createProgrammeRouter({ q, requireAuth, requireAdminOrManager }) {
             [...fields, req.admin ? req.admin.id : null]
           );
           linked.add(pkey);
+          await remember(choices.leftOut, canon.key, false);
+          // Added as new although a row in the list looked like it: that row is an event of its own
+          const notRow = Number.parseInt(d.not_row, 10);
+          if (Number.isInteger(notRow)) await remember(choices.ownRows, notRow);
           results.push({ key: canon.key, outcome: 'created', id: rows[0] && rows[0].id });
         } else if (d.action === 'merge') {
           const rowId = Number.parseInt(d.row_id, 10);
@@ -222,6 +286,8 @@ function createProgrammeRouter({ q, requireAuth, requireAdminOrManager }) {
           if (!rows.length) { results.push({ key: canon.key, outcome: 'row-changed-underneath', id: rowId, deals_moved: joined.length + moved.length }); continue; }
           results.push({ key: canon.key, outcome: 'merged', id: into.id, from_id: rowId, from_name: row.name, deals_moved: joined.length + moved.length });
         } else {
+          // Left out of the list, and remembered so it is not offered again
+          await remember(choices.leftOut, canon.key);
           results.push({ key: canon.key, outcome: 'skipped' });
         }
       }
@@ -233,48 +299,7 @@ function createProgrammeRouter({ q, requireAuth, requireAdminOrManager }) {
     }
   });
 
-  // Undo a link. Clears programme_key only: the name, date, producer and every
-  // allocation stay exactly as they are, and the row goes back to being a
-  // candidate the panel can suggest again.
-  router.post('/2027/unlink', ...guards, async (req, res) => {
-    const rowId = Number.parseInt(req.body && req.body.row_id, 10);
-    if (!Number.isInteger(rowId)) return res.status(400).json({ error: 'row_id is required' });
-    try {
-      const { rows } = await q(
-        `UPDATE portfolio_events SET programme_key = NULL WHERE id = ? AND programme_key IS NOT NULL RETURNING id`,
-        [rowId]
-      );
-      if (!rows.length) return res.status(404).json({ error: 'That row is not linked to the programme' });
-      res.json({ ok: true, id: rows[0].id });
-    } catch (e) {
-      res.status(500).json({ error: e.message });
-    }
-  });
-
-  // Bring linked events in line with the current calendar: their name and date only.
-  // Producer, location, notes and every deal allocation are left exactly as they are.
-  router.post('/2027/sync', ...guards, async (_req, res) => {
-    try {
-      const rows = await loadRows();
-      const updated = [];
-      for (const it of programme.reconcile(rows)) {
-        if (it.status !== 'linked') continue;
-        const changes = staleness(it, it.row);
-        if (!changes) continue;
-        const want = keptDate({ date: it.date, tbc: it.tbc }, it.row);
-        const { rows: done } = await q(
-          `UPDATE portfolio_events SET name = ?, event_date = ?, date_tbc = ?
-           WHERE id = ? AND programme_key = ? RETURNING id`,
-          [it.name, want.date, want.tbc || '', it.row.id, it.programme_key]);
-        if (done.length) updated.push({ key: it.key, id: it.row.id, changes });
-      }
-      res.json({ ok: true, updated });
-    } catch (e) {
-      res.status(500).json({ error: e.message });
-    }
-  });
-
   return router;
 }
 
-module.exports = { createProgrammeRouter };
+module.exports = { createProgrammeRouter, leaveOutProgrammeEntry };
