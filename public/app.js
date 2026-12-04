@@ -392,13 +392,13 @@ async function loadSpendingPage() {
   const max = Math.max(1, ...rows.map(r => r.amount));
 
   const row = r => (r.id && r.id === _spendEditId) ? `
-    <div class="sp-row sp-row--edit">
+    <div class="stf-row sp-row--edit">
       <input class="form-control" id="spEditName" value="${esc(r.name)}" maxlength="120" aria-label="Cost name">
       <input class="form-control" id="spEditAmount" type="number" min="0" step="0.01" value="${r.amount}" aria-label="Amount a year (£)">
       <input class="form-control" id="spEditNotes" value="${esc(r.note || '')}" maxlength="300" placeholder="Note (optional)" aria-label="Note">
       <span class="sp-row-btns"><button class="btn btn-ghost btn-sm" onclick="spEdit(null)">Cancel</button><button class="btn btn-primary btn-sm" onclick="spSave(${r.id})">Save</button></span>
     </div>` : `
-    <div class="sp-row">
+    <div class="stf-row">
       <div class="sp-row-top">
         <span class="sp-name">${esc(r.name)}${r.auto ? '<span class="sp-auto">from the tracker</span>' : ''}${r.note ? `<small>${esc(r.note)}</small>` : ''}</span>
         <span class="sp-amt">${poundsWhole(r.amount)}</span>
@@ -9573,6 +9573,7 @@ async function checkUserRole() {
 
 async function initEmployeePortal(user) {
   window.currentUser = user;
+  document.body.classList.add('is-staff');
 
   initSidebarCollapse();
 
@@ -9591,14 +9592,14 @@ async function initEmployeePortal(user) {
   document.querySelectorAll('.nav-item').forEach(el => {
     if (!EMP_PAGES.includes(el.dataset.page)) el.style.display = 'none';
   });
-  document.querySelectorAll('.bottom-nav-item').forEach(el => {
-    if (!EMP_PAGES.includes(el.dataset.page)) el.style.display = 'none';
-  });
   const addEmpBtn = document.getElementById('addEmpBtn');
   if (addEmpBtn) addEmpBtn.style.display = 'none';
 
   document.title = 'LPGP – My Portal';
-  mdCheckAccess();
+  // The tabs along the bottom of a phone, and the bell. "Deals" joins the tabs once we know they sell.
+  _sp.allowed = EMP_PAGES;
+  spShell();
+  mdCheckAccess().then(spBuildNav);
 
   // Override navigate
   window.navigate = function(page) {
@@ -9608,12 +9609,12 @@ async function initEmployeePortal(user) {
     const pageEl = document.getElementById('page-' + page);
     if (pageEl) pageEl.classList.add('active');
     document.querySelectorAll('[data-page="' + page + '"]').forEach(n => n.classList.add('active'));
-    const empTitles = { dashboard: 'Dashboard', calendar: 'Calendar', portfolio: 'Portfolio', mydeals: 'My deals', profile: 'My profile', payslips: 'Payslips', directory: 'Team' };
-    const empSubs = { calendar: 'Your days off and the team\u2019s', portfolio: 'The events you are working on', mydeals: 'Deals you have brought in', profile: 'Your details and pay', payslips: 'Your payslips, month by month', directory: 'Everyone on the team' };
+    const empTitles = { dashboard: 'Home', calendar: 'Calendar', portfolio: 'Portfolio', mydeals: 'My deals', profile: 'My profile', payslips: 'Payslips', directory: 'Team' };
+    const empSubs = { calendar: 'Your days off and the team\u2019s', portfolio: 'The events you are working on', mydeals: 'Deals you have brought in', profile: 'Your details and your sign-in', payslips: 'Your payslips, month by month', directory: 'Everyone on the team' };
     const titleEl = document.getElementById('pageTitle');
-    if (titleEl) titleEl.textContent = empTitles[page] || page;
+    if (titleEl) titleEl.textContent = page === 'dashboard' ? spGreeting(user) : empTitles[page] || page;
     const subEl = document.getElementById('pageSub');
-    if (subEl) subEl.textContent = empSubs[page] || '';
+    if (subEl) subEl.textContent = page === 'dashboard' ? new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }) : empSubs[page] || '';
     if (page === 'dashboard')  loadEmployeeDashboard(user);
     if (page === 'calendar')   loadEmployeeCalendar();
     if (page === 'portfolio')  loadEmployeePortfolio();
@@ -9621,13 +9622,11 @@ async function initEmployeePortal(user) {
     if (page === 'profile')    loadEmployeeProfile();
     if (page === 'payslips')   loadEmployeePayslips();
     if (page === 'directory')  loadEmployeeDirectory();
+    spAfterNavigate(page);
   };
 
   // Attach click handlers since admin init was skipped
   document.querySelectorAll('.nav-item').forEach(el => {
-    el.addEventListener('click', () => window.navigate(el.dataset.page));
-  });
-  document.querySelectorAll('.bottom-nav-item').forEach(el => {
     el.addEventListener('click', () => window.navigate(el.dataset.page));
   });
 
@@ -9647,373 +9646,356 @@ async function initEmployeePortal(user) {
   window.navigate('dashboard');
 }
 
+// ─── STAFF PORTAL: the frame around every screen ────────────────────────────
+// Staff mostly open the portal on their phones, where it is installed like an app. So on a
+// phone it works like one: tabs along the bottom (never more than five, so they cannot wrap
+// onto a second line), a "More" sheet for everything else, and a bell at the top. On a
+// computer the menu down the side stays, with the same bell.
+const SP_SVG = d => '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>';
+const SP_ICON = {
+  dashboard: SP_SVG('<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M10 21v-6h4v6"/>'),
+  calendar: SP_SVG('<rect x="3" y="4.5" width="18" height="16.5" rx="2"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/>'),
+  payslips: SP_SVG('<path d="M6 2.5h9l4 4v15H6z"/><path d="M14.5 2.5V7H19M9 12h6M9 16h6"/>'),
+  mydeals: SP_SVG('<path d="m3 17 6-6 4 4 8-8"/><path d="M15 7h6v6"/>'),
+  directory: SP_SVG('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20.5c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><path d="M16 4.8a3.5 3.5 0 0 1 0 6.4M18.5 15.6c1.7.8 2.7 2.4 3 4.9"/>'),
+  profile: SP_SVG('<circle cx="12" cy="8" r="4"/><path d="M4 21c.8-4.2 4-6.5 8-6.5s7.2 2.3 8 6.5"/>'),
+  more: SP_SVG('<path d="M4 6.5h16M4 12h16M4 17.5h16"/>'),
+  bell: SP_SVG('<path d="M6 9.5a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15.5 6 9.5z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/>'),
+  moon: SP_SVG('<path d="M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a7 7 0 0 0 11 11z"/>'),
+  sun: SP_SVG('<circle cx="12" cy="12" r="4"/><path d="M12 2.5V5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3 7 7M17 17l1.7 1.7M5.3 18.7 7 17M17 7l1.7-1.7"/>'),
+  out: SP_SVG('<path d="M9.5 21h-4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9.5"/>'),
+  install: SP_SVG('<path d="M12 3v12M7.5 10.5 12 15l4.5-4.5"/><path d="M4.5 17.5v2A1.5 1.5 0 0 0 6 21h12a1.5 1.5 0 0 0 1.5-1.5v-2"/>'),
+  chev: SP_SVG('<path d="m9 5 7 7-7 7"/>'),
+  x: SP_SVG('<path d="M6 6l12 12M18 6 6 18"/>'),
+  mail: SP_SVG('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3.5 7.5 8.5 6 8.5-6"/>'),
+  phone: SP_SVG('<path d="M5.5 3.5H9l1.5 4.5-2 1.5a12 12 0 0 0 5 5l1.5-2 4.5 1.5v3.5a2 2 0 0 1-2.2 2A16.5 16.5 0 0 1 3.5 5.7a2 2 0 0 1 2-2.2z"/>'),
+  check: SP_SVG('<path d="m5 12.5 4.5 4.5L19 7.5"/>'),
+  plus: SP_SVG('<path d="M12 5v14M5 12h14"/>'),
+  download: SP_SVG('<path d="M12 4v11M7.5 11 12 15.5 16.5 11M5 20h14"/>'),
+  search: SP_SVG('<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>'),
+};
+const SP_NAME = { dashboard: 'Home', calendar: 'Calendar', mydeals: 'Deals', payslips: 'Payslips', directory: 'Team', profile: 'Profile' };
+const SP_ORDER = ['dashboard', 'calendar', 'mydeals', 'payslips', 'directory', 'profile'];
+const SP_TABS = 4;   // pages in the bar; "More" is always the fifth
+const _sp = { allowed: [], notifs: [], unread: 0 };
+
+// What this person can open, in the order of the tabs. Deals is for people who sell.
+function spPages() {
+  const sells = _md.canAdd || (_md.deals || []).length > 0;
+  return SP_ORDER.filter(p => _sp.allowed.includes(p) && (p !== 'mydeals' || sells));
+}
+const spCurrentPage = () => (document.querySelector('.page.active') || { id: 'page-dashboard' }).id.replace('page-', '');
+
+function spBuildNav() {
+  const nav = document.getElementById('bottomNav');
+  if (!nav) return;
+  const bar = spPages().slice(0, SP_TABS), cur = spCurrentPage();
+  nav.classList.add('stf-tabs');
+  nav.setAttribute('aria-label', 'Main');
+  nav.innerHTML = bar.map(p =>
+    `<button type="button" class="bottom-nav-item stf-tab${p === cur ? ' active' : ''}" data-page="${p}" onclick="navigate('${p}')"${p === cur ? ' aria-current="page"' : ''}>${SP_ICON[p]}<span class="bottom-nav-label">${SP_NAME[p]}</span></button>`).join('') +
+    `<button type="button" class="bottom-nav-item stf-tab${bar.includes(cur) ? '' : ' active'}" id="spMoreTab" onclick="spOpenMore()" aria-haspopup="dialog">${SP_ICON.more}<span class="bottom-nav-label">More</span></button>`;
+}
+
+// After every change of page: the right tab is lit, any sheet is put away, and the new page starts at its top
+function spAfterNavigate(page) {
+  const bar = spPages().slice(0, SP_TABS);
+  document.querySelectorAll('#bottomNav .stf-tab[data-page]').forEach(b => { if (b.dataset.page === page) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+  document.getElementById('spMoreTab')?.classList.toggle('active', !bar.includes(page));
+  document.body.dataset.stfPage = page;
+  spCloseSheet();
+  if (window.scrollY > 0) window.scrollTo(0, 0);
+  document.querySelector('.main')?.scrollTo?.(0, 0);
+}
+
+function spShell() {
+  document.body.classList.add('is-staff');
+  spBuildNav();
+  const right = document.querySelector('.topbar-right');
+  if (right && !document.getElementById('spBell')) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.id = 'spBell'; b.className = 'stf-bell';
+    b.setAttribute('aria-label', 'Notifications');
+    b.innerHTML = SP_ICON.bell + '<span class="stf-bell-count hidden" id="spBellCount"></span>';
+    b.onclick = () => spOpenNotifs();
+    right.appendChild(b);
+  }
+  const bar = document.querySelector('.topbar');
+  if (bar && !bar.querySelector('.stf-brand')) bar.insertAdjacentHTML('afterbegin', '<span class="stf-brand" aria-hidden="true"><img src="logo-mark.png" alt=""></span>');
+  const home = document.querySelector('.sidebar-nav .nav-item[data-page="dashboard"] .nav-label');
+  if (home) home.textContent = 'Home';
+  const crumb = document.querySelector('.topbar-breadcrumb');
+  if (crumb) crumb.textContent = 'My portal';
+}
+
 async function loadEmpNotifications() {
-  const res = await fetch('/api/employee/notifications');
-  if (!res.ok) return;
-  const notifs = await res.json();
-  const unread = notifs.filter(n => !n.is_read).length;
-
-  // Badge button above Sign Out in sidebar-footer
-  let badge = document.getElementById('empNotifBadge');
-  if (!badge) {
-    badge = document.createElement('button');
-    badge.id = 'empNotifBadge';
-    badge.className = 'btn btn-ghost btn-sm';
-    badge.style.cssText = 'width:100%;justify-content:center;margin-bottom:6px;gap:6px';
-    const logoutBtn = document.getElementById('logoutBtn');
-    if (logoutBtn) logoutBtn.parentNode.insertBefore(badge, logoutBtn);
-  }
-  badge.onclick = () => openEmpNotificationsModal(notifs);
-  const bellSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>';
-  if (unread > 0) {
-    badge.innerHTML = bellSvg + ' Notifications <span style="background:var(--negative);color:#fff;font:700 9px/1 var(--font-mono);padding:2px 5px;border-radius:3px;margin-left:2px">' + unread + '</span>';
-    badge.style.borderColor = 'var(--negative)';
-    badge.style.color = 'var(--text)';
-  } else {
-    badge.innerHTML = bellSvg + ' Notifications';
-    badge.style.borderColor = '';
-    badge.style.color = '';
-  }
+  const res = await fetch('/api/employee/notifications').catch(() => null);
+  if (!res || !res.ok) return;
+  _sp.notifs = await res.json();
+  _sp.unread = _sp.notifs.filter(n => !n.is_read).length;
+  const count = document.getElementById('spBellCount'), bell = document.getElementById('spBell');
+  if (count) { count.textContent = _sp.unread > 9 ? '9+' : String(_sp.unread); count.classList.toggle('hidden', !_sp.unread); }
+  if (bell) bell.setAttribute('aria-label', _sp.unread ? `Notifications, ${_sp.unread} new` : 'Notifications');
 }
 
-function openEmpNotificationsModal(notifs) {
-  fetch('/api/employee/notifications/read-all', { method: 'PUT' });
-  setTimeout(loadEmpNotifications, 500);
-
-  const existing = document.getElementById('empNotifModal');
-  if (existing) existing.remove();
-
-  const TYPE_COLOR = { approved: 'var(--positive)', declined: 'var(--negative)', info: 'var(--primary)', warning: 'var(--warning)' };
-  const TYPE_ICON  = { approved: '✓', declined: '✕', info: 'ℹ', warning: '!' };
-  const rows = notifs.length
-    ? notifs.map(n => {
-        const d = new Date(n.created_at).toLocaleDateString('en-GB', {day:'2-digit', month:'short', year:'numeric'});
-        const color = TYPE_COLOR[n.type] || 'var(--muted)';
-        const icon  = TYPE_ICON[n.type]  || 'ℹ';
-        const unreadDot = !n.is_read ? '<span style="width:6px;height:6px;border-radius:4px;background:var(--negative);display:inline-block;margin-right:6px;flex-shrink:0;margin-top:2px"></span>' : '';
-        return '<div style="display:flex;gap:10px;padding:14px 0;border-bottom:1px solid var(--border)">' +
-          unreadDot +
-          '<div style="flex:1">' +
-            '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">' +
-              '<span style="font:700 11px/1 var(--font-mono);color:' + color + '">' + icon + ' ' + n.type + '</span>' +
-              '<span style="font:500 10px/1 var(--font-mono);color:var(--muted)">' + d + '</span>' +
-            '</div>' +
-            '<div style="font:500 13px/1.5 var(--font-sans);color:var(--text)">' + esc(n.message) + '</div>' +
-          '</div>' +
-        '</div>';
-      }).join('')
-    : '<div style="color:var(--muted);font-size:0.85rem;padding:24px 0;text-align:center">No notifications yet</div>';
-
-  const modal = document.createElement('div');
-  modal.id = 'empNotifModal';
-  // .open is what makes an overlay visible; without it the click looked dead
-  modal.className = 'modal-overlay open';
-  modal.innerHTML =
-    '<div class="modal" style="max-width:440px">' +
-      '<div class="modal-header"><span class="modal-title">Notifications</span>' +
-        '<button class="modal-close" onclick="document.getElementById(\'empNotifModal\').remove()">×</button></div>' +
-      '<div style="padding:0 20px 4px;max-height:440px;overflow-y:auto">' + rows + '</div>' +
-      '<div style="padding:14px 20px;border-top:1px solid var(--border)">' +
-        '<button class="btn btn-ghost btn-sm" style="width:100%" onclick="document.getElementById(\'empNotifModal\').remove()">Close</button>' +
-      '</div>' +
-    '</div>';
-  modal.addEventListener('click', e => { if (e.target === modal) modal.remove(); });
-  document.body.appendChild(modal);
+// A sheet: it slides up from the bottom of a phone, and is a box in the middle of a computer screen
+function spSheet(name, title, body) {
+  spCloseSheet();
+  const ov = document.createElement('div');
+  ov.id = 'spSheet'; ov.className = 'stf-sheet-overlay'; ov.dataset.sheet = name;
+  ov.innerHTML = `<div class="stf-sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}" tabindex="-1">
+    <div class="stf-sheet-grip" aria-hidden="true"></div>
+    <div class="stf-sheet-head"><h2>${esc(title)}</h2><button type="button" class="stf-sheet-x" aria-label="Close" onclick="spCloseSheet()">${SP_ICON.x}</button></div>
+    <div class="stf-sheet-body">${body}</div>
+  </div>`;
+  ov.addEventListener('click', e => { if (e.target === ov) spCloseSheet(); });
+  document.body.appendChild(ov);
+  document.body.classList.add('stf-sheet-open');
+  ov.querySelector('.stf-sheet').focus({ preventScroll: true });
 }
+function spCloseSheet() {
+  document.getElementById('spSheet')?.remove();
+  document.body.classList.remove('stf-sheet-open');
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.getElementById('spSheet')) spCloseSheet(); });
+
+function spOpenMore() {
+  const u = window.currentUser || {}, rest = spPages().slice(SP_TABS), cur = spCurrentPage();
+  const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+  const canInstall = !document.getElementById('installAppBtn')?.classList.contains('hidden');
+  const row = (icon, label, action, extra = '', cls = '') =>
+    `<button type="button" class="stf-row${cls ? ' ' + cls : ''}" onclick="${action}"><span class="stf-row-ico">${icon}</span><span class="stf-row-label">${label}</span>${extra}</button>`;
+  const chev = `<span class="stf-row-chev">${SP_ICON.chev}</span>`;
+  spSheet('more', 'More',
+    `<div class="stf-me"><span class="stf-avatar">${esc(empInitials(u.name))}</span><div><b>${esc(u.name || '')}</b><small>${esc(u.email || '')}</small></div></div>
+    <div class="stf-rows">` +
+      rest.map(p => row(SP_ICON[p], p === 'profile' ? 'My profile' : SP_NAME[p], `navigate('${p}')`, chev, p === cur ? 'is-current' : '')).join('') +
+      row(SP_ICON.bell, 'Notifications', 'spOpenNotifs()', (_sp.unread ? `<span class="stf-row-count">${_sp.unread}</span>` : '') + chev) +
+      row(dark ? SP_ICON.sun : SP_ICON.moon, dark ? 'Switch to light' : 'Switch to dark', 'toggleTheme();spOpenMore()') +
+      (canInstall ? row(SP_ICON.install, 'Install the app', 'spCloseSheet();installApp()') : '') +
+    `</div>
+    <div class="stf-rows">${row(SP_ICON.out, 'Sign out', 'spSignOut()', '', 'is-out')}</div>`);
+}
+
+async function spSignOut() {
+  await fetch('/api/logout', { method: 'POST' }).catch(() => null);
+  window.location.href = '/login.html';
+}
+
+function spOpenNotifs() {
+  const list = _sp.notifs || [];
+  const WORD = { approved: 'Approved', declined: 'Declined', info: 'For you', warning: 'Please read' };
+  const rows = list.map(n => {
+    const kind = WORD[n.type] ? n.type : 'info';
+    return `<li class="stf-note is-${kind}${n.is_read ? '' : ' is-new'}">
+      <span class="stf-note-mark" aria-hidden="true"></span>
+      <div><div class="stf-note-top"><b>${WORD[kind]}</b><time>${esc(fmtDateShort(n.created_at))}</time></div><p>${esc(n.message)}</p></div>
+    </li>`;
+  }).join('');
+  spSheet('notifs', 'Notifications', rows ? `<ul class="stf-notes">${rows}</ul>`
+    : '<div class="stf-empty"><b>Nothing new</b><span>When a request is approved or a payslip arrives, you will see it here.</span></div>');
+  if (_sp.unread) fetch('/api/employee/notifications/read-all', { method: 'PUT' }).then(loadEmpNotifications).catch(() => null);
+}
+
+// "Request time off" from anywhere in the portal, without having to open the calendar first
+function spRequestTimeOff() {
+  empEnsureRequestModal();
+  openEmpDayOffModal();
+}
+
+// ─── STAFF PORTAL: Home ──────────────────────────────────────────────────────
+// What someone wants to know when they open the portal: how much time off is left (and a
+// button to ask for some), what is coming up, the latest payslip, their own reminders, and
+// how their pay for the year stands.
+const spISO = d => d.toLocaleDateString('en-CA');
+// Colleagues' days off as one line for each stretch away (a weekend in the middle is the same stretch)
+function spAwayItems(dayOffs, from, until) {
+  const away = {}, out = [];
+  (dayOffs || []).forEach(r => { const d = String(r.date).slice(0, 10); if (d >= from && d <= until) (away[r.employee_name] = away[r.employee_name] || []).push(d); });
+  Object.entries(away).forEach(([name, dates]) => {
+    const days = [...new Set(dates)].sort();
+    let start = days[0], end = days[0];
+    const add = () => out.push({ date: start, title: name, sub: start === end ? 'Away for the day' : 'Away until ' + empShort(end), cls: 'is-team' });
+    days.slice(1).forEach(d => { if ((new Date(d) - new Date(end)) / 864e5 <= 3) end = d; else { add(); start = end = d; } });
+    add();
+  });
+  return out;
+}
+function spGreeting(user) {
+  const first = String((user || window.currentUser || {}).name || '').trim().split(/\s+/)[0];
+  const hour = new Date().getHours(), hello = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+  return first ? hello + ', ' + first : hello;
+}
+const spDays = n => (Number.isInteger(n) ? String(n) : n.toFixed(1));
+const spDateTile = iso => {
+  const d = new Date(String(iso).slice(0, 10) + 'T12:00:00');
+  return `<span class="stf-date"><b>${d.getDate()}</b><i>${d.toLocaleDateString('en-GB', { month: 'short' })}</i></span>`;
+};
 
 async function loadEmployeeDashboard(user) {
   const el = document.getElementById('dashStats');
   if (!el) return;
-  el.innerHTML = '<div class="skeleton" style="height:200px;border-radius:6px"></div>';
-
+  if (!el.querySelector('.stf-home')) el.innerHTML = '<div class="skeleton" style="height:220px;border-radius:6px"></div>';
   try {
-    const [profileRes, remindersRes, salaryRes, warnRes] = await Promise.all([
-      fetch('/api/employee/profile'),
-      fetch('/api/employee/reminders'),
-      fetch('/api/employee/salary'),
-      fetch('/api/employee/warnings').catch(() => null)
+    const payroll = (user || window.currentUser || {}).employment_type === 'payroll';
+    const now = new Date(), todayStr = spISO(now);
+    const get = url => fetch(url).then(r => (r.ok ? r.json() : null)).catch(() => null);
+    const [profileGot, remindersGot, sal, warningsGot, groupsGot, slipsGot, upcomingGot, bhNow, bhNext] = await Promise.all([
+      get('/api/employee/profile'), get('/api/employee/reminders'), get('/api/employee/salary'), get('/api/employee/warnings'),
+      get('/api/employee/holiday-requests'), payroll ? get('/api/employee/payslips') : null, get('/api/employee/upcoming?days=30'),
+      empBankHolidays(now.getFullYear()), now.getMonth() === 11 ? empBankHolidays(now.getFullYear() + 1) : null,
     ]);
-    const warnings  = warnRes && warnRes.ok ? await warnRes.json() : [];
-    const profile   = profileRes.ok   ? await profileRes.json()   : {};
-    const reminders = remindersRes.ok  ? await remindersRes.json() : [];
-    const sal       = salaryRes.ok    ? await salaryRes.json()    : null;
+    const profile = profileGot || {}, warnings = warningsGot || [], groups = Array.isArray(groupsGot) ? groupsGot : [], slips = Array.isArray(slipsGot) ? slipsGot : [];
+    window._empReminders = remindersGot || [];
 
-    const daysUsed      = parseFloat(profile.days_used) || 0;
-    const allowance     = profile.allowance_days ?? 20;
-    const excessDays    = parseFloat(profile.excess_days) || 0;
-    const excessDeduct  = parseFloat(profile.excess_deduction) || 0;
-    const remaining     = Math.max(0, allowance - daysUsed);
-    const pct           = allowance > 0 ? Math.min(100, Math.round((daysUsed / allowance) * 100)) : (daysUsed > 0 ? 100 : 0);
-    const initials      = (profile.name || '?').split(' ').map(w => w[0]).join('').slice(0,2).toUpperCase();
-    const barColor      = pct > 80 ? 'var(--negative)' : pct > 60 ? 'var(--warning)' : 'var(--positive)';
-    const MONS = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
+    // Time off
+    const used = parseFloat(profile.days_used) || 0, allowance = Number(profile.allowance_days ?? 20);
+    const over = parseFloat(profile.excess_days) || 0, overCost = parseFloat(profile.excess_deduction) || 0;
+    const left = Math.max(0, allowance - used);
+    const pct = allowance > 0 ? Math.min(100, Math.round(used / allowance * 100)) : (used > 0 ? 100 : 0);
+    const waiting = groups.filter(g => (g.status === 'pending' || g.status === 'mixed') && g.end >= todayStr).length;
+    const leaveHtml = `<section class="stf-card stf-leave">
+      <div class="stf-card-top"><h2>Time off</h2><span class="stf-card-tag">${profile.year || now.getFullYear()}</span></div>
+      <div class="stf-leave-num${over > 0 ? ' is-over' : ''}"><strong>${spDays(over > 0 ? over : left)}</strong><span>${over > 0 ? (over === 1 ? 'day' : 'days') + ' over your allowance' : (left === 1 ? 'day' : 'days') + ' left'}<small>${spDays(used)} taken of ${spDays(allowance)}</small></span></div>
+      <div class="stf-meter${pct >= 100 ? ' is-full' : ''}" role="img" aria-label="${spDays(used)} of ${spDays(allowance)} days taken"><i style="width:${pct}%"></i></div>
+      ${over > 0 ? `<p class="stf-flag is-bad">${overCost > 0 ? '£' + fmt(overCost) + ' is taken from your pay for the extra ' + (over === 1 ? 'day' : 'days') + '.' : 'The extra days are worked out against your pay at the end of the year.'}</p>` : ''}
+      ${waiting ? `<button type="button" class="stf-flag is-wait" onclick="navigate('calendar')"><span>${waiting === 1 ? '1 request is' : waiting + ' requests are'} waiting for approval</span>${SP_ICON.chev}</button>` : ''}
+      <div class="stf-card-actions"><button type="button" class="btn btn-primary" onclick="spRequestTimeOff()">Request time off</button><button type="button" class="btn btn-ghost" onclick="navigate('calendar')">Open calendar</button></div>
+    </section>`;
 
-    window._empReminders = reminders;
-    function remindersCardHtml() {
-      const pending = (window._empReminders||[]).filter(r => !r.is_done);
-      const done    = (window._empReminders||[]).filter(r => r.is_done);
-      const fmtDate = d => { if (!d) return ''; const dt = new Date(d+'T12:00:00'); return dt.toLocaleDateString('en-GB',{day:'numeric',month:'short'}); };
-      const itemHtml = r => {
-        const isPast = r.reminder_date && r.reminder_date.slice(0,10) < new Date().toLocaleDateString('en-CA');
-        return '<div style="display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--border)">' +
-          '<div onclick="empToggleReminder(' + r.id + ')" style="width:18px;height:18px;border:2px solid ' + (r.is_done?'var(--primary)':'var(--border)') + ';border-radius:3px;flex-shrink:0;cursor:pointer;display:flex;align-items:center;justify-content:center;background:' + (r.is_done?'var(--primary)':'transparent') + '">' +
-            (r.is_done ? '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round"><polyline points="2,6 5,9 10,3"/></svg>' : '') +
-          '</div>' +
-          '<div style="flex:1;min-width:0">' +
-            '<div style="font:600 13px/1 var(--font-sans);color:' + (r.is_done?'var(--dim)':'var(--text)') + ';' + (r.is_done?'text-decoration:line-through':'') + ';white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(r.title) + '</div>' +
-            (r.reminder_date ? '<div style="font:500 10px/1 var(--font-mono);color:' + (isPast&&!r.is_done?'var(--negative)':'var(--muted)') + ';margin-top:3px">' + fmtDate(r.reminder_date) + (isPast&&!r.is_done?' · overdue':'') + '</div>' : '') +
-          '</div>' +
-          '<button onclick="empDeleteReminder(' + r.id + ')" style="background:none;border:none;color:var(--dim);cursor:pointer;font-size:14px;padding:2px 4px;flex-shrink:0">×</button>' +
-        '</div>';
-      };
-      const listHtml = pending.map(itemHtml).join('') + (done.length ? '<div style="font:600 9px/1 var(--font-mono);color:var(--dim);letter-spacing:.5px;margin:10px 0 4px">COMPLETED</div>' + done.slice(0,3).map(itemHtml).join('') : '');
-      return '<div id="empRemindersList">' + (listHtml || '<div style="color:var(--muted);font:500 12px/1.5 var(--font-mono);padding:12px 0;text-align:center">No reminders yet.<br>Add one below.</div>') + '</div>' +
-        '<div style="display:flex;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">' +
-          '<input id="empReminderInput" class="form-control" style="flex:1;font-size:12px;padding:7px 10px" placeholder="Add a reminder..." onkeydown="if(event.keyCode===13)empAddReminder()">' +
-          '<input id="empReminderDate" class="form-control" type="date" style="width:130px;font-size:12px;padding:7px 8px">' +
-          '<button class="btn btn-primary btn-sm" onclick="empAddReminder()">+</button>' +
-        '</div>';
-    }
+    // Coming up: their own time off, bank holidays, colleagues who are away, dates from the office
+    const until = spISO(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 30));
+    const soon = [];
+    groups.filter(g => g.status !== 'declined' && g.end >= todayStr && g.start <= until).forEach(g => soon.push({
+      date: g.start < todayStr ? todayStr : g.start, title: 'Your time off', cls: g.status === 'approved' ? 'is-mine' : 'is-wait',
+      sub: (g.start === g.end ? empShort(g.start) : empShort(g.start) + ' to ' + empShort(g.end)) + ' · ' + (g.status === 'approved' ? 'approved' : 'waiting for approval'),
+    }));
+    [bhNow, bhNext].forEach(map => map && map.forEach((name, date) => { if (date >= todayStr && date <= until) soon.push({ date, title: name, sub: 'Bank holiday', cls: 'is-bh' }); }));
+    soon.push(...spAwayItems((upcomingGot || {}).dayOffs, todayStr, until));
+    ((upcomingGot || {}).reminders || []).forEach(r => { const d = String(r.virtual_date || '').slice(0, 10); if (d >= todayStr && d <= until) soon.push({ date: d, title: r.title, sub: 'From the office', cls: 'is-office' }); });
+    soon.sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
+    const soonHtml = `<section class="stf-card stf-soon">
+      <div class="stf-card-top"><h2>Coming up</h2><span class="stf-card-tag">Next 30 days</span></div>
+      ${soon.length ? `<ul class="stf-list">${soon.slice(0, 5).map(x => `<li class="${x.cls}">${spDateTile(x.date)}<div><b>${esc(x.title)}</b><small>${esc(x.sub)}</small></div></li>`).join('')}</ul>` : '<p class="stf-none">Nothing in the diary for the next 30 days.</p>'}
+      ${soon.length > 5 ? `<button type="button" class="stf-link" onclick="navigate('calendar')">${soon.length - 5} more in the calendar</button>` : ''}
+    </section>`;
 
-    // ── Salary card HTML (employee read-only view) ──
-    let salHtml = '';
-    if (sal && sal.annual_salary > 0) {
-      const s = sal;
-      const sSym = s.currency === 'GBP' ? '£' : s.currency === 'USD' ? '$' : (s.currency + ' ');
-      const paye = s.paye_breakdown;
-      // Payroll: the usual payslip when one is logged, else the tax estimate
-      const fromPayslip = s.monthly_pay_from === 'payslip';
-      const monthlyVal = fromPayslip ? s.monthly_pay : paye ? paye.net_monthly : s.annual_salary / 12;
-      const monthlyLbl = paye ? 'Take-home / mo' : 'Monthly pay';
-      const monthlySub = fromPayslip ? 'as last paid' : paye
-        ? ('after PAYE + NI' + (paye.pension > 0 ? ' + pension' : ''))
-        : (sSym + s.annual_salary.toLocaleString('en-GB',{maximumFractionDigits:0}) + '/yr');
-      const netRemaining = parseFloat(s.net_remaining) || 0;
-      const isOverpaid   = netRemaining < 0;
-      const outColor = isOverpaid ? 'var(--positive)' : netRemaining === 0 ? 'var(--muted)' : 'var(--negative)';
-      const pctPaid  = parseInt(s.pct_paid) || 0;
-      const barW     = Math.min(100, pctPaid);
-      const barCol   = pctPaid >= 100 ? 'var(--positive)' : pctPaid > 60 ? 'var(--primary)' : 'var(--warning)';
+    // Latest payslip (payroll staff)
+    const latest = slips.slice().sort((a, b) => (b.pay_year * 100 + b.pay_month) - (a.pay_year * 100 + a.pay_month))[0];
+    const slipHtml = !payroll ? '' : `<section class="stf-card stf-slip">
+      <div class="stf-card-top"><h2>Latest payslip</h2>${slips.length > 1 ? `<button type="button" class="stf-link" onclick="navigate('payslips')">See all ${slips.length}</button>` : ''}</div>
+      ${latest ? `<div class="stf-slip-row"><span class="stf-slip-ico">${SP_ICON.payslips}</span><div><b>${MONTHS[latest.pay_month]} ${latest.pay_year}</b><small>Added ${esc(fmtDateShort(latest.created_at))}</small></div><a class="btn btn-primary btn-sm" href="/api/payslips/${latest.id}/file" target="_blank" rel="noopener">View</a></div>`
+        : '<p class="stf-none">No payslips yet. When one is ready it appears here, and you get a notification.</p>'}
+    </section>`;
 
-      // First-month logic (same as admin salary card)
-      const fm = s.first_month_full;
-      const isPartialFirstMonth = fm && fm.first_month_days < fm.first_month_total_days;
-      const payeNetFactor = paye && s.annual_salary > 0 ? paye.net_annual / s.annual_salary : 1;
-      const sugFirstMonthNet = isPartialFirstMonth ? parseFloat((fm.first_month_pay * payeNetFactor).toFixed(2)) : null;
-      const fmMeta2 = isPartialFirstMonth ? {
-        monthName: MONTHS[parseInt(fm.first_month.split('-')[1])] || fm.first_month,
-        daysWorked: fm.first_month_days, daysTotal: fm.first_month_total_days
-      } : null;
-      const showFM = sugFirstMonthNet !== null && fmMeta2 && !isOverpaid;
+    el.innerHTML = `<div class="stf-home">
+      <div class="stf-col">${leaveHtml}${slipHtml}${spPayCard(sal)}</div>
+      <div class="stf-col">${soonHtml}<section class="stf-card stf-remind" id="empRemindersCard">${spRemindersHtml()}</section>${myWarningsCard(warnings)}</div>
+    </div>`;
 
-      const payments = Array.isArray(s.payments) ? s.payments : [];
-      const paymentsHtml = payments.length
-        ? payments.map(p => '<div style="display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--border);font:500 12px/1 var(--font-mono);color:var(--muted)">' +
-            '<span>' + (MONTHS[p.payment_month] || p.payment_month) + ' ' + p.payment_year + '</span>' +
-            '<span style="color:var(--positive)">+' + sSym + parseFloat(p.amount||0).toLocaleString('en-GB',{minimumFractionDigits:2}) + '</span>' +
-          '</div>').join('')
-        : '<div style="color:var(--muted);font:500 12px/1 var(--font-mono);padding:12px 0">No payments yet this year.</div>';
-
-      const bonuses = Array.isArray(s.bonuses) ? s.bonuses : [];
-      const totalBonuses = parseFloat(s.total_bonuses) || 0;
-      const fmtBonusDate = d => { if (!d) return ''; const dt = new Date(d + 'T12:00:00'); return dt.toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}); };
-      const bonusesHtml = bonuses.length
-        ? '<div style="padding:16px 20px;border-top:1px solid var(--border)">' +
-            '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">' +
-              '<span style="font:600 10px/1 var(--font-mono);color:var(--muted)">🎁 Bonuses (' + bonuses.length + ')</span>' +
-              '<span style="font:700 12px/1 var(--font-mono);color:var(--positive)">+' + sSym + totalBonuses.toLocaleString('en-GB',{minimumFractionDigits:2}) + '</span>' +
-            '</div>' +
-            bonuses.map(b => '<div style="display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--border);font:500 12px/1 var(--font-mono);color:var(--muted)">' +
-              '<span style="min-width:0"><span style="color:var(--text)">' + esc(b.reason || 'Bonus') + '</span><br><span style="font-size:10px">' + fmtBonusDate(b.bonus_date) + '</span></span>' +
-              '<span style="color:var(--positive);white-space:nowrap">+' + sSym + parseFloat(b.amount||0).toLocaleString('en-GB',{minimumFractionDigits:2}) + '</span>' +
-            '</div>').join('') +
-          '</div>'
-        : '';
-
-      // Deductions (office deductions + day-off excess) — shown so the
-      // remaining figure visibly reconciles with what the admin sees
-      const officeDeds = Array.isArray(s.office_deductions) ? s.office_deductions : [];
-      const totalOfficeDeds = parseFloat(s.total_office_deductions) || 0;
-      const excessDed = parseFloat(s.excess_deduction) || 0;
-      const totalDeds = totalOfficeDeds + excessDed;
-      const deductionsHtml = totalDeds > 0
-        ? '<div style="padding:16px 20px;border-top:1px solid var(--border)">' +
-            '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">' +
-              '<span style="font:600 10px/1 var(--font-mono);color:var(--muted)">Deductions</span>' +
-              '<span style="font:700 12px/1 var(--font-mono);color:var(--negative)">−' + sSym + totalDeds.toLocaleString('en-GB',{minimumFractionDigits:2}) + '</span>' +
-            '</div>' +
-            officeDeds.map(d => '<div style="display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--border);font:500 12px/1 var(--font-mono);color:var(--muted)">' +
-              '<span style="min-width:0"><span style="color:var(--text)">' + esc(d.description || 'Office deduction') + '</span><br><span style="font-size:10px">' + fmtBonusDate(d.deduction_date) + '</span></span>' +
-              '<span style="color:var(--negative);white-space:nowrap">−' + sSym + parseFloat(d.amount||0).toLocaleString('en-GB',{minimumFractionDigits:2}) + '</span>' +
-            '</div>').join('') +
-            (excessDed > 0
-              ? '<div style="display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--border);font:500 12px/1 var(--font-mono);color:var(--muted)">' +
-                  '<span style="min-width:0"><span style="color:var(--text)">Excess days off</span><br><span style="font-size:10px">' + (parseFloat(s.excess_days)||0) + ' day' + ((parseFloat(s.excess_days)||0) !== 1 ? 's' : '') + ' over allowance</span></span>' +
-                  '<span style="color:var(--negative);white-space:nowrap">−' + sSym + excessDed.toLocaleString('en-GB',{minimumFractionDigits:2}) + '</span>' +
-                '</div>'
-              : '') +
-            '<div style="font:500 10px/1.5 var(--font-mono);color:var(--muted);margin-top:10px">Deductions are already reflected in your remaining balance above.</div>' +
-          '</div>'
-        : '';
-
-      // The same reading of the year as the admin's Salary page: a bar of what has gone out,
-      // what is already paid ahead, and what is owed; then each month and where it stands
-      const prog = Array.isArray(s.months) && s.months.length ? payProgress(s, payAsOf(Number(s.year))) : null;
-      const progHtml = prog ? '<div style="padding:18px 20px;border-bottom:1px solid var(--border)">' +
-          '<div class="emp-pay-head"><span>Paid so far in ' + s.year + '</span><b>' + (prog.rem <= 0.005 ? 'Fully paid' : sSym + Math.max(0, prog.rem).toLocaleString('en-GB', { minimumFractionDigits: 2 }) + ' still to come') + '</b></div>' +
-          payBarHtml(prog, s.currency || 'GBP', Number(s.year), { staff: true }) +
-          payStaffMonthsHtml(s) +
-        '</div>' : '';
-      salHtml =
-        '<div class="card" style="margin-top:16px">' +
-          '<div class="card-header"><span class="card-title">My Pay — ' + s.year + '</span>' +
-            '<span style="font:700 11px/1 var(--font-mono);color:var(--muted)">' + (s.employment_type === 'self_employed' ? 'SELF-EMPLOYED' : 'PAYROLL') + '</span>' +
-          '</div>' +
-          // Progress bar (an answer from before the server sent months has the old one)
-          (prog ? progHtml : '<div style="padding:18px 20px;border-bottom:1px solid var(--border)">' +
-            '<div style="display:flex;justify-content:space-between;font:600 12px/1 var(--font-mono);color:var(--muted);margin-bottom:10px">' +
-              '<span>Payments received</span><span style="color:' + barCol + '">' + pctPaid + '%</span>' +
-            '</div>' +
-            '<div style="height:8px;background:var(--border);border-radius:3px">' +
-              '<div style="height:100%;width:' + barW + '%;background:' + barCol + ';border-radius:3px;transition:width .4s"></div>' +
-            '</div>' +
-            '<div style="display:flex;justify-content:space-between;font:500 11px/1 var(--font-mono);color:var(--muted);margin-top:8px">' +
-              '<span>' + sSym + parseFloat(s.total_paid).toLocaleString('en-GB',{minimumFractionDigits:2}) + ' received</span>' +
-              (isOverpaid
-                ? '<span style="color:var(--positive)">Fully paid ✓</span>'
-                : '<span style="color:' + outColor + '">' + sSym + Math.abs(netRemaining).toLocaleString('en-GB',{minimumFractionDigits:2}) + ' remaining</span>') +
-            '</div>' +
-          '</div>') +
-          // Stat row
-          '<div class="emp-pay-stats" style="display:flex;border-bottom:1px solid var(--border)">' +
-            '<div style="flex:1;padding:16px 20px;border-right:1px solid var(--border)">' +
-              '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:8px">' + monthlyLbl + '</div>' +
-              '<div style="font:700 22px/1 var(--font-mono);color:var(--text)">' + sSym + monthlyVal.toLocaleString('en-GB',{maximumFractionDigits:0}) + '</div>' +
-              '<div style="font:500 10px/1 var(--font-mono);color:var(--muted);margin-top:6px">' + monthlySub + '</div>' +
-            '</div>' +
-            (showFM
-              ? '<div style="flex:1;padding:16px 20px;border-right:1px solid var(--border);background:rgba(251,191,36,0.05)">' +
-                  '<div style="font:600 9px/1 var(--font-mono);color:#f59e0b;margin-bottom:8px">1st month due</div>' +
-                  '<div style="font:700 22px/1 var(--font-mono);color:#f59e0b">' + sSym + Math.round(sugFirstMonthNet).toLocaleString('en-GB') + '</div>' +
-                  '<div style="font:500 10px/1 var(--font-mono);color:var(--muted);margin-top:6px">' + fmMeta2.daysWorked + ' of ' + fmMeta2.daysTotal + ' days · ' + fmMeta2.monthName + '</div>' +
-                '</div>'
-              : '') +
-            (() => {
-              // Latest by year+month; same-month payments tie-break on id
-              const payKey2 = p => (Number(p.payment_year)||0)*100 + (Number(p.payment_month)||0);
-              const lastPay2 = payments.length
-                ? payments.reduce((a,b) => {
-                    const ka = payKey2(a), kb = payKey2(b);
-                    return kb > ka || (kb === ka && (Number(b.id)||0) > (Number(a.id)||0)) ? b : a;
-                  }, payments[0])
-                : null;
-              const lp2Amt   = lastPay2 ? sSym + parseFloat(lastPay2.amount||0).toLocaleString('en-GB',{maximumFractionDigits:0}) : '—';
-              const lp2Date  = lastPay2 ? (MONTHS[Number(lastPay2.payment_month)]||'') + (lastPay2.payment_year ? ' '+lastPay2.payment_year : '') : 'No payments yet';
-              const left2    = prog ? Math.max(0, prog.rem) : netRemaining, done2 = prog ? prog.rem <= 0.005 : isOverpaid;
-              const remAmt   = done2 ? 'Paid ✓' : sSym + Math.abs(left2).toLocaleString('en-GB',{maximumFractionDigits:0});
-              const remSub   = done2 ? 'fully settled' : 'left this year';
-              const remColor = done2 ? 'var(--positive)' : left2 === 0 ? 'var(--muted)' : outColor;
-              return '<div style="flex:1;padding:16px 20px;border-left:1px solid var(--border)">' +
-                  '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:8px">Last payment</div>' +
-                  '<div style="font:700 22px/1 var(--font-mono);color:' + (lastPay2 ? 'var(--positive)' : 'var(--muted)') + '">' + lp2Amt + '</div>' +
-                  '<div style="font:500 10px/1 var(--font-mono);color:var(--muted);margin-top:6px">' + lp2Date + '</div>' +
-                '</div>' +
-                '<div style="flex:1;padding:16px 20px;border-left:1px solid var(--border)">' +
-                  '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:8px">Remaining</div>' +
-                  '<div style="font:700 22px/1 var(--font-mono);color:' + remColor + '">' + remAmt + '</div>' +
-                  '<div style="font:500 10px/1 var(--font-mono);color:var(--muted);margin-top:6px">' + remSub + '</div>' +
-              '</div>';
-            })() +
-          '</div>' +
-          // PAYE breakdown (if applicable)
-          (paye ? '<div class="emp-paye-grid" style="padding:16px 20px;border-bottom:1px solid var(--border);display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px">' +
-              '<div style="text-align:center">' +
-                '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">Income tax</div>' +
-                '<div style="font:700 16px/1 var(--font-mono);color:var(--text)">' + sSym + paye.income_tax.toLocaleString('en-GB',{minimumFractionDigits:0}) + '</div>' +
-                '<div style="font:500 10px/1 var(--font-mono);color:var(--muted);margin-top:4px">per year</div>' +
-              '</div>' +
-              '<div style="text-align:center;border-left:1px solid var(--border);border-right:1px solid var(--border)">' +
-                '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">National Insurance</div>' +
-                '<div style="font:700 16px/1 var(--font-mono);color:var(--text)">' + sSym + paye.national_insurance.toLocaleString('en-GB',{minimumFractionDigits:0}) + '</div>' +
-                '<div style="font:500 10px/1 var(--font-mono);color:var(--muted);margin-top:4px">per year</div>' +
-              '</div>' +
-              '<div style="text-align:center">' +
-                '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">Take-home</div>' +
-                '<div style="font:700 16px/1 var(--font-mono);color:var(--positive)">' + sSym + paye.net_annual.toLocaleString('en-GB',{minimumFractionDigits:0}) + '</div>' +
-                '<div style="font:500 10px/1 var(--font-mono);color:var(--muted);margin-top:4px">per year</div>' +
-              '</div>' +
-            '</div>'
-          : '') +
-          // Payments list
-          '<div style="padding:16px 20px">' +
-            '<div style="font:600 10px/1 var(--font-mono);color:var(--muted);margin-bottom:12px">Payments (' + payments.length + ')</div>' +
-            paymentsHtml +
-          '</div>' +
-          bonusesHtml +
-          deductionsHtml +
-        '</div>';
-    }
-
-    el.innerHTML =
-      '<div class="emp-dash-grid">' +
-        // Profile card
-        '<div class="card">' +
-          '<div style="padding:24px">' +
-            '<div style="display:flex;align-items:center;gap:16px;margin-bottom:20px">' +
-              '<div style="width:52px;height:52px;border-radius:4px;background:var(--primary);display:flex;align-items:center;justify-content:center;font:800 18px/1 var(--font-mono);color:#000;flex-shrink:0">' + initials + '</div>' +
-              '<div style="min-width:0">' +
-                '<div style="font:700 18px/1.25 var(--font-sans);color:var(--text)">' + esc(profile.name||'') + '</div>' +
-                '<div style="font:500 12px/1.4 var(--font-mono);color:var(--muted);margin-top:4px">' + esc([profile.job_title, profile.department].filter(Boolean).join(' · ')) + '</div>' +
-              '</div>' +
-            '</div>' +
-            (profile.start_date ? '<div style="font:500 11px/1 var(--font-mono);color:var(--muted);margin-bottom:16px">Since ' + fmtDateShort(profile.start_date) + '</div>' : '') +
-            '<div style="font:600 10px/1 var(--font-mono);color:var(--muted);margin-bottom:8px">Days Off ' + (profile.year||new Date().getFullYear()) + '</div>' +
-            '<div style="display:flex;justify-content:space-between;gap:10px;font:600 12px/1.4 var(--font-mono);color:var(--muted);margin-bottom:6px">' +
-              '<span style="white-space:nowrap">' + daysUsed + ' used</span>' +
-              (excessDays > 0
-                ? '<span style="color:var(--negative);white-space:nowrap">' + excessDays + ' excess day' + (excessDays !== 1 ? 's' : '') + '</span>'
-                : '<span style="color:' + barColor + ';white-space:nowrap">' + remaining + ' remaining</span>') +
-            '</div>' +
-            '<div style="height:8px;background:var(--border);border-radius:3px;margin-bottom:8px">' +
-              '<div style="height:100%;width:' + pct + '%;background:' + barColor + ';border-radius:3px"></div>' +
-            '</div>' +
-            '<div style="font:500 11px/1 var(--font-mono);color:var(--muted)">' + daysUsed + ' used · ' + allowance + ' allowed</div>' +
-            (excessDays > 0
-              ? '<div style="margin-top:8px;padding:8px 10px;background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.2);border-radius:3px;font:500 10px/1.4 var(--font-mono);color:var(--negative)">' +
-                  excessDays + ' excess day' + (excessDays !== 1 ? 's' : '') + ' · ' +
-                  (excessDeduct > 0 ? '£' + excessDeduct.toLocaleString('en-GB',{minimumFractionDigits:2}) + ' deducted from salary' : 'deduction calculated at year end') +
-                '</div>'
-              : '') +
-          '</div>' +
-        '</div>' +
-        // My Reminders card
-        '<div class="card" id="empRemindersCard">' +
-          '<div class="card-header"><span class="card-title">My reminders</span>' +
-            '<span style="font:700 11px/1 var(--font-mono);color:var(--muted)">' + ((window._empReminders||[]).filter(r=>!r.is_done).length||'') + (((window._empReminders||[]).filter(r=>!r.is_done).length) ? ' pending' : 'PERSONAL') + '</span>' +
-          '</div>' +
-          '<div style="padding:4px 18px 14px">' + remindersCardHtml() + '</div>' +
-        '</div>' +
-      '</div>' +
-      // Warnings on their record, the same card as on My Profile (only when there are any)
-      myWarningsCard(warnings) +
-      salHtml;
-
-    // Hide the other dashboard panels
-    ['contractExpiryPanel','headcountPanel','upcomingPanel','activityPanel'].forEach(id => {
-      const e = document.getElementById(id);
-      if (e) e.innerHTML = '';
-    });
-    const dashTable = document.querySelector('.card .table-wrap');
-    // hide the full employee summary table section
-    const dashTableCard = document.getElementById('dashTable');
-    if (dashTableCard) {
-      const card = dashTableCard.closest('.card');
-      if (card) card.style.display = 'none';
-    }
-
-  } catch(e) {
-    el.innerHTML = '<div class="alert alert-error">Failed to load profile: ' + e.message + '</div>';
+    // The office's dashboard panels are not for the staff portal
+    ['contractExpiryPanel', 'headcountPanel', 'upcomingPanel', 'activityPanel'].forEach(id => { const e = document.getElementById(id); if (e) e.innerHTML = ''; });
+    const table = document.getElementById('dashTable');
+    if (table) { const card = table.closest('.card'); if (card) card.style.display = 'none'; }
+  } catch (e) {
+    el.innerHTML = '<div class="alert alert-error">Your home page did not load: ' + esc(e.message) + '</div>';
   }
+}
+
+// Their pay for the year, read-only: the same reading of the year as the admin's Salary page
+// (a bar of what has gone out, and each month and where it stands), then the figures
+// people ask about, with the detail folded away until it is wanted.
+function spPayCard(s) {
+  if (!s || !(s.annual_salary > 0)) return '';
+  const cur = s.currency || 'GBP', paye = s.paye_breakdown;
+  const payments = Array.isArray(s.payments) ? s.payments : [];
+  // Payroll: the usual payslip when one is logged, else the tax estimate
+  const fromPayslip = s.monthly_pay_from === 'payslip';
+  const monthly = fromPayslip ? s.monthly_pay : paye ? paye.net_monthly : s.annual_salary / 12;
+  const monthlyNote = fromPayslip ? 'as last paid' : paye ? 'after tax and National Insurance' + (paye.pension > 0 ? ', and pension' : '') : payMoneyShort(s.annual_salary, cur) + ' a year';
+  const prog = Array.isArray(s.months) && s.months.length ? payProgress(s, payAsOf(Number(s.year))) : null;
+  const netRemaining = parseFloat(s.net_remaining) || 0;
+  const left = prog ? Math.max(0, prog.rem) : Math.max(0, netRemaining), settled = prog ? prog.rem <= 0.005 : netRemaining <= 0;
+  // Someone who started part-way through a month is due part of that month
+  const fm = s.first_month_full, partFirst = fm && fm.first_month_days < fm.first_month_total_days;
+  const netShare = paye && s.annual_salary > 0 ? paye.net_annual / s.annual_salary : 1;
+  const firstDue = partFirst && !(netRemaining < 0) ? Math.round(fm.first_month_pay * netShare) : null;
+  // Latest by year and month; payments in the same month tie-break on id
+  const key = p => (Number(p.payment_year) || 0) * 100 + (Number(p.payment_month) || 0);
+  const last = payments.reduce((a, b) => (!a || key(b) > key(a) || (key(b) === key(a) && (Number(b.id) || 0) > (Number(a.id) || 0)) ? b : a), null);
+
+  const fact = (label, note, value, cls = '') => `<div class="stf-fact"><dt>${label}${note ? `<small>${note}</small>` : ''}</dt><dd${cls ? ` class="${cls}"` : ''}>${value}</dd></div>`;
+  const line = (label, note, value, cls = '') => `<li><div><b>${label}</b>${note ? `<small>${note}</small>` : ''}</div><span${cls ? ` class="${cls}"` : ''}>${value}</span></li>`;
+  const fold = (title, total, body) => `<details class="stf-fold"><summary><span>${title}</span>${total ? `<b>${total}</b>` : ''}</summary>${body}</details>`;
+  const day = d => (d ? esc(fmtDateShort(d)) : '');
+  const bonuses = Array.isArray(s.bonuses) ? s.bonuses : [], totalBonuses = parseFloat(s.total_bonuses) || 0;
+  const officeDeds = Array.isArray(s.office_deductions) ? s.office_deductions : [];
+  const overCost = parseFloat(s.excess_deduction) || 0, overDays = parseFloat(s.excess_days) || 0;
+  const totalDeds = (parseFloat(s.total_office_deductions) || 0) + overCost;
+
+  return `<section class="stf-card stf-pay">
+    <div class="stf-card-top"><h2>My pay</h2><span class="stf-card-tag">${s.year} · ${s.employment_type === 'self_employed' ? 'Self-employed' : 'Payroll'}</span></div>
+    ${prog ? `<div class="stf-pay-year"><div class="emp-pay-head"><span>Paid so far in ${s.year}</span><b>${settled ? 'Fully paid' : payMoney(left, cur) + ' still to come'}</b></div>${payBarHtml(prog, cur, Number(s.year), { staff: true })}</div>`
+      : `<div class="stf-pay-year"><div class="emp-pay-head"><span>Paid so far in ${s.year}</span><b>${payMoney(parseFloat(s.total_paid) || 0, cur)}</b></div><div class="stf-meter"><i style="width:${Math.min(100, parseInt(s.pct_paid) || 0)}%"></i></div></div>`}
+    <dl class="stf-facts">
+      ${fact(paye ? 'Take-home each month' : 'Monthly pay', monthlyNote, payMoneyShort(monthly, cur))}
+      ${firstDue !== null ? fact('First month due', `${fm.first_month_days} of ${fm.first_month_total_days} days in ${MONTHS[parseInt(String(fm.first_month).split('-')[1])] || esc(fm.first_month)}`, payMoneyShort(firstDue, cur), 'is-warn') : ''}
+      ${fact('Last payment', last ? `${MONTHS[Number(last.payment_month)] || ''} ${last.payment_year || ''}`.trim() : 'Nothing yet this year', last ? payMoneyShort(last.amount, cur) : '—')}
+      ${prog ? '' : fact('Still to come this year', '', settled ? 'Paid in full' : payMoneyShort(left, cur), settled ? 'is-pos' : '')}
+    </dl>
+    ${prog ? payStaffMonthsHtml(s) : ''}
+    ${paye ? fold('Tax and National Insurance', '', `<dl class="stf-facts">${fact('Income tax', 'a year', payMoneyShort(paye.income_tax, cur))}${fact('National Insurance', 'a year', payMoneyShort(paye.national_insurance, cur))}${fact('Take-home', 'a year', payMoneyShort(paye.net_annual, cur), 'is-pos')}</dl>`) : ''}
+    ${fold(`Payments received (${payments.length})`, '', payments.length ? `<ul class="stf-lines">${payments.map(p => line(`${MONTHS[p.payment_month] || esc(p.payment_month)} ${esc(p.payment_year)}`, '', payMoney(p.amount, cur))).join('')}</ul>` : '<p class="stf-none">No payments yet this year.</p>')}
+    ${bonuses.length ? fold(`Bonuses (${bonuses.length})`, '+' + payMoney(totalBonuses, cur), `<ul class="stf-lines">${bonuses.map(b => line(esc(b.reason || 'Bonus'), day(b.bonus_date), '+' + payMoney(b.amount, cur), 'is-pos')).join('')}</ul>`) : ''}
+    ${totalDeds > 0 ? fold('Deductions', '−' + payMoney(totalDeds, cur), `<ul class="stf-lines">${officeDeds.map(d => line(esc(d.description || 'Office deduction'), day(d.deduction_date), '−' + payMoney(d.amount, cur), 'is-neg')).join('')}${overCost > 0 ? line('Extra days off', `${spDays(overDays)} ${overDays === 1 ? 'day' : 'days'} over your allowance`, '−' + payMoney(overCost, cur), 'is-neg') : ''}</ul><p class="stf-none">These are already taken off the amount still to come.</p>`) : ''}
+  </section>`;
+}
+
+// ─── STAFF PORTAL: my reminders ──────────────────────────────────────────────
+function spRemindersHtml() {
+  const all = window._empReminders || [], todo = all.filter(r => !r.is_done), done = all.filter(r => r.is_done);
+  const todayStr = spISO(new Date());
+  const item = r => {
+    const late = !r.is_done && r.reminder_date && String(r.reminder_date).slice(0, 10) < todayStr;
+    return `<li class="stf-todo${r.is_done ? ' is-done' : ''}">
+      <button type="button" class="stf-tick" role="checkbox" aria-checked="${r.is_done ? 'true' : 'false'}" aria-label="${esc(r.title)}" onclick="empToggleReminder(${r.id})">${r.is_done ? SP_ICON.check : ''}</button>
+      <div><b>${esc(r.title)}</b>${r.reminder_date ? `<small${late ? ' class="is-late"' : ''}>${esc(fmtDateShort(r.reminder_date))}${late ? ' · overdue' : ''}</small>` : ''}</div>
+      <button type="button" class="stf-todo-x" aria-label="Delete the reminder: ${esc(r.title)}" onclick="empDeleteReminder(${r.id})">${SP_ICON.x}</button>
+    </li>`;
+  };
+  // To do first, then what is done; a long list shows its first few until asked for the rest
+  const list = [...todo, ...done], shown = window._empRemindersAll ? list : [...todo.slice(0, 5), ...done.slice(0, todo.length < 4 ? 2 : 0)];
+  const hidden = list.length - shown.length;
+  return `<div class="stf-card-top"><h2>My reminders</h2><span class="stf-card-tag">${todo.length ? todo.length + ' to do' : 'Only you see these'}</span></div>
+    <div id="empRemindersList">${all.length ? `<ul class="stf-todos">${shown.map(item).join('')}</ul>${hidden > 0 ? `<button type="button" class="stf-link" onclick="window._empRemindersAll = true; spReloadReminders()">Show ${hidden} more</button>` : ''}` : '<p class="stf-none">Nothing to remember yet. Add a note to yourself below.</p>'}</div>
+    <form class="stf-todo-add" onsubmit="event.preventDefault();empAddReminder()">
+      <input id="empReminderInput" class="form-control" type="text" maxlength="200" placeholder="Remind me to…" enterkeyhint="done" aria-label="New reminder">
+      <input id="empReminderDate" class="form-control" type="date" aria-label="On a date (optional)">
+      <button type="submit" class="btn btn-primary">Add</button>
+    </form>`;
+}
+async function spReloadReminders(fallback) {
+  const res = await fetch('/api/employee/reminders').catch(() => null);
+  window._empReminders = res && res.ok ? await res.json() : (fallback || window._empReminders);
+  const card = document.getElementById('empRemindersCard');
+  if (card) card.innerHTML = spRemindersHtml();
+}
+async function empToggleReminder(id) {
+  try { await fetch('/api/employee/reminders/' + id + '/done', { method: 'PATCH' }); await spReloadReminders(); }
+  catch (e) { console.warn('Toggle reminder failed', e); }
+}
+async function empDeleteReminder(id) {
+  try { await fetch('/api/employee/reminders/' + id, { method: 'DELETE' }); await spReloadReminders((window._empReminders || []).filter(r => r.id !== id)); }
+  catch (e) { console.warn('Delete reminder failed', e); }
+}
+async function empAddReminder() {
+  const inp = document.getElementById('empReminderInput'), dt = document.getElementById('empReminderDate');
+  const title = inp ? inp.value.trim() : '';
+  if (!title) { inp?.focus(); return; }
+  try {
+    await fetch('/api/employee/reminders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title, reminder_date: (dt && dt.value) || null }) });
+    await spReloadReminders();
+  } catch (e) { console.warn('Add reminder failed', e); }
 }
 
 // ─── EMPLOYEE PROFILE (staff portal) ──────────────────────────────────────────
@@ -10026,53 +10008,41 @@ async function loadEmployeeProfile() {
     const p = res.ok ? await res.json() : {};
     const ob = obRes && obRes.ok ? await obRes.json() : null;
     const warnings = warnRes && warnRes.ok ? await warnRes.json() : [];
-    const initials = (p.name || '?').split(' ').map(w => w[0]).join('').slice(0,2).toUpperCase();
-    const detail = (label, val) =>
-      '<div style="display:flex;justify-content:space-between;padding:11px 0;border-bottom:1px solid var(--border);font:500 13px/1.3 var(--font-sans)">' +
-        '<span style="color:var(--muted)">' + label + '</span>' +
-        '<span style="color:var(--text);text-align:right">' + (val ? esc(String(val)) : '—') + '</span>' +
-      '</div>';
-
-    el.innerHTML =
-      '<div class="stack-on-phone" style="display:grid;grid-template-columns:1fr 1fr;gap:16px">' +
-        // Details card
-        '<div class="card" style="padding:24px">' +
-          '<div style="display:flex;align-items:center;gap:16px;margin-bottom:20px">' +
-            '<div style="width:56px;height:56px;border-radius:4px;background:var(--primary);display:flex;align-items:center;justify-content:center;font:800 20px/1 var(--font-mono);color:#1a1a1f;flex-shrink:0">' + initials + '</div>' +
-            '<div><div style="font:700 18px/1 var(--font-sans);color:var(--text)">' + esc(p.name || '') + '</div>' +
-              '<div style="font:500 12px/1 var(--font-mono);color:var(--muted);margin-top:5px">' + esc([p.job_title, p.department].filter(Boolean).join(' · ')) + '</div></div>' +
-          '</div>' +
-          '<div style="font:600 10px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">My details</div>' +
-          detail('Email', p.email) +
-          detail('Job title', p.job_title) +
-          detail('Department', p.department) +
-          detail('Start date', p.start_date ? formatDate(p.start_date.slice(0,10)) : '') +
-          '<div style="margin-top:18px">' +
-            '<label style="font:600 11px/1 var(--font-sans);color:var(--muted);display:block;margin-bottom:6px">Job title</label>' +
-            '<input id="profJobTitle" class="form-control" type="text" style="margin-bottom:12px" placeholder="e.g. Event Coordinator" value="' + esc(p.job_title || '') + '">' +
-            '<label style="font:600 11px/1 var(--font-sans);color:var(--muted);display:block;margin-bottom:6px">Phone number</label>' +
-            '<div style="display:flex;gap:8px">' +
-              '<input id="profPhone" class="form-control" type="tel" style="flex:1" placeholder="Add your phone number" value="' + esc(p.phone || '') + '">' +
-              '<button class="btn btn-primary" onclick="saveProfileDetails()">Save</button>' +
-            '</div>' +
-          '</div>' +
-        '</div>' +
-        // Change PIN card
-        '<div class="card" style="padding:24px">' +
-          '<div style="font:700 15px/1 var(--font-sans);color:var(--text);margin-bottom:6px">🔒 Change PIN</div>' +
-          '<div style="font:500 12px/1.5 var(--font-mono);color:var(--muted);margin-bottom:18px">Your PIN is used to log in to the staff portal. Use 4–6 digits.</div>' +
-          (p.has_pin
-            ? '<div class="form-group" style="margin-bottom:14px"><label>Current PIN</label><input id="profCurrentPin" type="password" inputmode="numeric" maxlength="6" placeholder="••••" autocomplete="current-password"></div>'
-            : '<div style="margin-bottom:14px;padding:10px 12px;background:var(--warning-soft);border:1px solid var(--warning);border-radius:3px;font:500 11px/1.4 var(--font-mono);color:var(--warning)">No PIN set yet — set one below to secure your account.</div>') +
-          '<div class="form-group" style="margin-bottom:14px"><label>New PIN</label><input id="profNewPin" type="password" inputmode="numeric" maxlength="6" placeholder="4–6 digits" autocomplete="new-password"></div>' +
-          '<div class="form-group" style="margin-bottom:18px"><label>Confirm new PIN</label><input id="profNewPin2" type="password" inputmode="numeric" maxlength="6" placeholder="Re-enter new PIN" autocomplete="new-password"></div>' +
-          '<button class="btn btn-primary" style="width:100%" onclick="changeMyPin(' + (p.has_pin ? 'true' : 'false') + ')">Update PIN</button>' +
-        '</div>' +
-      '</div>' +
-      myWarningsCard(warnings) +
-      (ob ? onboardingCard(ob) + personalDetailsCard(ob) : '');
+    const fact = (label, val) => `<div class="stf-fact"><dt>${label}</dt><dd>${val ? esc(String(val)) : '—'}</dd></div>`;
+    // (a PIN set long ago may have letters in it, so only the new one asks for the number keypad)
+    const pin = (id, label, hint, auto) => `<label for="${id}">${label}</label><input id="${id}" class="form-control" type="password"${auto === 'new-password' ? ' inputmode="numeric" maxlength="6"' : ''} placeholder="${hint}" autocomplete="${auto}">`;
+    el.innerHTML = `<div class="stf-profile">
+      <section class="stf-card stf-id">
+        <div class="stf-me is-big"><span class="stf-avatar">${esc(empInitials(p.name))}</span><div><b>${esc(p.name || '')}</b><small>${esc([p.job_title, p.department].filter(Boolean).join(' · '))}</small></div></div>
+        <dl class="stf-facts">${fact('Email', p.email)}${fact('Department', p.department)}${fact('Started', p.start_date ? fmtDateShort(p.start_date) : '')}</dl>
+        <p class="stf-none">If any of this is wrong, tell the office and they will correct it.</p>
+      </section>
+      <section class="stf-card">
+        <div class="stf-card-top"><h2>Job title and phone</h2></div>
+        <form class="stf-form" onsubmit="event.preventDefault();saveProfileDetails()">
+          <label for="profJobTitle">Job title</label>
+          <input id="profJobTitle" class="form-control" type="text" maxlength="80" placeholder="e.g. Event Coordinator" value="${esc(p.job_title || '')}">
+          <label for="profPhone">Phone number</label>
+          <input id="profPhone" class="form-control" type="tel" inputmode="tel" autocomplete="tel" maxlength="40" placeholder="Add your phone number" value="${esc(p.phone || '')}">
+          <button type="submit" class="btn btn-primary">Save</button>
+        </form>
+      </section>
+      ${myWarningsCard(warnings)}
+      ${ob ? onboardingCard(ob) + personalDetailsCard(ob) : ''}
+      <section class="stf-card">
+        <div class="stf-card-top"><h2>Sign-in PIN</h2></div>
+        <p class="stf-lead">You sign in with your email and this PIN. It is 4 to 6 digits.</p>
+        ${p.has_pin ? '' : '<p class="stf-flag is-wait"><span>You have no PIN yet. Set one below to keep your account safe.</span></p>'}
+        <form class="stf-form" onsubmit="event.preventDefault();changeMyPin(${p.has_pin ? 'true' : 'false'})">
+          ${p.has_pin ? pin('profCurrentPin', 'Current PIN', 'Your PIN now', 'current-password') : ''}
+          ${pin('profNewPin', 'New PIN', '4 to 6 digits', 'new-password')}
+          ${pin('profNewPin2', 'New PIN again', 'The same digits once more', 'new-password')}
+          <button type="submit" class="btn btn-primary">Update PIN</button>
+        </form>
+      </section>
+    </div>`;
   } catch (e) {
-    el.innerHTML = '<div class="alert alert-error">Failed to load profile: ' + e.message + '</div>';
+    el.innerHTML = '<div class="alert alert-error">Your profile did not load: ' + esc(e.message) + '</div>';
   }
 }
 
@@ -10080,34 +10050,35 @@ async function loadEmployeeProfile() {
 function myWarningsCard(list) {
   if (!list || !list.length) return '';
   const n = list.length;
-  return '<div class="card my-warnings" style="padding:24px;margin-top:16px">' +
-    '<div class="my-warnings-hd"><div style="font:700 15px/1 var(--font-sans);color:var(--text)">Warnings</div>' +
-      '<span class="my-warnings-count">' + n + ' warning' + (n === 1 ? '' : 's') + '</span></div>' +
-    '<div style="font:500 12px/1.5 var(--font-mono);color:var(--muted);margin:6px 0 10px">If you have questions about a warning, speak to your manager.</div>' +
+  return '<section class="stf-card my-warnings">' +
+    '<div class="stf-card-top"><h2>Warnings</h2><span class="my-warnings-count">' + n + ' warning' + (n === 1 ? '' : 's') + '</span></div>' +
+    '<p class="stf-lead">If you have questions about a warning, speak to your manager.</p>' +
     list.map(w =>
       '<div class="my-warning">' +
         '<div class="my-warning-top"><b>' + esc(WARNING_LABEL[w.level] || 'Warning') + '</b><span>' + esc(fmtDateShort(w.issued_on)) + '</span></div>' +
         '<div class="my-warning-reason">' + esc(w.reason) + '</div>' +
       '</div>').join('') +
-  '</div>';
+  '</section>';
 }
 
 // Date of birth, address and emergency contact: shared with onboarding, editable any time
 function personalDetailsCard(ob) {
   const d = ob.details || {};
-  const lbl = t => '<label style="font:600 11px/1 var(--font-sans);color:var(--muted);display:block;margin-bottom:6px">' + t + '</label>';
-  return '<div class="card" style="padding:24px;margin-top:16px">' +
-    '<div style="font:700 15px/1 var(--font-sans);color:var(--text);margin-bottom:6px">Personal details</div>' +
-    '<div style="font:500 12px/1.5 var(--font-mono);color:var(--muted);margin-bottom:18px">Only you and the admin team can see these.</div>' +
-    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:14px" class="pd-grid">' +
-      '<div>' + lbl('Date of birth') + '<input id="pdDob" class="form-control" type="date" max="' + new Date().toISOString().slice(0, 10) + '" value="' + esc(d.date_of_birth || '') + '"></div>' +
-      '<div></div>' +
-      '<div style="grid-column:1/-1">' + lbl('Home address') + '<textarea id="pdAddress" class="form-control" rows="3" placeholder="Street, city, postcode">' + esc(d.address || '') + '</textarea></div>' +
-      '<div>' + lbl('Emergency contact name') + '<input id="pdEcName" class="form-control" type="text" maxlength="100" value="' + esc(d.emergency_contact_name || '') + '"></div>' +
-      '<div>' + lbl('Emergency contact phone') + '<input id="pdEcPhone" class="form-control" type="tel" maxlength="40" value="' + esc(d.emergency_contact_phone || '') + '"></div>' +
-    '</div>' +
-    '<button class="btn btn-primary" style="margin-top:16px" onclick="savePersonalDetails()">Save personal details</button>' +
-  '</div>';
+  return `<section class="stf-card">
+    <div class="stf-card-top"><h2>Personal details</h2></div>
+    <p class="stf-lead">Only you and the office see these.</p>
+    <form class="stf-form" onsubmit="event.preventDefault();savePersonalDetails()">
+      <label for="pdDob">Date of birth</label>
+      <input id="pdDob" class="form-control" type="date" autocomplete="bday" max="${new Date().toISOString().slice(0, 10)}" value="${esc(d.date_of_birth || '')}">
+      <label for="pdAddress">Home address</label>
+      <textarea id="pdAddress" class="form-control" rows="3" autocomplete="street-address" placeholder="Street, town, postcode">${esc(d.address || '')}</textarea>
+      <div class="stf-form-pair">
+        <div><label for="pdEcName">Emergency contact</label><input id="pdEcName" class="form-control" type="text" maxlength="100" placeholder="Their name" value="${esc(d.emergency_contact_name || '')}"></div>
+        <div><label for="pdEcPhone">Their phone number</label><input id="pdEcPhone" class="form-control" type="tel" inputmode="tel" maxlength="40" value="${esc(d.emergency_contact_phone || '')}"></div>
+      </div>
+      <button type="submit" class="btn btn-primary">Save personal details</button>
+    </form>
+  </section>`;
 }
 
 async function savePersonalDetails() {
@@ -10165,21 +10136,25 @@ async function loadEmployeePayslips() {
     const res = await fetch('/api/employee/payslips');
     if (!res.ok) throw new Error('Could not load payslips');
     const slips = await res.json();
-    const head = '<div class="page-head"><div><h1>Payslips</h1><div class="sub">// Your monthly payslips</div></div></div>';
     if (!slips.length) {
-      el.innerHTML = head + '<div class="card" style="padding:28px;text-align:center;color:var(--muted)">No payslips yet. When one is ready it will appear here and you will get a notification.</div>';
+      el.innerHTML = '<div class="stf-card stf-empty"><b>No payslips yet</b><span>When one is ready it appears here, and you get a notification.</span></div>';
       return;
     }
+    const key = p => p.pay_year * 100 + p.pay_month;
+    slips.sort((a, b) => key(b) - key(a));
     const byYear = {};
     slips.forEach(p => { (byYear[p.pay_year] = byYear[p.pay_year] || []).push(p); });
-    el.innerHTML = head + Object.keys(byYear).sort((a, b) => b - a).map(y =>
-      '<div class="card" style="margin-bottom:16px"><div class="card-header"><span class="card-title">' + y + '</span></div><div style="padding:0 16px 8px">' +
-      byYear[y].map(p =>
-        '<div class="ps-row"><div><div class="ps-month">' + MONTHS[p.pay_month] + ' ' + p.pay_year + '</div>' +
-        '<div class="ps-sub">Added ' + fmtDateShort(String(p.created_at).slice(0, 10)) + '</div></div>' +
-        '<div class="ps-actions"><a class="btn btn-ghost btn-sm" href="/api/payslips/' + p.id + '/file" target="_blank" rel="noopener">View</a>' +
-        '<a class="btn btn-sm" href="/api/payslips/' + p.id + '/file?download=1">Download</a></div></div>').join('') +
-      '</div></div>').join('');
+    const row = (p, i) => {
+      const when = MONTHS[p.pay_month] + ' ' + p.pay_year, first = p === slips[0];
+      return `<li class="stf-slip-row ps-row${first ? ' is-latest' : ''}">
+        <span class="stf-slip-ico">${SP_ICON.payslips}</span>
+        <div><b class="ps-month">${MONTHS[p.pay_month]}${first ? ' <i>Latest</i>' : ''}</b><small class="ps-sub">Added ${esc(fmtDateShort(String(p.created_at).slice(0, 10)))}</small></div>
+        <a class="btn ${first ? 'btn-primary' : 'btn-ghost'} btn-sm" href="/api/payslips/${p.id}/file" target="_blank" rel="noopener" aria-label="View the payslip for ${when}">View</a>
+        <a class="stf-icon-btn" href="/api/payslips/${p.id}/file?download=1" aria-label="Download the payslip for ${when}" title="Download">${SP_ICON.download}</a>
+      </li>`;
+    };
+    el.innerHTML = '<div class="stf-slips">' + Object.keys(byYear).sort((a, b) => b - a).map(y =>
+      `<section class="stf-card"><div class="stf-card-top"><h2>${y}</h2><span class="stf-card-tag">${byYear[y].length} ${byYear[y].length === 1 ? 'payslip' : 'payslips'}</span></div><ul class="stf-slip-list">${byYear[y].map(row).join('')}</ul></section>`).join('') + '</div>';
   } catch (e) {
     el.innerHTML = '<div class="alert alert-error">' + esc(e.message) + '</div>';
   }
@@ -10257,6 +10232,7 @@ function obOpen(data, closable) {
       '</div>' +
       '<div class="ob-progress" aria-hidden="true"><div class="ob-progress-bar" id="obBar"></div></div>' +
       '<div class="ob-steps" id="obSteps"></div>' +
+      '<p class="ob-where" id="obWhere"></p>' +
       '<div id="obBody" class="ob-body"></div>' +
     '</div></div>';
   obGo(obFirstOpen() || 'done');
@@ -10302,9 +10278,12 @@ function obChrome() {
     // Finished steps can be revisited; the next open step is reachable; later ones wait
     const reachable = d || k === open;
     return '<button type="button" class="ob-step' + (active ? ' is-active' : '') + (d ? ' is-done' : '') + (reachable ? '' : ' is-locked') + '"' +
-      (reachable ? ' onclick="obGo(\'' + k + '\')"' : ' disabled') + '>' +
+      (reachable ? ' onclick="obGo(\'' + k + '\')"' : ' disabled') + ' aria-label="Step ' + (i + 1) + ': ' + m.label + (d ? ', done' : '') + '"' + (active ? ' aria-current="step"' : '') + '>' +
       '<span class="ob-dot">' + (d ? OB_ICON.check : OB_ICON[m.icon]) + '</span><span class="ob-steplabel">' + (i + 1) + '. ' + m.label + '</span></button>';
   }).join('');
+  // On a phone the steps are squares with a picture in them, so this line says which one is open
+  const at = keys.indexOf(OB.key), where = obEl('obWhere');
+  if (where) where.textContent = at >= 0 ? 'Step ' + (at + 1) + ' of ' + keys.length + ': ' + OB_STEP[OB.key].label : '';
 }
 
 function obGo(key) {
@@ -10944,22 +10923,21 @@ function onboardingCard(ob) {
   const keys = ['details', ...(ob.documents && ob.documents.contract ? ['contract'] : []), 'nda', ...(ob.needs_starter ? ['starter'] : []), 'id'];
   const done = keys.filter(k => ob.steps[k]).length;
   const labels = { details: 'Your details', id: 'ID (passport or driving licence)', starter: 'New starter form', nda: 'Team member agreement', contract: 'Contract' };
-  const pct = Math.round(done / keys.length * 100);
-  return '<div class="card" style="padding:24px;margin-top:16px">' +
-    '<div style="font:700 15px/1 var(--font-sans);color:var(--text);margin-bottom:6px">Profile checklist</div>' +
-    '<div class="ob-prof-bar"><span style="width:' + pct + '%"></span></div>' +
-    '<ul class="ob-prof-list">' + keys.map(k => '<li class="' + (ob.steps[k] ? 'is-done' : '') + '"><span>' + (ob.steps[k] ? '✓' : '○') + '</span>' + labels[k] + '</li>').join('') + '</ul>' +
-    (done < keys.length
-      ? '<button class="btn btn-primary" style="margin-top:14px" onclick="startOnboarding()">' + (keys.filter(k => !ob.steps[k]).join() === 'id' ? 'Upload my ID' : 'Complete my profile') + '</button>'
-      : '<div style="color:var(--positive);font:600 13px/1.4 var(--font-sans);margin-top:12px">Everything is complete.</div>') +
-    ((ob.signed.nda || ob.signed.starter || ob.signed.contract) ? '<div class="ob-links" style="margin-top:14px">' +
-      (ob.signed.contract ? '<a class="btn btn-ghost btn-sm" href="/api/employee/onboarding/signed/contract?download=1">Download my signed contract</a>' : '') +
-      (ob.signed.nda ? '<a class="btn btn-ghost btn-sm" href="/api/employee/onboarding/signed/nda?download=1">Download my signed agreement</a>' : '') +
-      (ob.signed.starter ? '<a class="btn btn-ghost btn-sm" href="/api/employee/onboarding/signed/starter?download=1">Download my starter form</a>' : '') + '</div>' : '') +
-  '</div>';
+  const pct = Math.round(done / keys.length * 100), left = keys.filter(k => !ob.steps[k]);
+  const link = (kind, label) => `<a class="btn btn-ghost" href="/api/employee/onboarding/signed/${kind}?download=1">${SP_ICON.download}<span>${label}</span></a>`;
+  return `<section class="stf-card stf-check">
+    <div class="stf-card-top"><h2>Profile checklist</h2><span class="stf-card-tag">${left.length ? done + ' of ' + keys.length + ' done' : 'All done'}</span></div>
+    <div class="stf-meter" role="img" aria-label="${done} of ${keys.length} steps done"><i style="width:${pct}%"></i></div>
+    <ul class="stf-steps">${keys.map(k => `<li class="${ob.steps[k] ? 'is-done' : ''}"><span aria-hidden="true">${ob.steps[k] ? SP_ICON.check : ''}</span>${labels[k]}<small>${ob.steps[k] ? 'Done' : 'To do'}</small></li>`).join('')}</ul>
+    ${left.length ? `<div class="stf-card-actions"><button type="button" class="btn btn-primary" onclick="startOnboarding()">${left.join() === 'id' ? 'Upload my ID' : 'Complete my profile'}</button></div>` : ''}
+    ${ob.signed.nda || ob.signed.starter || ob.signed.contract ? `<div class="stf-downloads">${ob.signed.contract ? link('contract', 'My signed contract') : ''}${ob.signed.nda ? link('nda', 'My signed agreement') : ''}${ob.signed.starter ? link('starter', 'My starter form') : ''}</div>` : ''}
+  </section>`;
 }
 
 // ─── EMPLOYEE DIRECTORY (staff portal) ────────────────────────────────────────
+// ─── STAFF PORTAL: Team ──────────────────────────────────────────────────────
+// Everyone who works here, by department, with a search box and a button to email each one
+let _spTeam = [];
 async function loadEmployeeDirectory() {
   const el = document.getElementById('directoryContent');
   if (!el) return;
@@ -10967,53 +10945,37 @@ async function loadEmployeeDirectory() {
   try {
     const res = await fetch('/api/employees/all');
     const all = res.ok ? await res.json() : [];
-    // Active employees only, sorted by name
-    const active = all.filter(e => e.active);
-
-    // Group by department (blank → "Other")
-    const deptMap = {};
-    active.forEach(e => {
-      const dept = (e.department || 'Other').trim();
-      if (!deptMap[dept]) deptMap[dept] = [];
-      deptMap[dept].push(e);
-    });
-    const depts = Object.keys(deptMap).sort((a, b) => a === 'Other' ? 1 : b === 'Other' ? -1 : a.localeCompare(b));
-
-    const card = (e) => {
-      const initials = (e.name || '?').split(' ').map(w => w[0]).join('').slice(0,2).toUpperCase();
-      const typeColors = { payroll:'var(--accent)', self_employed:'var(--positive)', contractor:'var(--warning)', intern:'var(--muted)' };
-      const avatarBg = typeColors[e.employment_type] || 'var(--accent)';
-      return '<div style="display:flex;align-items:center;gap:14px;padding:14px 0;border-bottom:1px solid var(--border)">' +
-        '<div style="width:42px;height:42px;border-radius:4px;background:' + avatarBg + ';display:flex;align-items:center;justify-content:center;font:700 14px/1 var(--font-mono);color:#1a1a1f;flex-shrink:0">' + initials + '</div>' +
-        '<div style="flex:1;min-width:0">' +
-          '<div style="font:600 14px/1.2 var(--font-sans);color:var(--text)">' + esc(e.name) + '</div>' +
-          (e.job_title ? '<div style="font:500 11px/1 var(--font-mono);color:var(--muted);margin-top:3px">' + esc(e.job_title) + '</div>' : '') +
-        '</div>' +
-        (e.email
-          ? '<a href="mailto:' + esc(e.email) + '" style="font:500 12px/1 var(--font-mono);color:var(--accent);text-decoration:none;white-space:nowrap;flex-shrink:0" title="Send email">' + esc(e.email) + '</a>'
-          : '<span style="font:500 12px/1 var(--font-mono);color:var(--muted)">No email</span>') +
-      '</div>';
-    };
-
-    el.innerHTML =
-      '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px">' +
-        '<div>' +
-          '<div style="font:400 14px/1.4 var(--font-sans);color:var(--muted)">' + active.length + ' active team members · ' + depts.length + ' department' + (depts.length !== 1 ? 's' : '') + '</div>' +
-        '</div>' +
-      '</div>' +
-      depts.map(dept => {
-        const members = deptMap[dept];
-        return '<div class="card" style="padding:20px 24px;margin-bottom:16px">' +
-          '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px">' +
-            '<div style="font:700 13px/1 var(--font-sans);color:var(--accent)">' + esc(dept) + '</div>' +
-            '<div style="font:600 11px/1 var(--font-mono);color:var(--muted)">' + members.length + ' member' + (members.length !== 1 ? 's' : '') + '</div>' +
-          '</div>' +
-          '<div>' + members.map(card).join('') + '</div>' +
-        '</div>';
-      }).join('');
+    _spTeam = all.filter(e => e.active);
+    el.innerHTML = `<div class="stf-team">
+      <label class="stf-search">${SP_ICON.search}<input id="spTeamSearch" type="search" placeholder="Search ${_spTeam.length} ${_spTeam.length === 1 ? 'person' : 'people'}" autocomplete="off" autocapitalize="off" enterkeyhint="search" oninput="spPaintTeam()" aria-label="Search the team by name, job or department"></label>
+      <div id="spTeamList"></div>
+    </div>`;
+    spPaintTeam();
   } catch (e) {
-    el.innerHTML = '<div class="alert alert-error">Failed to load directory: ' + e.message + '</div>';
+    el.innerHTML = '<div class="alert alert-error">The team list did not load: ' + esc(e.message) + '</div>';
   }
+}
+function spPaintTeam() {
+  const box = document.getElementById('spTeamList');
+  if (!box) return;
+  const q = (document.getElementById('spTeamSearch')?.value || '').trim().toLowerCase();
+  const me = Number((window.currentUser || {}).employee_id);
+  const list = _spTeam.filter(e => !q || [e.name, e.job_title, e.department].some(v => String(v || '').toLowerCase().includes(q)));
+  if (!list.length) {
+    box.innerHTML = `<div class="stf-card stf-empty"><b>${q ? 'Nobody matches “' + esc(q) + '”' : 'Nobody is listed yet'}</b><span>${q ? 'Try a first name, a job title or a department.' : 'People appear here once the office adds them.'}</span></div>`;
+    return;
+  }
+  const groups = {};
+  list.forEach(e => { const d = (e.department || '').trim() || 'Other'; (groups[d] = groups[d] || []).push(e); });
+  const names = Object.keys(groups).sort((a, b) => (a === 'Other') - (b === 'Other') || a.localeCompare(b));
+  box.innerHTML = names.map(d => `<section class="stf-card stf-team-dept">
+    <div class="stf-card-top"><h2>${esc(d)}</h2><span class="stf-card-tag">${groups[d].length} ${groups[d].length === 1 ? 'person' : 'people'}</span></div>
+    <ul class="stf-people">${groups[d].map(e => `<li>
+      <span class="stf-avatar">${esc(empInitials(e.name))}</span>
+      <div><b>${esc(e.name)}${Number(e.id) === me ? ' <i>You</i>' : ''}</b><small>${esc(e.job_title || '')}</small></div>
+      ${e.email && Number(e.id) !== me ? `<a class="stf-person-mail" href="mailto:${esc(e.email)}">${esc(e.email)}</a><a class="stf-icon-btn" href="mailto:${esc(e.email)}" aria-label="Email ${esc(e.name)}" title="Email ${esc(e.name)}">${SP_ICON.mail}</a>` : ''}
+    </li>`).join('')}</ul>
+  </section>`).join('');
 }
 
 // ─── DEAL TRACKER ─────────────────────────────────────────────────────────────
@@ -11893,82 +11855,6 @@ async function confirmDealImport() {
     showToast('Import failed: ' + e.message, 'error');
     if (btn) { btn.disabled = false; btn.textContent = 'Import ' + rows.length + ' rows'; }
   }
-}
-
-// ─── EMPLOYEE REMINDERS ───────────────────────────────────────────────────────
-async function empToggleReminder(id) {
-  try {
-    await fetch('/api/employee/reminders/' + id + '/done', { method: 'PATCH' });
-    const res = await fetch('/api/employee/reminders');
-    window._empReminders = res.ok ? await res.json() : window._empReminders;
-    const card = document.getElementById('empRemindersCard');
-    if (card) {
-      const inner = card.querySelector('[style*="padding:4px"]');
-      if (inner) inner.innerHTML = empRemindersHtmlStandalone();
-    }
-  } catch(e) { console.warn('Toggle reminder failed', e); }
-}
-
-async function empDeleteReminder(id) {
-  try {
-    await fetch('/api/employee/reminders/' + id, { method: 'DELETE' });
-    const res = await fetch('/api/employee/reminders');
-    window._empReminders = res.ok ? await res.json() : (window._empReminders||[]).filter(r => r.id !== id);
-    const card = document.getElementById('empRemindersCard');
-    if (card) {
-      const inner = card.querySelector('[style*="padding:4px"]');
-      if (inner) inner.innerHTML = empRemindersHtmlStandalone();
-    }
-  } catch(e) { console.warn('Delete reminder failed', e); }
-}
-
-async function empAddReminder() {
-  const inp = document.getElementById('empReminderInput');
-  const dt  = document.getElementById('empReminderDate');
-  if (!inp || !inp.value.trim()) return;
-  try {
-    await fetch('/api/employee/reminders', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: inp.value.trim(), reminder_date: dt ? dt.value || null : null })
-    });
-    if (inp) inp.value = '';
-    if (dt)  dt.value  = '';
-    const res = await fetch('/api/employee/reminders');
-    window._empReminders = res.ok ? await res.json() : window._empReminders;
-    const card = document.getElementById('empRemindersCard');
-    if (card) {
-      const inner = card.querySelector('[style*="padding:4px"]');
-      if (inner) inner.innerHTML = empRemindersHtmlStandalone();
-    }
-  } catch(e) { console.warn('Add reminder failed', e); }
-}
-
-function empRemindersHtmlStandalone() {
-  const reminders = window._empReminders || [];
-  const pending = reminders.filter(r => !r.is_done);
-  const done    = reminders.filter(r => r.is_done);
-  const fmtDate = d => { if (!d) return ''; const dt = new Date(d+'T12:00:00'); return dt.toLocaleDateString('en-GB',{day:'numeric',month:'short'}); };
-  const itemHtml = r => {
-    const isPast = r.reminder_date && r.reminder_date.slice(0,10) < new Date().toLocaleDateString('en-CA');
-    return '<div style="display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--border)">' +
-      '<div onclick="empToggleReminder(' + r.id + ')" style="width:18px;height:18px;border:2px solid ' + (r.is_done?'var(--primary)':'var(--border)') + ';border-radius:3px;flex-shrink:0;cursor:pointer;display:flex;align-items:center;justify-content:center;background:' + (r.is_done?'var(--primary)':'transparent') + '">' +
-        (r.is_done ? '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round"><polyline points="2,6 5,9 10,3"/></svg>' : '') +
-      '</div>' +
-      '<div style="flex:1;min-width:0">' +
-        '<div style="font:600 13px/1 var(--font-sans);color:' + (r.is_done?'var(--dim)':'var(--text)') + ';' + (r.is_done?'text-decoration:line-through':'') + ';white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(r.title) + '</div>' +
-        (r.reminder_date ? '<div style="font:500 10px/1 var(--font-mono);color:' + (isPast&&!r.is_done?'var(--negative)':'var(--muted)') + ';margin-top:3px">' + fmtDate(r.reminder_date) + (isPast&&!r.is_done?' · overdue':'') + '</div>' : '') +
-      '</div>' +
-      '<button onclick="empDeleteReminder(' + r.id + ')" style="background:none;border:none;color:var(--dim);cursor:pointer;font-size:14px;padding:2px 4px;flex-shrink:0">×</button>' +
-    '</div>';
-  };
-  const listHtml = pending.map(itemHtml).join('') + (done.length ? '<div style="font:600 9px/1 var(--font-mono);color:var(--dim);letter-spacing:.5px;margin:10px 0 4px">COMPLETED</div>' + done.slice(0,3).map(itemHtml).join('') : '');
-  return '<div id="empRemindersList">' + (listHtml || '<div style="color:var(--muted);font:500 12px/1.5 var(--font-mono);padding:12px 0;text-align:center">No reminders yet.<br>Add one below.</div>') + '</div>' +
-    '<div style="display:flex;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">' +
-      '<input id="empReminderInput" class="form-control" style="flex:1;font-size:12px;padding:7px 10px" placeholder="Add a reminder..." onkeydown="if(event.keyCode===13)empAddReminder()">' +
-      '<input id="empReminderDate" class="form-control" type="date" style="width:130px;font-size:12px;padding:7px 8px">' +
-      '<button class="btn btn-primary btn-sm" onclick="empAddReminder()">+</button>' +
-    '</div>';
 }
 
 function renderDealsByInitials(filtered) {
@@ -12987,50 +12873,50 @@ async function deleteEmployeePortfolioEvent(id) {
 let empCalYear  = new Date().getFullYear();
 let empCalMonth = new Date().getMonth() + 1;
 
-async function loadEmployeeCalendar() {
-  const MONTHS_FULL = ['January','February','March','April','May','June','July','August','September','October','November','December'];
-  const DAYS = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+// The "Request time off" window. It lives at the end of the page (so it covers everything)
+// and is made the first time it is wanted: from the calendar, or from Home.
+function empEnsureRequestModal() {
+  if (document.getElementById('empDayOffModal')) return;
+  const m = document.createElement('div');
+  m.className = 'modal-overlay';
+  m.id = 'empDayOffModal';
+  m.innerHTML = `<div class="modal stf-modal" role="dialog" aria-modal="true" aria-labelledby="empReqTitle">
+      <div class="stf-sheet-grip" aria-hidden="true"></div>
+      <div class="stf-sheet-head"><h2 id="empReqTitle">Request time off</h2><button type="button" class="stf-sheet-x" aria-label="Close" onclick="closeModal('empDayOffModal')">${SP_ICON.x}</button></div>
+      <form class="stf-form stf-request" onsubmit="event.preventDefault();submitEmpDayOff()">
+        <div class="stf-form-pair is-two">
+          <div><label for="empDayOffDate">From</label><input class="form-control" type="date" id="empDayOffDate" onchange="empDayOffSyncEnd();empRequestPreview()"></div>
+          <div><label for="empDayOffEndDate">To</label><input class="form-control" type="date" id="empDayOffEndDate" onchange="empRequestPreview()"></div>
+        </div>
+        <label for="empDayOffType">Full or half days</label>
+        <select class="form-control" id="empDayOffType" onchange="empRequestPreview()"><option value="1">Full days</option><option value="0.5">Half days</option></select>
+        <div id="empReqPreview" class="hr-preview" aria-live="polite"></div>
+        <label for="empDayOffReason">Reason <span>(the office sees this)</span></label>
+        <textarea id="empDayOffReason" class="form-control" rows="3" maxlength="500" placeholder="e.g. Annual leave, medical appointment"></textarea>
+        <button type="submit" class="btn btn-primary" id="empReqSubmit">Submit request</button>
+      </form>
+    </div>`;
+  m.addEventListener('click', function(e) { if (e.target === m) closeModal('empDayOffModal'); });
+  document.body.appendChild(m);
+}
 
-  // Build page scaffold once
+// ─── STAFF PORTAL: Calendar ──────────────────────────────────────────────────
+// One month at a time. A day says what it is with a mark, not with tiny writing: their own
+// time off is filled in blue, a request still waiting is outlined, a bank holiday is shaded,
+// and a dot means someone else is away. Tapping a day says what is on it and offers to ask
+// for it off. Beside the month (under it on a phone): their requests, and who is away soon.
+let _empCalSeq = 0;
+async function loadEmployeeCalendar() {
+  const page = document.getElementById('page-calendar');
+  if (!page) return;
   let container = document.getElementById('empCalContainer');
   if (!container) {
-    const page = document.getElementById('page-calendar');
-    if (!page) return;
-    page.innerHTML =
-      '<div class="page-head">' +
-        '<div class="page-head-note">Click a date to ask for it off, or drag across several.</div>' +
-        '<button class="btn btn-primary" onclick="openEmpDayOffModal()">+ Request a day off</button>' +
-      '</div>' +
-      '<div id="empCalContainer"></div>';
+    page.innerHTML = '<div id="empCalContainer"></div>';
     container = document.getElementById('empCalContainer');
   }
-
-  // Ensure the request modal lives at body level (correct overlay behaviour)
-  if (!document.getElementById('empDayOffModal')) {
-    const m = document.createElement('div');
-    m.className = 'modal-overlay';
-    m.id = 'empDayOffModal';
-    m.innerHTML =
-      '<div class="modal" style="max-width:460px">' +
-        '<div class="modal-header"><span class="modal-title" id="empReqTitle">Request time off</span>' +
-          '<button class="modal-close" onclick="closeModal(\'empDayOffModal\')">×</button></div>' +
-        '<div style="padding:20px;display:flex;flex-direction:column;gap:14px">' +
-          '<div class="form-row" style="display:flex;gap:10px">' +
-            '<div class="form-group" style="flex:1"><label>From</label><input type="date" id="empDayOffDate" onchange="empDayOffSyncEnd();empRequestPreview()"></div>' +
-            '<div class="form-group" style="flex:1"><label>To</label><input type="date" id="empDayOffEndDate" onchange="empRequestPreview()"></div>' +
-          '</div>' +
-          '<div class="form-group"><label>Type</label>' +
-            '<select id="empDayOffType" onchange="empRequestPreview()"><option value="1">Full days</option><option value="0.5">Half days</option></select></div>' +
-          '<div id="empReqPreview" class="hr-preview"></div>' +
-          '<div class="form-group"><label>Reason <span style="color:var(--muted);font-weight:400">(required)</span></label><textarea id="empDayOffReason" class="form-control" rows="3" placeholder="e.g. Annual leave, medical appointment…"></textarea></div>' +
-          '<button class="btn btn-primary" id="empReqSubmit" style="width:100%" onclick="submitEmpDayOff()">Submit request</button>' +
-        '</div>' +
-      '</div>';
-    m.addEventListener('click', function(e) { if (e.target === m) closeModal('empDayOffModal'); });
-    document.body.appendChild(m);
-  }
-
-  container.innerHTML = '<div class="skeleton" style="height:400px;border-radius:4px"></div>';
+  empEnsureRequestModal();
+  if (!container.querySelector('.stf-cal')) container.innerHTML = '<div class="skeleton" style="height:400px;border-radius:4px"></div>';
+  const seq = ++_empCalSeq;
 
   try {
     const [requestsRes, teamRes, upcomingRes, groupsRes, bhMap] = await Promise.all([
@@ -13042,278 +12928,132 @@ async function loadEmployeeCalendar() {
     ]);
     const allRequests = requestsRes.ok ? await requestsRes.json() : [];
     const reqGroups = groupsRes.ok ? await groupsRes.json() : [];
+    const teamRecords = teamRes.ok ? await teamRes.json() : [];
+    const upcomingData = upcomingRes.ok ? await upcomingRes.json() : { dayOffs: [], reminders: [] };
+    if (seq !== _empCalSeq) return; // a newer month was asked for while this one loaded
     window._empReqGroups = {}; window._empReqByDate = {};
     reqGroups.forEach(g => { window._empReqGroups[g.key] = g; g.dates.forEach(d => { window._empReqByDate[d] = g; }); });
     window._empBH = bhMap;
-    const teamRecords = teamRes.ok    ? await teamRes.json()     : [];
-    const upcomingData = upcomingRes.ok ? await upcomingRes.json() : { dayOffs: [], reminders: [] };
-    const upcomingDayOffs = upcomingData.dayOffs || [];
-    const upcomingReminders = upcomingData.reminders || [];
 
-    // Own requests this month: date → request
-    const monthPrefix = empCalYear + '-' + String(empCalMonth).padStart(2,'0');
-    const myRequests  = allRequests.filter(r => (r.request_date||'').startsWith(monthPrefix));
+    // Their own requests this month: date → request
+    const monthPrefix = empCalYear + '-' + String(empCalMonth).padStart(2, '0');
     const myMap = {};
-    myRequests.forEach(r => { myMap[r.request_date.slice(0,10)] = r; });
+    allRequests.filter(r => (r.request_date || '').startsWith(monthPrefix)).forEach(r => { myMap[r.request_date.slice(0, 10)] = r; });
 
-    // Team days off: date → [names] (exclude self)
+    // Everyone else's days off: date → [names]
     const teamMap = {};
     const myEmpId = String((window.currentUser || {}).employee_id || '');
     (Array.isArray(teamRecords) ? teamRecords : []).forEach(r => {
-      if (String(r.employee_id) === myEmpId) return;
-      if (!(parseFloat(r.is_day_off) > 0)) return;
-      const d = (r.record_date || '').slice(0,10);
+      if (String(r.employee_id) === myEmpId || !(parseFloat(r.is_day_off) > 0)) return;
+      const d = (r.record_date || '').slice(0, 10);
       if (!d.startsWith(monthPrefix)) return;
-      if (!teamMap[d]) teamMap[d] = [];
-      const name = r.employee_name || r.name || ('Emp#' + r.employee_id);
-      const firstName = name.split(' ')[0];
-      if (!teamMap[d].find(n => n.full === name)) teamMap[d].push({ full: name, first: firstName });
+      const name = r.employee_name || r.name || 'Someone';
+      if (!(teamMap[d] = teamMap[d] || []).find(n => n.full === name)) teamMap[d].push({ full: name, first: name.split(' ')[0] });
     });
 
-    // Store data for clickable day detail popup
-    window._empCalMyMap   = myMap;
-    window._empCalTeamMap = teamMap;
-    window._empCalTodayStr = new Date().toLocaleDateString('en-CA');
-    const todayStr = window._empCalTodayStr;
+    const now = new Date(), todayStr = now.toLocaleDateString('en-CA');
+    window._empCalMyMap = myMap; window._empCalTeamMap = teamMap; window._empCalTodayStr = todayStr;
+    const thisMonth = empCalYear === now.getFullYear() && empCalMonth === now.getMonth() + 1;
 
-    // Calendar grid
-    const firstDay    = new Date(empCalYear, empCalMonth - 1, 1);
+    // The month
     const daysInMonth = new Date(empCalYear, empCalMonth, 0).getDate();
-    let startDow = firstDay.getDay();
-    startDow = startDow === 0 ? 6 : startDow - 1;
-
-    let gridHtml = '<div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin-bottom:8px">';
-    DAYS.forEach(day => { gridHtml += '<div style="text-align:center;font:700 11px/1 var(--font-mono);color:var(--text-2);padding:6px 0;letter-spacing:.5px">' + day + '</div>'; });
-    gridHtml += '</div><div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px">';
-
-    for (let i = 0; i < startDow; i++) gridHtml += '<div></div>';
-
+    const startDow = (new Date(empCalYear, empCalMonth - 1, 1).getDay() + 6) % 7; // Monday first
+    const cells = [];
+    for (let i = 0; i < startDow; i++) cells.push('<span class="stf-day is-blank" aria-hidden="true"></span>');
     for (let d = 1; d <= daysInMonth; d++) {
-      const dateStr = empCalYear + '-' + String(empCalMonth).padStart(2,'0') + '-' + String(d).padStart(2,'0');
-      const rec    = myMap[dateStr];
-      const team   = teamMap[dateStr] || [];
-      const isToday = dateStr === todayStr;
-      const isPast  = dateStr < todayStr;
-      const status  = rec ? rec.status : null;
-
-      let border = isToday ? '2px solid var(--primary)' : '1px solid var(--border)';
-      let bg = isPast ? 'var(--surface)' : 'var(--surface-2)';
-      let statusBar = '';
-      if (status === 'pending')  { bg = '#d9770618'; border = '1px solid #fb923c55'; statusBar = '<div style="font:700 9px/1 var(--font-mono);color:#fb923c;margin-top:4px;letter-spacing:.5px;width:100%;text-align:center">PENDING</div>'; }
-      else if (status === 'approved') { bg = '#6ee7d418'; border = '1px solid #6ee7b455'; statusBar = '<div style="font:700 9px/1 var(--font-mono);color:var(--primary);margin-top:4px;letter-spacing:.5px;width:100%;text-align:center">MY DAY OFF</div>'; }
-      else if (status === 'declined') { bg = '#ef444412'; border = '1px solid #f8717155'; statusBar = '<div style="font:700 9px/1 var(--font-mono);color:#f87171;margin-top:4px;letter-spacing:.5px;width:100%;text-align:center">DECLINED</div>'; }
-
-      // Weekends and bank holidays never count against the allowance
-      const colIdx = (startDow + d - 1) % 7;
-      const isWeekend = colIdx >= 5;
-      const bhName = bhMap.get(dateStr) || '';
-      let bhHtml = '';
-      if (bhName) {
-        if (!status) { bg = '#f59e0b14'; border = isToday ? border : '1px solid #f59e0b55'; }
-        bhHtml = '<div class="emp-cal-bh" title="' + esc(bhName) + '">' + esc(bhName) + '</div>';
-      } else if (isWeekend && !status && !isToday) {
-        bg = 'var(--surface)';
-      }
-
-      let teamHtml = '';
-      if (team.length) {
-        teamHtml = team.slice(0, 3).map(n => {
-          const label = n.first || n;
-          return '<div style="font:600 9px/1.3 var(--font-mono);background:#7c3aed30;color:#c4b5fd;border-radius:3px;padding:2px 5px;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%">' + esc(label) + '</div>';
-        }).join('');
-        if (team.length > 3) teamHtml += '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-top:2px">+' + (team.length-3) + ' more</div>';
-      }
-
-      gridHtml +=
-        '<div class="emp-cal-day" data-date="' + dateStr + '" style="background:' + bg + ';border:' + border + ';border-radius:3px;padding:8px 6px 6px;min-height:72px;cursor:pointer;display:flex;flex-direction:column;align-items:center;user-select:none"'
-        + ' onmousedown="empDayMouseDown(event,\'' + dateStr + '\')" onmouseenter="empDayMouseEnter(\'' + dateStr + '\')" ontouchstart="empDayMouseDown(event,\'' + dateStr + '\')">' +
-          '<div style="font:' + (isToday?'800':'700') + ' 15px/1 var(--font-mono);color:' + (isToday?'var(--primary)':(isPast||isWeekend)?'var(--dim)':'var(--text)') + ';width:100%;text-align:center">' + d + '</div>' +
-          statusBar + bhHtml + teamHtml +
-        '</div>';
+      const dateStr = monthPrefix + '-' + String(d).padStart(2, '0');
+      const rec = myMap[dateStr], team = teamMap[dateStr] || [], status = rec ? rec.status : '';
+      const half = rec && parseFloat(rec.is_day_off) === 0.5;
+      const weekend = (startDow + d - 1) % 7 >= 5, bh = bhMap.get(dateStr) || '';
+      const cls = ['stf-day', 'emp-cal-day'];
+      if (dateStr === todayStr) cls.push('is-today');
+      if (dateStr < todayStr) cls.push('is-past');
+      if (weekend) cls.push('is-weekend');
+      if (bh) cls.push('is-bh');
+      if (status === 'approved') cls.push('is-mine'); else if (status === 'pending') cls.push('is-wait'); else if (status === 'declined') cls.push('is-declined');
+      const tag = status === 'approved' ? (half ? 'Half day' : 'Off') : status === 'pending' ? 'Waiting' : status === 'declined' ? 'Declined' : bh;
+      const said = [new Date(dateStr + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }),
+        dateStr === todayStr ? 'today' : '', bh ? 'bank holiday: ' + bh : '',
+        status === 'approved' ? 'your time off' : status === 'pending' ? 'your request, waiting for approval' : status === 'declined' ? 'your request was declined' : '',
+        team.length ? 'away: ' + team.map(n => n.full).join(', ') : ''].filter(Boolean).join(', ');
+      cells.push(`<button type="button" class="${cls.join(' ')}" data-date="${dateStr}" aria-label="${esc(said)}" onpointerdown="empDayPointerDown(event,'${dateStr}')" onmouseenter="empDayMouseEnter('${dateStr}')" onclick="empDayTap(event,'${dateStr}')">
+        <b>${d}</b>${tag ? `<i class="stf-day-tag">${esc(tag)}</i>` : ''}
+        ${team.length ? `<span class="stf-day-away">${team.slice(0, 3).map(n => `<em>${esc(n.first)}</em>`).join('')}${team.length > 3 ? `<em class="is-more">+${team.length - 3}</em>` : ''}</span>` : ''}
+      </button>`);
     }
-    gridHtml += '</div>' +
-      '<div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:12px;font:500 11px/1 var(--font-mono);color:var(--muted)">' +
-        '<span><span style="display:inline-block;width:10px;height:10px;background:#d9770618;border:1px solid #fb923c55;border-radius:3px;margin-right:4px;vertical-align:middle"></span>Pending</span>' +
-        '<span><span style="display:inline-block;width:10px;height:10px;background:#6ee7d418;border:1px solid #6ee7b455;border-radius:3px;margin-right:4px;vertical-align:middle"></span>My day off</span>' +
-        '<span><span style="display:inline-block;width:10px;height:10px;background:#7c3aed30;border-radius:3px;margin-right:4px;vertical-align:middle"></span>Team off</span>' +
-        '<span><span style="display:inline-block;width:10px;height:10px;background:#f59e0b14;border:1px solid #f59e0b55;border-radius:3px;margin-right:4px;vertical-align:middle"></span>Bank holiday</span>' +
-        '<span style="color:var(--dim)">Weekends and bank holidays are never counted against your allowance</span>' +
-      '</div>';
 
-    // Upcoming panel: team day-offs + staff-visible reminders
-    const MONS = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
+    // Who is away soon, and dates from the office
+    const until = spISO(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 60));
+    const soon = spAwayItems(upcomingData.dayOffs, todayStr, until);
+    (upcomingData.reminders || []).forEach(r => { const d = String(r.virtual_date || '').slice(0, 10); if (d >= todayStr && d <= until) soon.push({ date: d, title: r.title, sub: 'From the office', cls: 'is-office' }); });
+    soon.sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
 
-    const dayOffItems = upcomingDayOffs.slice(0, 8).map(r => {
-      const rd = new Date(r.date);
-      const label = parseFloat(r.is_day_off) === 0.5 ? 'Half day' : 'Day off';
-      return '<div style="display:flex;gap:12px;padding:10px 0;border-bottom:1px solid var(--border);align-items:center">' +
-        '<div style="width:36px;min-width:36px;text-align:center;background:#7c3aed22;border:1px solid #7c3aed44;border-radius:3px;padding:5px 0">' +
-          '<div style="font:800 13px/1 var(--font-mono);color:#a78bfa">' + rd.getUTCDate() + '</div>' +
-          '<div style="font:600 9px/1 var(--font-mono);color:#a78bfa;margin-top:3px">' + MONS[rd.getUTCMonth()] + '</div>' +
-        '</div>' +
-        '<div style="flex:1"><div style="font:600 12px/1 var(--font-sans);color:var(--text)">' + esc(r.employee_name) + '</div>' +
-          '<div style="font:600 10px/1 var(--font-mono);color:var(--muted);margin-top:3px">' + label.toUpperCase() + '</div></div>' +
-      '</div>';
-    }).join('');
-
-    const remItems = upcomingReminders.slice(0, 5).map(r => {
-      const rd = new Date(r.virtual_date);
-      return '<div style="display:flex;gap:12px;padding:10px 0;border-bottom:1px solid var(--border);align-items:center">' +
-        '<div style="width:36px;min-width:36px;text-align:center;background:var(--accent);border:1px solid var(--accent);border-radius:3px;padding:5px 0">' +
-          '<div style="font:800 13px/1 var(--font-mono);color:#fff">' + rd.getUTCDate() + '</div>' +
-          '<div style="font:600 9px/1 var(--font-mono);color:rgba(255,255,255,0.75);margin-top:3px">' + MONS[rd.getUTCMonth()] + '</div>' +
-        '</div>' +
-        '<div style="flex:1"><div style="font:600 12px/1 var(--font-sans);color:var(--text)">' + esc(r.title) + '</div>' +
-          '<div style="font:600 10px/1 var(--font-mono);color:var(--muted);margin-top:3px">' + (r.category||'').toUpperCase() + '</div></div>' +
-      '</div>';
-    }).join('');
-
-    const remHtml = dayOffItems + remItems;
-
-    const requestsCard = empRequestsCard(reqGroups);
-
-    container.innerHTML =
-      '<div style="display:flex;gap:12px;align-items:center;margin-bottom:16px">' +
-        '<button class="btn btn-ghost" onclick="empCalPrev()">‹ Prev</button>' +
-        '<div style="flex:1;text-align:center;font:700 16px/1 var(--font-sans);color:var(--text)">' + MONTHS_FULL[empCalMonth-1] + ' ' + empCalYear + '</div>' +
-        '<button class="btn btn-ghost" onclick="empCalNext()">Next ›</button>' +
-      '</div>' +
-      '<div class="stack-on-phone" style="display:grid;grid-template-columns:3fr 2fr;gap:16px">' +
-        '<div class="card">' +
-          '<div class="card-header"><span class="card-title">Team calendar</span>' +
-            '<span style="font:700 11px/1 var(--font-mono);color:var(--muted)">' + myRequests.length + ' request' + (myRequests.length!==1?'s':'') + ' this month</span></div>' +
-          '<div style="padding:16px">' + gridHtml + '</div>' +
-          '<div style="padding:0 16px 12px;font:500 11px/1 var(--font-mono);color:var(--muted)">Click a date for details, or click-and-drag across multiple dates to request them all at once</div>' +
-        '</div>' +
-        '<div class="card"><div class="card-header"><span class="card-title">What\'s coming up</span><span style="font:400 12.5px/1 var(--font-sans);color:var(--muted)">Next 60 days</span></div>' +
-          '<div style="padding:4px 16px 12px">' + (remHtml || '<div style="color:var(--muted);font-size:0.82rem;padding:12px 0">No upcoming team events or days off</div>') + '</div>' +
-        '</div>' +
-      '</div>' + requestsCard;
-
-  } catch(e) {
-    container.innerHTML = '<div class="alert alert-error">Failed to load calendar: ' + e.message + '</div>';
+    container.innerHTML = `<div class="stf-cal">
+      <div class="stf-cal-bar">
+        <div class="stf-cal-nav">
+          <button type="button" class="stf-icon-btn is-prev" onclick="empCalPrev()" aria-label="Previous month">${SP_ICON.chev}</button>
+          <h2 aria-live="polite">${MONTHS[empCalMonth]} ${empCalYear}</h2>
+          <button type="button" class="stf-icon-btn" onclick="empCalNext()" aria-label="Next month">${SP_ICON.chev}</button>
+        </div>
+        ${thisMonth ? '' : '<button type="button" class="btn btn-ghost stf-cal-today" onclick="empCalToday()">Today</button>'}
+        <button type="button" class="btn btn-primary stf-cal-ask" onclick="openEmpDayOffModal()">Request time off</button>
+      </div>
+      <div class="stf-cal-cols">
+        <section class="stf-card stf-cal-card">
+          <div class="stf-week" aria-hidden="true">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(w => `<span>${w}</span>`).join('')}</div>
+          <div class="stf-month">${cells.join('')}</div>
+          <ul class="stf-cal-key">
+            <li><i class="is-mine"></i>Your time off</li><li><i class="is-wait"></i>Waiting for approval</li>
+            <li><i class="is-bh"></i>Bank holiday</li><li><i class="is-away"></i>Someone is away</li>
+          </ul>
+          <p class="stf-none stf-cal-hint"><span class="stf-by-mouse">Click a date to see what is on it or to ask for it off. Drag across several to ask for them all at once.</span><span class="stf-by-touch">Tap a date to see what is on it or to ask for it off.</span> Weekends and bank holidays never count against your allowance.</p>
+        </section>
+        <div class="stf-cal-side">
+          ${empRequestsCard(reqGroups)}
+          <section class="stf-card stf-soon">
+            <div class="stf-card-top"><h2>Who is away</h2><span class="stf-card-tag">Next 60 days</span></div>
+            ${soon.length ? `<ul class="stf-list">${soon.slice(0, 8).map(x => `<li class="${x.cls}">${spDateTile(x.date)}<div><b>${esc(x.title)}</b><small>${esc(x.sub)}</small></div></li>`).join('')}</ul>${soon.length > 8 ? `<p class="stf-none stf-more">and ${soon.length - 8} more after that.</p>` : ''}`
+              : '<p class="stf-none">Nobody else is away in the next 60 days.</p>'}
+          </section>
+        </div>
+      </div>
+    </div>`;
+  } catch (e) {
+    container.innerHTML = '<div class="alert alert-error">The calendar did not load: ' + esc(e.message) + '</div>';
   }
 }
 
+// What is on one day, and what can be done about it
 function empDayClick(dateStr) {
-  const myMap   = window._empCalMyMap || {};
-  const teamMap = window._empCalTeamMap || {};
+  const rec = (window._empCalMyMap || {})[dateStr], team = (window._empCalTeamMap || {})[dateStr] || [];
   const todayStr = window._empCalTodayStr || new Date().toLocaleDateString('en-CA');
-  const rec   = myMap[dateStr];
-  const team  = teamMap[dateStr] || [];
-  const isPast = dateStr < todayStr;
-  const status = rec ? rec.status : null;
-
-  // Format date nicely
+  const status = rec ? rec.status : '', isPast = dateStr < todayStr;
   const dt = new Date(dateStr + 'T12:00:00');
-  const dateLabel = dt.toLocaleDateString('en-GB', { weekday:'long', day:'numeric', month:'long', year:'numeric' });
-
-  // Build modal content
-  let body = '';
-
-  // My status section
-  if (rec) {
-    const statusColor = status === 'approved' ? 'var(--primary)' : status === 'pending' ? '#fb923c' : '#f87171';
-    const statusLabel = status === 'approved' ? 'Day off approved' : status === 'pending' ? 'Request pending' : 'Request declined';
-    const typeLabel = parseFloat(rec.is_day_off) === 0.5 ? 'Half day' : 'Full day';
-    body += '<div style="background:' + (status==='approved'?'#6ee7d410':status==='pending'?'#d9770610':'#ef444410') + ';border:1px solid ' + statusColor + '33;border-radius:3px;padding:12px 14px;margin-bottom:14px">' +
-      '<div style="font:700 11px/1 var(--font-mono);color:' + statusColor + ';letter-spacing:.5px;margin-bottom:6px">YOUR REQUEST</div>' +
-      '<div style="font:600 13px/1 var(--font-sans);color:var(--text)">' + statusLabel + ' · ' + typeLabel + '</div>' +
-      (rec.reason ? '<div style="font:500 11px/1.4 var(--font-sans);color:var(--muted);margin-top:6px">Reason: ' + esc(rec.reason) + '</div>' : '') +
-      (status === 'declined' && rec.decline_reason ? '<div style="font:500 11px/1.4 var(--font-sans);color:#f87171;margin-top:6px">Declined: ' + esc(rec.decline_reason) + '</div>' : '') +
-    '</div>';
-  }
-
-  // Team members off
-  if (team.length) {
-    body += '<div style="font:700 11px/1 var(--font-mono);color:var(--muted);letter-spacing:.5px;margin-bottom:8px">TEAM DAYS OFF</div>';
-    body += team.map(n => {
-      const name = n.full || n;
-      const initials = name.split(' ').map(w=>w[0]).join('').slice(0,2).toUpperCase();
-      return '<div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--border)">' +
-        '<div style="width:32px;height:32px;border-radius:4px;background:#7c3aed33;color:#c4b5fd;font:700 12px/32px var(--font-mono);text-align:center;flex-shrink:0">' + initials + '</div>' +
-        '<div style="font:600 13px/1 var(--font-sans);color:var(--text)">' + esc(name) + '</div>' +
-      '</div>';
-    }).join('');
-    body += '<div style="height:8px"></div>';
-  }
-
-  // Bank holiday / weekend notes
   const bhName = (window._empBH && window._empBH.get(dateStr)) || '';
-  const dow = dt.getDay();
-  const nonWorking = !!bhName || dow === 0 || dow === 6;
+  const weekend = dt.getDay() === 0 || dt.getDay() === 6, nonWorking = !!bhName || weekend;
   const grp = (window._empReqByDate || {})[dateStr];
-  if (bhName) body = '<div class="hr-note hr-note--bh">🏖 Bank holiday: ' + esc(bhName) + '. It is not counted against your allowance.</div>' + body;
-  else if (dow === 0 || dow === 6) body = '<div class="hr-note">Weekend. It is not counted against your allowance.</div>' + body;
-
-  // Actions
+  let body = '';
+  if (bhName) body += `<p class="stf-flag is-plain"><span><b>Bank holiday: ${esc(bhName)}.</b> It is not counted against your allowance.</span></p>`;
+  else if (weekend) body += '<p class="stf-flag is-plain"><span><b>Weekend.</b> It is not counted against your allowance.</span></p>';
+  if (rec) {
+    const words = status === 'approved' ? 'Your time off is approved' : status === 'pending' ? 'Your request is waiting for approval' : 'Your request was declined';
+    body += `<div class="stf-dayreq is-${esc(status)}"><b>${words}</b><small>${parseFloat(rec.is_day_off) === 0.5 ? 'Half day' : 'Full day'}${rec.reason ? ' · ' + esc(rec.reason) : ''}</small>
+      ${status === 'declined' && rec.decline_reason ? `<small class="is-why">Why: ${esc(rec.decline_reason)}</small>` : ''}
+      ${grp && grp.dates.length > 1 ? `<small>Part of your request for ${empShort(grp.dates[0])} to ${empShort(grp.dates[grp.dates.length - 1])}.</small>` : ''}</div>`;
+  }
+  if (team.length) body += `<h3 class="stf-sub">Away that day</h3><ul class="stf-people">${team.map(n => `<li><span class="stf-avatar">${esc(empInitials(n.full))}</span><div><b>${esc(n.full)}</b></div></li>`).join('')}</ul>`;
+  if (!rec && !team.length && !nonWorking) body += `<p class="stf-none">${isPast ? 'Nothing was booked on this day.' : 'Nothing is booked on this day yet.'}</p>`;
   let actions = '';
-  if (!isPast && !rec && !nonWorking) {
-    actions = `<button class="btn btn-primary" style="width:100%;margin-top:4px" onclick="closeEmpDayModal();openEmpDayOffModalDate('${dateStr}')">+ Request a day off</button>`;
-  } else if (status === 'pending' && grp && grp.can_edit) {
-    actions = `<div style="display:flex;gap:8px;margin-top:4px">` +
-      `<button class="btn btn-ghost" style="flex:1" onclick="closeEmpDayModal();editEmpRequest('${grp.key}')">Edit request</button>` +
-      `<button class="btn btn-danger" style="flex:1" onclick="closeEmpDayModal();cancelEmpRequest('${grp.key}')">Cancel request</button></div>` +
-      (grp.dates.length > 1 ? `<div style="font:500 11px/1.4 var(--font-sans);color:var(--muted);margin-top:8px">This is part of a request for ${grp.dates.length} days (${grp.dates[0]} → ${grp.dates[grp.dates.length - 1]}).</div>` : '');
-  } else if (status === 'pending') {
-    actions = `<button class="btn btn-danger" style="width:100%;margin-top:4px" onclick="closeEmpDayModal();cancelEmpDayOff('${dateStr}')">Cancel my request</button>`;
-  }
-
-  if (!rec && !team.length && !nonWorking) {
-    body = '<div style="text-align:center;padding:20px 0;color:var(--muted);font:500 13px/1.5 var(--font-mono)">Nothing booked on this day yet.</div>';
-  }
-
-  // Show modal
-  let modal = document.getElementById('empDayDetailModal');
-  if (!modal) {
-    modal = document.createElement('div');
-    modal.id = 'empDayDetailModal';
-    modal.className = 'modal-overlay';
-    modal.addEventListener('click', e => { if (e.target === modal) closeEmpDayModal(); });
-    document.body.appendChild(modal);
-  }
-  modal.innerHTML =
-    '<div class="modal" style="max-width:400px">' +
-      '<div class="modal-header">' +
-        '<div>' +
-          '<div style="font:700 15px/1 var(--font-sans);color:var(--text)">' + dateLabel + '</div>' +
-        '</div>' +
-        '<button class="modal-close" onclick="closeEmpDayModal()">×</button>' +
-      '</div>' +
-      '<div style="padding:20px">' + body + actions + '</div>' +
-    '</div>';
-  modal.style.display = 'flex';
+  if (!isPast && !rec && !nonWorking) actions = `<button type="button" class="btn btn-primary" onclick="closeEmpDayModal();openEmpDayOffModalDate('${dateStr}')">Ask for this day off</button>`;
+  else if (status === 'pending' && grp && grp.can_edit) actions = `<button type="button" class="btn btn-ghost" onclick="closeEmpDayModal();editEmpRequest('${grp.key}')">Edit request</button><button type="button" class="btn btn-ghost is-danger" onclick="closeEmpDayModal();cancelEmpRequest('${grp.key}')">Cancel request</button>`;
+  else if (status === 'pending') actions = `<button type="button" class="btn btn-ghost is-danger" onclick="closeEmpDayModal();cancelEmpDayOff('${dateStr}')">Cancel my request</button>`;
+  spSheet('day', dt.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }), `<div class="stf-dayinfo">${body}</div>${actions ? `<div class="stf-card-actions">${actions}</div>` : ''}`);
 }
-
-function closeEmpDayModal() {
-  const m = document.getElementById('empDayDetailModal');
-  if (m) m.style.display = 'none';
-}
+function closeEmpDayModal() { spCloseSheet(); }
 
 function empCalPrev() { empCalMonth--; if (empCalMonth < 1) { empCalMonth = 12; empCalYear--; } loadEmployeeCalendar(); }
 function empCalNext() { empCalMonth++; if (empCalMonth > 12) { empCalMonth = 1; empCalYear++; } loadEmployeeCalendar(); }
-
-function showEmpDeclineReason(reason) {
-  const existing = document.getElementById('empDeclineReasonModal');
-  if (existing) existing.remove();
-  const modal = document.createElement('div');
-  modal.id = 'empDeclineReasonModal';
-  modal.className = 'modal-overlay';
-  modal.innerHTML =
-    '<div class="modal" style="max-width:360px">' +
-      '<div class="modal-header"><span class="modal-title" style="color:var(--negative)">✕ Request declined</span>' +
-        '<button class="modal-close" onclick="document.getElementById(\'empDeclineReasonModal\').remove()">×</button></div>' +
-      '<div style="padding:20px">' +
-        '<div style="font:500 11px/1 var(--font-mono);color:var(--muted);margin-bottom:8px;">Reason</div>' +
-        '<div style="font:500 14px/1.5 var(--font-sans);color:var(--text)">' + esc(reason) + '</div>' +
-      '</div>' +
-      '<div style="padding:0 20px 16px">' +
-        '<button class="btn btn-ghost btn-sm" style="width:100%" onclick="document.getElementById(\'empDeclineReasonModal\').remove()">Close</button>' +
-      '</div>' +
-    '</div>';
-  modal.addEventListener('click', e => { if (e.target === modal) modal.remove(); });
-  document.body.appendChild(modal);
-}
+function empCalToday() { const n = new Date(); empCalYear = n.getFullYear(); empCalMonth = n.getMonth() + 1; loadEmployeeCalendar(); }
 
 // ─── Time-off requests (staff portal) ────────────────────────────────────────
 // A request is a date range. The server books only its working days (no
@@ -13332,6 +13072,7 @@ async function empBankHolidays(year) {
 }
 
 function empOpenRequestModal(start, end, opts = {}) {
+  empEnsureRequestModal();
   _empReqEditKey = opts.key || null;
   document.getElementById('empReqTitle').textContent = opts.key ? 'Edit request' : 'Request time off';
   document.getElementById('empReqSubmit').textContent = opts.key ? 'Save changes' : 'Submit request';
@@ -13434,38 +13175,37 @@ async function submitEmpDayOff() {
   showToast((editing ? 'Request updated: ' : 'Request sent: ') + empDays(data.days) +
     (skipped ? ` (${skipped} weekend/bank-holiday day${skipped === 1 ? '' : 's'} not counted)` : ''), 'success');
   loadEmployeeCalendar();
+  if (document.getElementById('page-dashboard')?.classList.contains('active')) loadEmployeeDashboard(window.currentUser);
 }
 
 // "My Requests": every request, with edit and cancel while it is still pending
 function empRequestsCard(groups) {
   const todayStr = new Date().toLocaleDateString('en-CA');
-  const label = { pending: 'Pending', approved: 'Approved', declined: 'Declined', mixed: 'Part approved' };
+  const label = { pending: 'Waiting', approved: 'Approved', declined: 'Declined', mixed: 'Part approved' };
+  const open = groups.filter(g => (g.status === 'pending' || g.status === 'mixed') && g.end >= todayStr).length;
   const rows = groups.slice(0, 30).map(g => {
     const past = g.end < todayStr;
-    const range = g.start === g.end ? empShort(g.start) : empShort(g.start) + ' → ' + empShort(g.end);
-    const yr = g.start.slice(0, 4);
+    const range = g.start === g.end ? empShort(g.start) : empShort(g.start) + ' to ' + empShort(g.end);
+    const year = g.start.slice(0, 4) !== String(new Date().getFullYear()) ? ' ' + g.start.slice(0, 4) : '';
     let note = '';
-    if (g.status === 'declined') note = '<div class="hr-req-sub hr-neg">Declined' + (g.decline_reason ? ': ' + esc(g.decline_reason) : '') + '</div>';
-    else if (g.status === 'approved') note = '<div class="hr-req-sub">Approved. To change it, ask your manager.</div>';
-    else if (g.status === 'mixed') note = '<div class="hr-req-sub">Some days are already approved, so this can no longer be edited. You can still cancel the days that are pending.</div>';
-    return '<div class="hr-req' + (past ? ' is-past' : '') + '">' +
-      '<div class="hr-req-main">' +
-        '<div class="hr-req-dates">' + range + ' <span class="hr-req-yr">' + yr + '</span> <span class="hr-badge hr-badge--' + g.status + '">' + label[g.status] + '</span></div>' +
-        '<div class="hr-req-sub">' + empDays(g.days) + (g.is_day_off === 0.5 ? ' (half days)' : '') + (g.reason ? ' · ' + esc(g.reason) : '') + '</div>' + note +
-      '</div>' +
-      '<div class="hr-req-actions">' +
-        (g.can_edit ? '<button class="btn btn-ghost btn-sm" onclick="editEmpRequest(\'' + g.key + '\')">Edit</button>' : '') +
-        (g.can_cancel ? '<button class="btn btn-ghost btn-sm hr-cancel" onclick="cancelEmpRequest(\'' + g.key + '\')">Cancel</button>' : '') +
-      '</div></div>';
+    if (g.status === 'declined') note = `<small class="is-why">Declined${g.decline_reason ? ': ' + esc(g.decline_reason) : ''}</small>`;
+    else if (g.status === 'approved' && !past) note = '<small>To change it, ask your manager.</small>';
+    else if (g.status === 'mixed') note = '<small>Some days are already approved, so this can no longer be edited. You can still cancel the days that are waiting.</small>';
+    return `<li class="stf-req hr-req is-${g.status}${past ? ' is-past' : ''}">
+      <div class="stf-req-main"><b>${range}${year}</b><span class="hr-badge hr-badge--${g.status}">${label[g.status] || esc(g.status)}</span>
+        <small>${empDays(g.days)}${g.is_day_off === 0.5 ? ' (half days)' : ''}${g.reason ? ' · ' + esc(g.reason) : ''}</small>${note}</div>
+      ${g.can_edit || g.can_cancel ? `<div class="stf-req-actions">${g.can_edit ? `<button type="button" class="btn btn-ghost btn-sm" onclick="editEmpRequest('${g.key}')">Edit</button>` : ''}${g.can_cancel ? `<button type="button" class="btn btn-ghost btn-sm hr-cancel is-danger" onclick="cancelEmpRequest('${g.key}')">Cancel</button>` : ''}</div>` : ''}
+    </li>`;
   }).join('');
-  return '<div class="card" style="margin-top:16px"><div class="card-header"><span class="card-title">My requests</span>' +
-    '<span style="font:700 11px/1 var(--font-mono);color:var(--muted)">' + groups.length + ' total</span></div>' +
-    '<div style="padding:4px 16px 12px">' + (rows || '<div style="color:var(--muted);font-size:0.85rem;padding:14px 0">You have not requested any time off yet. Click a date, or drag across several, to start.</div>') + '</div></div>';
+  return `<section class="stf-card stf-reqs">
+    <div class="stf-card-top"><h2>My requests</h2><span class="stf-card-tag">${open ? open + ' waiting' : groups.length ? groups.length + ' in all' : ''}</span></div>
+    ${rows ? `<ul class="stf-req-list">${rows}</ul>` : '<p class="stf-none">You have not asked for any time off yet. Choose a date in the calendar to start.</p>'}
+  </section>`;
 }
 
 async function cancelEmpRequest(key) {
   const g = (window._empReqGroups || {})[key];
-  const what = g ? (g.start === g.end ? empShort(g.start) : empShort(g.start) + ' → ' + empShort(g.end)) : 'this request';
+  const what = g ? (g.start === g.end ? empShort(g.start) : empShort(g.start) + ' to ' + empShort(g.end)) : 'this request';
   if (!await showConfirm('Cancel your request for ' + what + '? You can always make a new one.')) return;
   const res = await fetch('/api/employee/holiday-requests/' + key, { method: 'DELETE' }).catch(() => null);
   const data = res ? await res.json().catch(() => ({})) : {};
@@ -13474,25 +13214,26 @@ async function cancelEmpRequest(key) {
   loadEmployeeCalendar();
 }
 
-// ─── Calendar drag-to-select multiple days ────────────────────────────────
-let _empDragAnchor = null, _empDragCurrent = null, _empDragActive = false, _empDragListenersBound = false;
+// ─── Calendar: choosing days ────────────────────────────────────────────────
+// With a mouse: click a day, or press on one and drag to another to ask for the whole stretch.
+// With a finger: a tap, and nothing else. A finger that starts on the calendar is usually
+// scrolling the page, and must never open a window at the end of the scroll.
+let _empDragAnchor = null, _empDragCurrent = null, _empDragActive = false, _empDragListenersBound = false, _empPointer = '';
 
-function empDayMouseDown(e, dateStr) {
-  if (e.type === 'mousedown' && e.button !== 0) return;
+function empDayPointerDown(e, dateStr) {
+  _empPointer = e.pointerType || 'mouse';
+  if (_empPointer !== 'mouse' || e.button !== 0) return;
   _empDragAnchor = dateStr; _empDragCurrent = dateStr; _empDragActive = true;
   empUpdateDragHighlight();
   if (!_empDragListenersBound) {
     _empDragListenersBound = true;
     document.addEventListener('mouseup', empDragFinish);
-    document.addEventListener('touchend', empDragFinish);
-    document.addEventListener('touchmove', e2 => {
-      if (!_empDragActive || !e2.touches.length) return;
-      const t = e2.touches[0];
-      const el = document.elementFromPoint(t.clientX, t.clientY);
-      const cell = el && el.closest ? el.closest('.emp-cal-day') : null;
-      if (cell && cell.dataset.date) { _empDragCurrent = cell.dataset.date; empUpdateDragHighlight(); }
-    }, { passive: true });
   }
+}
+// A tap with a finger or a pen, or Enter on the keyboard. (A mouse click is finished by the drag code.)
+function empDayTap(e, dateStr) {
+  if (_empPointer === 'mouse' && e.detail !== 0) return;
+  empDayClick(dateStr);
 }
 function empDayMouseEnter(dateStr) {
   if (!_empDragActive) return;

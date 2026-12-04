@@ -22,6 +22,17 @@
     .login-tab.active { background: var(--accent); color:#fff; }
     .login-tab-panel { display:none; }
     .login-tab-panel.active { display:block; }
+    .login-help { margin: 14px 0 0; font: 400 13px/1.5 var(--font-sans); color: var(--muted); text-align: center; }
+    /* On a phone: fields and buttons big enough for a thumb, and writing at a size that stops an iPhone zooming in */
+    @media (max-width: 768px) {
+      .login-tab { padding: 14px 10px; font-size: 14.5px; }
+      .login-card input { min-height: 48px; font-size: 16px; }
+      .login-card label { font-size: 14px; }
+      .login-submit { min-height: 50px; font-size: 16px; }
+      .login-security-note { font-size: 13px; }
+      /* the light/dark button sits above the card, not on its corner */
+      :root .login-wrap { padding-top: 68px; }
+    }
   </style>
 </head>
 <body class="login-body">
@@ -49,8 +60,8 @@
       </div>
 
       <div class="login-tabs">
-        <button class="login-tab active" onclick="switchTab('admin')">Admin</button>
-        <button class="login-tab" onclick="switchTab('staff')">Staff Portal</button>
+        <button type="button" class="login-tab active" onclick="switchTab('admin')">Admin</button>
+        <button type="button" class="login-tab" onclick="switchTab('staff')">Staff</button>
       </div>
 
       <div id="loginError" class="alert alert-error hidden"></div>
@@ -59,14 +70,14 @@
       <div id="tab-admin" class="login-tab-panel active">
         <form id="adminForm">
           <div class="form-group" style="margin-bottom:14px">
-            <label>Username</label>
-            <input type="text" id="username" autocomplete="username" placeholder="Enter username" required>
+            <label for="username">Username</label>
+            <input type="text" id="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Enter username" required>
           </div>
           <div class="form-group" style="margin-bottom:20px">
-            <label>Password</label>
+            <label for="password">Password</label>
             <input type="password" id="password" autocomplete="current-password" placeholder="Enter password" required>
           </div>
-          <button type="submit" class="login-submit">Sign In →</button>
+          <button type="submit" class="login-submit">Sign in</button>
         </form>
       </div>
 
@@ -74,21 +85,19 @@
       <div id="tab-staff" class="login-tab-panel">
         <form id="staffForm">
           <div class="form-group" style="margin-bottom:14px">
-            <label>Work Email</label>
-            <input type="email" id="empEmail" autocomplete="email" placeholder="your@email.com" required>
+            <label for="empEmail">Work email</label>
+            <input type="email" id="empEmail" inputmode="email" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="you@company.com" required>
           </div>
           <div class="form-group" style="margin-bottom:20px">
-            <label>PIN</label>
-            <input type="password" id="empPin" autocomplete="current-password" placeholder="Your portal PIN" required>
+            <label for="empPin">PIN</label>
+            <input type="password" id="empPin" autocomplete="current-password" placeholder="Your PIN" required>
           </div>
-          <button type="submit" class="login-submit">Sign In →</button>
+          <button type="submit" class="login-submit">Sign in</button>
         </form>
-        <p style="margin-top:12px;font-size:0.78rem;color:var(--muted);text-align:center">PIN is set by your manager in the system.</p>
+        <p class="login-help">Your PIN comes from the office. If you have forgotten it, ask them to set a new one.</p>
       </div>
 
-      <p class="login-security-note" style="margin-top:20px">
-        Secured with JWT · Session expires after 8–12 hours
-      </p>
+      <p class="login-security-note" id="loginStays" style="margin-top:20px">You stay signed in on this device for 8 hours.</p>
     </div>
   </div>
 
@@ -123,18 +132,25 @@
       document.getElementById('tab-admin').classList.toggle('active', tab==='admin');
       document.getElementById('tab-staff').classList.toggle('active', tab==='staff');
       document.getElementById('loginError').classList.add('hidden');
+      document.getElementById('loginStays').textContent = 'You stay signed in on this device for ' + (tab === 'staff' ? '12' : '8') + ' hours.';
     }
-    // Links in emails to staff open straight on the Staff Portal sign-in
+    // Links in emails to staff open straight on the staff sign-in. Otherwise the page opens on
+    // whichever side was signed in to last on this device, so staff do not have to pick "Staff" every time.
+    const TAB_KEY = 'lpgp-login-tab';
+    let lastTab = '';
+    try { lastTab = localStorage.getItem(TAB_KEY) || ''; } catch (e) {}
     if (/[?&]staff\b/.test(location.search)) { switchTab('staff'); const e = document.getElementById('empEmail'); if (e) e.focus(); }
+    else if (lastTab === 'staff') switchTab('staff');
 
     async function doLogin(url, body, btn) {
       const err = document.getElementById('loginError');
       err.classList.add('hidden');
       btn.textContent = 'Signing in…'; btn.disabled = true;
-      const res = await fetch(url, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
-      const data = await res.json();
-      if (res.ok) { window.location.href = '/'; }
-      else { err.textContent = data.error; err.classList.remove('hidden'); btn.textContent = 'Sign In →'; btn.disabled = false; }
+      const res = await fetch(url, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) }).catch(() => null);
+      if (!res) { err.textContent = 'Could not reach the tracker. Check your connection and try again.'; err.classList.remove('hidden'); btn.textContent = 'Sign in'; btn.disabled = false; return; }
+      const data = await res.json().catch(() => ({ error: 'Could not sign in. Please try again.' }));
+      if (res.ok) { try { localStorage.setItem(TAB_KEY, url === '/api/employee-login' ? 'staff' : 'admin'); } catch (e) {} window.location.href = '/'; }
+      else { err.textContent = data.error; err.classList.remove('hidden'); btn.textContent = 'Sign in'; btn.disabled = false; }
     }
 
     document.getElementById('adminForm').addEventListener('submit', e => {
