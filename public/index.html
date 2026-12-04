@@ -485,6 +485,13 @@
       <!-- ══ SPENDING (admin): a tab inside Expenses ══ -->
       <div class="page" id="page-spending"><nav class="money-tabs" aria-label="Expenses, subscriptions and spending"></nav><div id="spendingBody"></div></div>
 
+      <!-- ══ VAT RETURNS (admin and accounts): a tab inside Expenses ══ -->
+      <div class="page" id="page-vat">
+        <nav class="money-tabs" aria-label="Expenses, subscriptions and spending"></nav>
+        <input type="file" id="vatFile" accept="application/pdf,image/png,image/jpeg" multiple hidden onchange="vatTakeFiles(this.files)">
+        <div id="vatBody"></div>
+      </div>
+
       <!-- ══ COMPANIES (admin): Companies House filing deadlines ══ -->
       <div class="page" id="page-companies"><div id="companiesBody"></div></div>
 

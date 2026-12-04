@@ -156,7 +156,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Deep-link / PWA shortcut support: /?page=salary opens that page directly
   try {
     const startPage = new URLSearchParams(window.location.search).get('page');
-    const validPages = ['dashboard','salary','employees','calendar','admins','hotels','expenses','subscriptions','portfolio','deals','eventkit','spending','companies'];
+    const validPages = ['dashboard','salary','employees','calendar','admins','hotels','expenses','subscriptions','vat','portfolio','deals','eventkit','spending','companies'];
     if (startPage && validPages.includes(startPage)) {
       navigate(startPage);
       // tidy the URL so a manual refresh doesn't re-trigger
@@ -249,20 +249,21 @@ function initSidebarCollapse() {
 
 // ─── NAVIGATION ──────────────────────────────────────────────────────────────
 // What the accounts login can open: deals and invoices, costs, the portfolio's revenue, the calendar
-const ACCOUNTS_PAGES = ['dashboard', 'calendar', 'deals', 'portfolio', 'expenses', 'subscriptions', 'hotels'];
+const ACCOUNTS_PAGES = ['dashboard', 'calendar', 'deals', 'portfolio', 'expenses', 'subscriptions', 'vat', 'hotels'];
 
 // Subscriptions and Spending sit inside Expenses: one entry in the menu, and the same row of tabs on all three
 const MONEY_ICON = d => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const MONEY_VIEWS = [
   { page: 'expenses', label: 'Expenses', icon: MONEY_ICON('<path d="M4 4h16v16H4z"/><path d="M9 9h6M9 13h6M9 17h3"/>') },
   { page: 'subscriptions', label: 'Subscriptions', icon: MONEY_ICON('<rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/>') },
-  { page: 'spending', label: 'Spending', adminOnly: true, icon: MONEY_ICON('<line x1="4" y1="20" x2="4" y2="10"/><line x1="10" y1="20" x2="10" y2="4"/><line x1="16" y1="20" x2="16" y2="13"/><line x1="22" y1="20" x2="2" y2="20"/>') },
+  { page: 'vat', label: 'VAT returns', roles: ['admin', 'accounts'], icon: MONEY_ICON('<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><polyline points="9 15 11 17 15 13"/>') },
+  { page: 'spending', label: 'Spending', roles: ['admin'], icon: MONEY_ICON('<line x1="4" y1="20" x2="4" y2="10"/><line x1="10" y1="20" x2="10" y2="4"/><line x1="16" y1="20" x2="16" y2="13"/><line x1="22" y1="20" x2="2" y2="20"/>') },
 ];
 const MONEY_PAGES = MONEY_VIEWS.map(v => v.page);
 // The entry in the menu a page belongs to
 const menuPage = page => (MONEY_PAGES.includes(page) ? 'expenses' : page);
-// The tabs this person can open (Spending is for the admin)
-const moneyViews = () => MONEY_VIEWS.filter(v => !v.adminOnly || currentUser?.role === 'admin');
+// The tabs this person can open (Spending is for the admin; VAT returns for the admin and the accounts login)
+const moneyViews = () => MONEY_VIEWS.filter(v => !v.roles || v.roles.includes(currentUser?.role));
 
 function renderMoneyTabs(page) {
   const html = moneyViews().map(v => `<button type="button" class="money-tab${v.page === page ? ' is-active' : ''}" data-view="${v.page}"${v.page === page ? ' aria-current="page"' : ''} onclick="moneyGo('${v.page}')"><span class="money-tab-ico" aria-hidden="true">${v.icon}</span><span class="money-tab-label">${v.label}</span></button>`).join('');
@@ -293,6 +294,7 @@ function navigate(page) {
   // Salary and Employees sections are admin-only
   if (['salary', 'employees', 'spending', 'companies'].includes(page) && currentUser?.role !== 'admin') return;
   if (currentUser?.role === 'accounts' && !ACCOUNTS_PAGES.includes(page)) return;
+  if (MONEY_PAGES.includes(page) && !moneyViews().some(v => v.page === page)) return;
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
   document.querySelectorAll('.bottom-nav-item').forEach(n => n.classList.remove('active'));
@@ -302,7 +304,7 @@ function navigate(page) {
   if (page !== 'employee' && _profileMode === 'page') { _profileEmpId = null; const pb = document.getElementById('empPageBody'); if (pb) pb.innerHTML = ''; }
   document.querySelector(`.nav-item[data-page="${navPage}"]`)?.classList.add('active');
   document.querySelector(`.bottom-nav-item[data-page="${navPage}"]`)?.classList.add('active');
-  const titles = { dashboard:'Dashboard', salary:'Salary', employees:'Employees', calendar:'Calendar', admins:'Admin', hotels:'Hotels', expenses:'Expenses', subscriptions:'Expenses', portfolio:'Portfolio', deals:'Deals', eventkit:'Event kit', employee:'Employee', spending:'Expenses', companies:'Companies', mydeals:'My deals', profile:'My profile', payslips:'Payslips', directory:'Team' };
+  const titles = { dashboard:'Dashboard', salary:'Salary', employees:'Employees', calendar:'Calendar', admins:'Admin', hotels:'Hotels', expenses:'Expenses', subscriptions:'Expenses', vat:'Expenses', portfolio:'Portfolio', deals:'Deals', eventkit:'Event kit', employee:'Employee', spending:'Expenses', companies:'Companies', mydeals:'My deals', profile:'My profile', payslips:'Payslips', directory:'Team' };
   // One plain line under the page name saying what the page is for (the dashboard keeps its own look)
   const subs = {
     salary: 'Who to pay this month, and what has been paid',
@@ -312,6 +314,7 @@ function navigate(page) {
     hotels: 'What each event costs, and what has been paid',
     expenses: 'Company costs, receipts and invoices waiting to be paid',
     subscriptions: 'What the company pays for regularly',
+    vat: 'Each quarter\u2019s VAT return, with its receipt from HMRC',
     portfolio: 'The events programme, team by team',
     deals: 'Sponsorship deals, invoices and what has been paid',
     eventkit: 'What to pack and send for each event',
@@ -416,6 +419,316 @@ async function spDelete(id, name) {
   if (!await showConfirm(`Remove ${name} from your spending?`)) return;
   if (await spSend('DELETE', `/api/spending-items/${id}`)) loadSpendingPage();
 }
+
+// ─── VAT RETURNS (admin and accounts) ────────────────────────────────────────
+// Each quarter's VAT return, with the submission receipt the accountant sends once HMRC
+// has taken it. A receipt dropped here is read by the server (the quarter, the nine boxes,
+// when it was sent, HMRC's receipt ID) and filed under its quarter; one that cannot be
+// read is filed under the quarter the person picks. Quarters with nothing stored show as
+// gaps, so a missing receipt is noticed.
+let _vat = { rows: [], busy: 0, fresh: null, hint: null, open: new Set(), drawn: '' };
+const VAT_MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const VAT_MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const VAT_BOXES = [
+  [1, 'VAT due on sales'], [2, 'VAT due on goods bought from the EU (Northern Ireland)'], [3, 'Total VAT due'],
+  [4, 'VAT reclaimed on purchases'], [5, 'Net VAT to pay or reclaim'], [6, 'Total sales, before VAT'], [7, 'Total purchases, before VAT'],
+  [8, 'Goods supplied to the EU from Northern Ireland, before VAT'], [9, 'Goods bought from the EU in Northern Ireland, before VAT'],
+];
+const VAT_ICON = {
+  up: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>',
+  ok: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>',
+  clock: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>',
+};
+const vatMoney = v => '£' + fmt(v);
+// The last day of a month ("2026-10-31"); m is 1 to 12 and may run over into other years
+const vatMonthEnd = (y, m) => new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+const vatAddMonths = (end, n) => vatMonthEnd(+end.slice(0, 4), +end.slice(5, 7) + n);
+// A return is due one month and seven days after its quarter ends
+const vatDue = end => { const d = new Date(vatAddMonths(end, 1) + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 7); return d.toISOString().slice(0, 10); };
+// "2026-10-31" -> "Aug – Oct 2026"; over the new year -> "Nov 2026 – Jan 2027"
+function vatPeriodLabel(end) {
+  const y = +end.slice(0, 4), m = +end.slice(5, 7), from = new Date(Date.UTC(y, m - 3, 1));
+  return `${VAT_MON[from.getUTCMonth()]}${from.getUTCFullYear() !== y ? ' ' + from.getUTCFullYear() : ''} \u2013 ${VAT_MON[m - 1]} ${y}`;
+}
+// The quarter names the Expenses filters use (Q1 is Nov to Jan), for a business on those quarters
+const vatQuarterTag = end => ({ 1: 'Q1', 4: 'Q2', 7: 'Q3', 10: 'Q4' })[+end.slice(5, 7)] || '';
+
+// What the return comes to: money to pay HMRC, or a refund from it
+function vatNet(r) {
+  const b = r.boxes || {}, has = k => typeof b[k] === 'number';
+  if (has(3) && has(4)) {
+    const d = Math.round((b[3] - b[4]) * 100) / 100;
+    return d > 0 ? { kind: 'pay', label: 'To pay HMRC', amount: d } : d < 0 ? { kind: 'refund', label: 'Refund from HMRC', amount: -d } : { kind: 'nil', label: 'Nothing to pay', amount: 0 };
+  }
+  return has(5) ? { kind: 'net', label: 'Net VAT', amount: Math.abs(b[5]) } : null;
+}
+const vatNetWords = net => (!net ? '' : net.kind === 'pay' ? `${vatMoney(net.amount)} to pay` : net.kind === 'refund' ? `a refund of ${vatMoney(net.amount)}` : net.kind === 'nil' ? 'nothing to pay' : `net VAT of ${vatMoney(net.amount)}`);
+
+// The quarters with nothing stored: gaps between stored ones, and those since the latest
+function vatMissing(rows) {
+  const ends = rows.map(r => r.period_end).sort();
+  if (!ends.length) return [];
+  const mod = +ends[0].slice(5, 7) % 3;
+  if (ends.some(e => +e.slice(5, 7) % 3 !== mod)) return [];   // not filed in quarters: nothing to work out
+  const have = new Set(ends), t = today(), out = [];
+  for (let e = vatAddMonths(ends[0], 3), n = 0; n < 80; e = vatAddMonths(e, 3), n++) {
+    const due = vatDue(e);
+    if (!have.has(e)) out.push({ period_end: e, due, state: e >= t ? 'open' : due >= t ? 'due' : 'missing' });
+    if (e >= t) break;
+  }
+  return out;
+}
+
+async function loadVatPage() {
+  const box = document.getElementById('vatBody');
+  if (!box) return;
+  if (!box.innerHTML) box.innerHTML = '<div class="vat-wrap"><div class="skeleton" style="height:96px;border-radius:16px"></div><div class="skeleton" style="height:240px;border-radius:16px"></div></div>';
+  const res = await fetch('/api/vat-returns').catch(() => null);
+  if (!res || !res.ok) {
+    if (!_vat.drawn) box.innerHTML = '<div class="vat-wrap"><div class="card vat-fail"><p>The VAT returns could not be loaded.</p><button class="btn btn-ghost btn-sm" onclick="loadVatPage()">Try again</button></div></div>';
+    return;
+  }
+  const rows = await res.json().catch(() => []);
+  _vat.rows = Array.isArray(rows) ? rows : [];
+  renderVat();
+}
+
+function vatCard(r, many) {
+  const net = vatNet(r), b = r.boxes || {}, tag = vatQuarterTag(r.period_end);
+  const fig = (label, k) => (typeof b[k] === 'number' ? `<div><dt>${label}</dt><dd>${vatMoney(b[k])}</dd></div>` : '');
+  const figs = fig('VAT on sales', 1) + fig('VAT reclaimed', 4) + fig('Sales before VAT', 6) + fig('Purchases before VAT', 7);
+  let chips = '';
+  if (r.submitted_at) {
+    const day = r.submitted_at.slice(0, 10), time = r.submitted_at.slice(11, 16);
+    const late = Math.round((new Date(day + 'T00:00:00Z') - new Date(r.due + 'T00:00:00Z')) / 86400000);
+    chips = `<span class="vat-chip vat-chip--ok">${VAT_ICON.ok}Sent to HMRC on ${esc(fmtDateShort(day))}${time && time !== '00:00' ? ' at ' + esc(time) : ''}</span>`
+      + (late > 0 ? `<span class="vat-chip vat-chip--late">${VAT_ICON.clock}${late} day${late === 1 ? '' : 's'} after the deadline of ${esc(fmtDateShort(r.due))}</span>`
+        : `<span class="vat-chip">${VAT_ICON.clock}On time, it was due by ${esc(fmtDateShort(r.due))}</span>`);
+  } else {
+    chips = `<span class="vat-chip">${VAT_ICON.clock}Due by ${esc(fmtDateShort(r.due))}</span>`;
+  }
+  const boxes = VAT_BOXES.filter(([k]) => typeof b[k] === 'number');
+  const meta = [
+    r.receipt_id ? `<span>HMRC receipt <code>${esc(r.receipt_id)}</code><button type="button" class="vat-copy" onclick="vatCopy(${r.id})">Copy</button></span>` : '',
+    r.filed_by ? `<span>Filed by ${esc(r.filed_by)}</span>` : '',
+    r.notes ? `<span class="vat-note">Note: ${esc(r.notes)}</span>` : '',
+  ].filter(Boolean).join('');
+  return `<article class="card vat-card${_vat.fresh === r.id ? ' is-new' : ''}" data-id="${r.id}" data-end="${r.period_end}">
+    <header class="vat-card-hd">
+      <div class="vat-when"><h3>${esc(vatPeriodLabel(r.period_end))}</h3>${tag ? `<span class="vat-q">${tag}</span>` : ''}${many && r.business_name ? `<span class="vat-biz">${esc(r.business_name)}</span>` : ''}</div>
+      ${net ? `<div class="vat-net vat-net--${net.kind}"><small>${net.label}</small><b>${vatMoney(net.amount)}</b></div>` : '<div class="vat-net vat-net--none"><small>Figures</small><b>Not read</b></div>'}
+    </header>
+    <div class="vat-chips">${chips}</div>
+    ${figs ? `<dl class="vat-figs">${figs}</dl>` : `<p class="vat-nofigs">The figures could not be read from this file. Open the receipt to see them.</p>`}
+    ${meta ? `<div class="vat-meta">${meta}</div>` : ''}
+    ${boxes.length ? `<details class="vat-boxes"${_vat.open.has(r.id) ? ' open' : ''} ontoggle="this.open ? _vat.open.add(${r.id}) : _vat.open.delete(${r.id})"><summary>All nine boxes</summary>
+      <div class="vat-box-list">${boxes.map(([k, label]) => `<div><span>${k}</span><span>${label}</span><b>${vatMoney(b[k])}</b></div>`).join('')}</div></details>` : ''}
+    <footer class="vat-acts">
+      <a class="btn btn-ghost btn-sm" href="/api/vat-returns/${r.id}/file" target="_blank" rel="noopener">View receipt</a>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="vatEdit(${r.id})">Edit</button>
+      <button type="button" class="btn btn-ghost btn-sm ep-danger" onclick="vatRemove(${r.id})">Remove</button>
+      <span class="vat-file">${esc(r.file_name)}</span>
+    </footer>
+  </article>`;
+}
+
+function vatGap(m) {
+  const tag = vatQuarterTag(m.period_end);
+  const says = m.state === 'open' ? `This quarter ends on ${fmtDateShort(m.period_end)}. Its return is due by ${fmtDateShort(m.due)}.`
+    : m.state === 'due' ? `The quarter has ended. Its return is due by ${fmtDateShort(m.due)}; add the receipt here once it is sent.`
+    : `Nothing is stored for this quarter. Its return was due by ${fmtDateShort(m.due)}.`;
+  return `<article class="vat-gap vat-gap--${m.state}" data-end="${m.period_end}">
+    <div class="vat-gap-text"><div class="vat-when"><h3>${esc(vatPeriodLabel(m.period_end))}</h3>${tag ? `<span class="vat-q">${tag}</span>` : ''}</div><p>${esc(says)}</p></div>
+    ${m.state === 'open' ? '' : `<button type="button" class="btn btn-ghost btn-sm" onclick="vatChoose('${m.period_end}')">Add the receipt</button>`}
+  </article>`;
+}
+
+function renderVat() {
+  const box = document.getElementById('vatBody');
+  if (!box) return;
+  const rows = _vat.rows, busy = _vat.busy;
+  // Drawn again only when something changed, so an open list of boxes is not shut by the regular refresh
+  const sig = JSON.stringify([rows, busy, _vat.fresh, today()]);
+  if (sig === _vat.drawn && box.querySelector('.vat-wrap')) return;
+  _vat.drawn = sig;
+  const key = r => r.vat_number || r.business_name || '';
+  const groups = [...new Set(rows.map(key))];
+  const many = groups.length > 1;
+  const list = mine => [...mine.map(r => ({ end: r.period_end, html: vatCard(r, many) })), ...vatMissing(mine).map(m => ({ end: m.period_end, html: vatGap(m) }))]
+    .sort((a, b) => b.end.localeCompare(a.end)).map(x => x.html).join('');
+  const body = !rows.length
+    ? `<div class="card vat-empty"><div class="empty-title">No VAT returns stored yet</div><div class="empty-hint">Add the first receipt above. Each quarter then has its own row here, and a quarter with no receipt is pointed out.</div></div>`
+    : groups.map(g => {
+      const mine = rows.filter(r => key(r) === g);
+      return (many ? `<h3 class="vat-group">${esc(mine[0].business_name || 'Other returns')}</h3>` : '') + list(mine);
+    }).join('');
+  box.innerHTML = `<div class="vat-wrap">
+    <section class="card vat-drop${busy ? ' is-busy' : ''}" id="vatDrop">
+      <div class="vat-drop-ico">${VAT_ICON.up}</div>
+      <div class="vat-drop-text">
+        <h3>${busy ? 'Reading the receipt\u2026' : 'Add a VAT return'}</h3>
+        <p>Drop the receipt your accountant sends after each quarter here, or choose the file. The tracker reads the quarter and the figures from it and files it in the right place.</p>
+      </div>
+      <button type="button" class="btn btn-primary" onclick="vatChoose()"${busy ? ' disabled' : ''}>Choose file</button>
+    </section>
+    ${rows.length ? `<div class="vat-list-hd"><h3>Quarter by quarter</h3><span>${rows.length} return${rows.length === 1 ? '' : 's'} stored</span></div>` : ''}
+    <div class="vat-list">${body}</div>
+  </div>`;
+  if (_vat.fresh) {
+    box.querySelector('.vat-card.is-new')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    _vat.fresh = null;
+  }
+}
+
+// Open the file chooser; `hint` is the quarter to file under when the file itself does not say
+function vatChoose(hint) {
+  if (_vat.busy) return;
+  _vat.hint = hint || null;
+  const input = document.getElementById('vatFile');
+  if (input) { input.value = ''; input.click(); }
+}
+
+async function vatTakeFiles(list) {
+  const files = [...(list || [])], hint = _vat.hint, input = document.getElementById('vatFile');
+  _vat.hint = null;
+  if (input) input.value = '';   // so choosing the same file again is noticed
+  if (!files.length || _vat.busy) return;
+  _vat.busy = files.length; renderVat();
+  let last = null;
+  for (const f of files) { const out = await vatStore(f, hint && files.length === 1 ? { period_hint: hint } : {}); if (out) last = out; }
+  _vat.busy = 0;
+  if (last) _vat.fresh = last.id;
+  await loadVatPage();
+  renderVat();   // (already drawn when the list loaded; this clears "Reading" if it did not)
+}
+
+// Send one file to be read and stored. Asks for the quarter when it cannot be read, and before replacing one already stored.
+async function vatStore(file, extra = {}) {
+  if (file.size > 3 * 1024 * 1024) { showToast(`${file.name} is over 3 MB. Save a smaller copy and try again.`, 'error', 6000); return null; }
+  const file_data = await new Promise(done => { const r = new FileReader(); r.onload = () => done(String(r.result).replace(/^data:[^,]*,/, '')); r.onerror = () => done(''); r.readAsDataURL(file); });
+  if (!file_data) { showToast(`${file.name} could not be opened`, 'error'); return null; }
+  let body = { file_name: file.name, file_data, ...extra };
+  for (let tries = 0; tries < 4; tries++) {
+    const res = await fetch('/api/vat-returns', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
+    const out = res ? await res.json().catch(() => ({})) : {};
+    if (res && res.ok) {
+      const what = vatNetWords(vatNet(out));
+      showToast(`${out.replaced ? 'Replaced the return for' : 'Stored under'} ${vatPeriodLabel(out.period_end)}${what ? ', ' + what : ''}.`
+        + (out.ticked && currentUser?.role === 'admin' ? ' Its VAT deadline on the Companies page is ticked off too.' : ''), 'success', 6000);
+      return out;
+    }
+    if (res && res.status === 422 && out.need === 'period') {
+      const pick = await vatAskQuarter({ title: 'Which quarter is this for?', lead: `The quarter could not be read from ${file.name}. Choose it and the file is stored there.`, ok: 'Store it' });
+      if (!pick) return null;
+      body = { ...body, period_end: pick.period_end, notes: pick.notes };
+      continue;
+    }
+    if (res && res.status === 409 && out.check === 'exists') {
+      if (!await showConfirm(out.error)) return null;
+      body = { ...body, replace: true };
+      continue;
+    }
+    showToast(out.error || 'The return could not be stored. Try again.', 'error', 6000);
+    return null;
+  }
+  return null;
+}
+
+// The quarter to offer first: the latest ended quarter with nothing stored, else the last month that has ended
+function vatDefaultQuarter() {
+  const t = today(), key = r => r.vat_number || r.business_name || '';
+  const mine = _vat.rows.filter(r => key(r) === key(_vat.rows[0] || {}));
+  const gaps = vatMissing(mine).filter(m => m.state !== 'open').map(m => m.period_end).sort();
+  return gaps.length ? gaps[gaps.length - 1] : vatMonthEnd(+t.slice(0, 4), +t.slice(5, 7) - 1);
+}
+
+// A small dialog to pick the quarter a return is for, and a note. Resolves to { period_end, notes } or null.
+function vatAskQuarter({ title, lead, ok, period_end, notes }) {
+  return new Promise(resolve => {
+    const t = today(), nowY = +t.slice(0, 4), start = period_end || vatDefaultQuarter();
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay open';
+    overlay.id = 'vatAskModal';
+    overlay.innerHTML = `<div class="modal" style="max-width:440px" role="dialog" aria-modal="true" aria-labelledby="vatAskTitle">
+      <div class="modal-header"><h2 id="vatAskTitle">${esc(title)}</h2><button type="button" class="modal-close" aria-label="Close" data-x>✕</button></div>
+      <div class="vat-ask">
+        <p class="vat-ask-lead">${esc(lead)}</p>
+        <div class="vat-ask-row">
+          <div class="form-group"><label for="vatAskMonth">The quarter ends in</label>
+            <select id="vatAskMonth" class="form-control">${VAT_MONTHS_LONG.map((m, i) => `<option value="${i + 1}"${i + 1 === +start.slice(5, 7) ? ' selected' : ''}>${m}</option>`).join('')}</select></div>
+          <div class="form-group"><label for="vatAskYear">Year</label>
+            <select id="vatAskYear" class="form-control">${Array.from({ length: 8 }, (_, k) => nowY - k).concat(+start.slice(0, 4) < nowY - 7 ? [+start.slice(0, 4)] : []).map(y => `<option${y === +start.slice(0, 4) ? ' selected' : ''}>${y}</option>`).join('')}</select></div>
+        </div>
+        <p class="vat-ask-says" id="vatAskSays" aria-live="polite"></p>
+        <div class="form-group"><label for="vatAskNotes">Note (optional)</label><input id="vatAskNotes" class="form-control" maxlength="500" autocomplete="off" value="${esc(notes || '')}"></div>
+        <div class="vat-ask-acts"><button type="button" class="btn btn-ghost" data-x>Cancel</button><button type="button" class="btn btn-primary" id="vatAskOk">${esc(ok)}</button></div>
+      </div>
+    </div>`;
+    document.body.appendChild(overlay);
+    const el = id => overlay.querySelector('#' + id);
+    const chosen = () => vatMonthEnd(+el('vatAskYear').value, +el('vatAskMonth').value);
+    const say = () => {
+      const end = chosen(), future = end > t;
+      el('vatAskSays').textContent = future ? 'That quarter has not ended yet.' : `That is the quarter ${vatPeriodLabel(end)}.`;
+      el('vatAskSays').classList.toggle('is-bad', future);
+      el('vatAskOk').disabled = future;
+    };
+    let done = false;
+    const close = val => { if (done) return; done = true; overlay.remove(); resolve(val); };
+    // Esc closes the dialog by taking "open" off it: that is a Cancel
+    new MutationObserver(() => { if (!overlay.classList.contains('open')) close(null); }).observe(overlay, { attributes: true, attributeFilter: ['class'] });
+    overlay.addEventListener('click', e => { if (e.target === overlay || e.target.closest('[data-x]')) close(null); });
+    el('vatAskMonth').onchange = say; el('vatAskYear').onchange = say;
+    el('vatAskOk').onclick = () => close({ period_end: chosen(), notes: el('vatAskNotes').value.trim() });
+    el('vatAskNotes').addEventListener('keydown', e => { if (e.key === 'Enter' && !el('vatAskOk').disabled) el('vatAskOk').click(); });
+    say();
+    el('vatAskMonth').focus();
+  });
+}
+
+async function vatEdit(id) {
+  const r = _vat.rows.find(x => x.id === id);
+  if (!r) return;
+  const pick = await vatAskQuarter({ title: 'Edit this return', lead: 'Change the quarter it is filed under, or its note. The stored receipt stays as it is.', ok: 'Save', period_end: r.period_end, notes: r.notes });
+  if (!pick || (pick.period_end === r.period_end && pick.notes === (r.notes || ''))) return;
+  const res = await fetch(`/api/vat-returns/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pick) }).catch(() => null);
+  if (!res || !res.ok) { const e = res ? await res.json().catch(() => ({})) : {}; showToast(e.error || 'Could not save', 'error', 6000); return; }
+  showToast(pick.period_end !== r.period_end ? `Moved to ${vatPeriodLabel(pick.period_end)}` : 'Note saved', 'success');
+  _vat.fresh = id;
+  loadVatPage();
+}
+
+async function vatRemove(id) {
+  const r = _vat.rows.find(x => x.id === id);
+  if (!r || !await showConfirm(`Remove the VAT return for ${vatPeriodLabel(r.period_end)}? Its stored receipt is deleted.`)) return;
+  const res = await fetch(`/api/vat-returns/${id}`, { method: 'DELETE' }).catch(() => null);
+  if (!res || !res.ok) { showToast('Could not remove it. Try again.', 'error'); return; }
+  showToast(`Removed the return for ${vatPeriodLabel(r.period_end)}`, 'success');
+  loadVatPage();
+}
+
+async function vatCopy(id) {
+  const r = _vat.rows.find(x => x.id === id);
+  if (!r || !r.receipt_id) return;
+  try { await navigator.clipboard.writeText(r.receipt_id); showToast('Receipt ID copied', 'success', 2500); }
+  catch { showToast('Could not copy. Select the receipt ID and copy it by hand.', 'error'); }
+}
+
+// A receipt dropped anywhere on the VAT returns tab
+const vatOnPage = () => !!document.getElementById('page-vat')?.classList.contains('active');
+document.addEventListener('dragover', e => {
+  if (!vatOnPage() || !e.dataTransfer || ![...e.dataTransfer.types].includes('Files')) return;
+  e.preventDefault();
+  document.getElementById('vatDrop')?.classList.add('is-over');
+});
+document.addEventListener('dragleave', e => { if (!e.relatedTarget) document.getElementById('vatDrop')?.classList.remove('is-over'); });
+document.addEventListener('drop', e => {
+  if (!vatOnPage() || !e.dataTransfer || !e.dataTransfer.files.length) return;
+  e.preventDefault();
+  document.getElementById('vatDrop')?.classList.remove('is-over');
+  if (document.querySelector('.modal-overlay.open')) return;
+  vatTakeFiles(e.dataTransfer.files);
+});
 
 // ─── COMPANIES (admin) ────────────────────────────────────────────────────────
 // The owner's companies and when each one's confirmation statement and accounts are due
@@ -658,6 +971,7 @@ const PAGE_LOADERS = {
   deals: () => loadDeals(),
   eventkit: () => loadEventKitPage(),
   spending: () => loadSpendingPage(),
+  vat: () => loadVatPage(),
   companies: () => loadCompaniesPage(),
   employee: () => { if (_profileEmpId) openEmployeeProfile(_profileEmpId); },
 };
@@ -5403,6 +5717,8 @@ function showConfirm(msg) {
       </div>`;
     document.body.appendChild(overlay);
     const cleanup = (val) => { overlay.remove(); resolve(val); };
+    // Esc closes the dialog by taking "open" off it: that is a Cancel
+    new MutationObserver(() => { if (!overlay.classList.contains('open')) cleanup(false); }).observe(overlay, { attributes: true, attributeFilter: ['class'] });
     overlay.querySelector('#_cfOk').onclick     = () => cleanup(true);
     overlay.querySelector('#_cfCancel').onclick  = () => cleanup(false);
     overlay.addEventListener('click', e => { if (e.target === overlay) cleanup(false); });
@@ -14997,7 +15313,7 @@ const QS_ICON = {
 const QS_WORDS = {
   dashboard: 'home overview', calendar: 'holiday leave days off time off bank holidays reminders', salary: 'pay payroll wages payslips',
   employees: 'staff people team', hotels: 'events rooms', deals: 'sponsorship sales invoices',
-  portfolio: 'events programme teams', expenses: 'costs receipts invoices', subscriptions: 'recurring software', spending: 'costs year budget',
+  portfolio: 'events programme teams', expenses: 'costs receipts invoices', subscriptions: 'recurring software', spending: 'costs year budget', vat: 'vat return hmrc quarter tax submission receipt',
   companies: 'filing deadlines companies house hmrc', admins: 'users sign in logins passwords', eventkit: 'packing kit', mydeals: 'sales',
   profile: 'my details', payslips: 'pay', directory: 'team people',
 };
@@ -15029,6 +15345,7 @@ function qsItems() {
     job('Add a deal', 'sponsorship sale', 'deals', () => openDealModal());
     job('Add a hotel event', 'rooms booking', 'hotels', () => openHotelModal());
     job('Add a subscription', 'recurring software', 'subscriptions', () => openSubModal());
+    job('Add a VAT return', 'vat hmrc quarter tax submission receipt', 'vat', () => vatChoose());
     // People: admins and managers open the person; anyone else in the office can book their time off
     const canOpen = ['admin', 'manager'].includes(role);
     (employees || []).forEach(e => items.push({

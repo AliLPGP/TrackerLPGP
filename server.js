@@ -68,6 +68,11 @@ async function runLateMigrations() {
     // Reference numbers and codes for each company, and the owner's own personal code, kept encrypted
     `ALTER TABLE companies ADD COLUMN IF NOT EXISTS details TEXT`,
     `CREATE TABLE IF NOT EXISTS company_owner (id INTEGER PRIMARY KEY, personal_code TEXT)`,
+    // Each quarter's VAT return: the submission receipt, filed under the period it is for
+    `CREATE TABLE IF NOT EXISTS vat_returns (id SERIAL PRIMARY KEY, period_end DATE NOT NULL, business_name TEXT NOT NULL DEFAULT '', vat_number TEXT NOT NULL DEFAULT '',
+       boxes TEXT, submitted_at TIMESTAMP, receipt_id TEXT NOT NULL DEFAULT '', filed_by TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
+       file_name TEXT NOT NULL, file_data TEXT NOT NULL, file_size INT NOT NULL DEFAULT 0, uploaded_by TEXT, deadline_mark_id INT,
+       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), UNIQUE (vat_number, period_end))`,
     // Failed sign-ins, so repeated guessing of a password or PIN is locked out for a while
     `CREATE TABLE IF NOT EXISTS login_failures (id SERIAL PRIMARY KEY, account TEXT NOT NULL, ip TEXT, at TIMESTAMPTZ NOT NULL DEFAULT NOW())`,
     `CREATE INDEX IF NOT EXISTS login_failures_account_at ON login_failures (account, at)`,
@@ -2846,6 +2851,146 @@ app.put('/api/companies/:id', requireAuth, requireAdmin, async (req, res) => {
 app.delete('/api/companies/:id', requireAuth, requireAdmin, async (req, res) => {
   await q('DELETE FROM company_deadlines_done WHERE company_id = ?', [parseInt(req.params.id) || 0]);
   await q('DELETE FROM companies WHERE id = ?', [parseInt(req.params.id) || 0]);
+  res.json({ ok: true });
+});
+
+// ─── VAT RETURNS (admin and accounts) ────────────────────────────────────────
+// Each quarter's VAT return as HMRC took it: the submission receipt the accountant sends,
+// filed under the period it is for. The period, the nine boxes, when HMRC received it and
+// the receipt ID are read off the PDF (vat-read.js); a photo or a PDF that cannot be read
+// is filed under the quarter the person picks. One return for each business and period:
+// a second file for the same one replaces the first, once the person has said so.
+//
+// A stored return also ticks that quarter's VAT deadline on the Companies page, when the
+// business on the receipt is one of the companies there, so the two pages agree.
+const { readVatReturn } = require('./vat-read');
+const VAT_FILE_MAX_BYTES = 3 * 1024 * 1024;
+const VAT_COLS = `id, period_end::TEXT AS period_end, business_name, vat_number, boxes, to_char(submitted_at, 'YYYY-MM-DD HH24:MI:SS') AS submitted_at, receipt_id, filed_by, notes, file_name, file_size, uploaded_by, deadline_mark_id, created_at`;
+function requireVat(req, res, next) {
+  const r = req.admin?.role;
+  if (r !== 'admin' && r !== 'accounts') return res.status(403).json({ error: 'Access restricted' });
+  next();
+}
+// PDF, PNG or JPEG, told from the file itself
+const vatFileType = buf => (buf.subarray(0, 5).toString('latin1') === '%PDF-' ? 'application/pdf'
+  : buf.subarray(0, 4).toString('latin1') === '\x89PNG' ? 'image/png'
+  : buf[0] === 0xFF && buf[1] === 0xD8 && buf[2] === 0xFF ? 'image/jpeg' : null);
+// "2026-10-31", "2026-10-15" or "2026-10" -> the last day of that month
+const vatMonthEnd = v => {
+  const m = /^(\d{4})-(\d{2})(?:-\d{2})?$/.exec(String(v || ''));
+  if (!m || +m[1] < 2010 || +m[1] > 2100 || +m[2] < 1 || +m[2] > 12) return null;
+  return `${m[1]}-${m[2]}-${String(new Date(Date.UTC(+m[1], +m[2], 0)).getUTCDate()).padStart(2, '0')}`;
+};
+const VAT_MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+// The quarter ending on that day, in words: "Aug to Oct 2026", "Nov 2026 to Jan 2027"
+const vatPeriodWords = end => {
+  const y = +end.slice(0, 4), m = +end.slice(5, 7), from = new Date(Date.UTC(y, m - 3, 1));
+  return `${VAT_MON[from.getUTCMonth()]}${from.getUTCFullYear() !== y ? ' ' + from.getUTCFullYear() : ''} to ${VAT_MON[m - 1]} ${y}`;
+};
+const vatOut = r => {
+  const { deadline_mark_id, boxes, ...rest } = r;
+  let b = {}; try { b = JSON.parse(boxes || '{}') || {}; } catch { b = {}; }
+  return { ...rest, boxes: b, due: addDays(addMonths(r.period_end, 1), 7) };
+};
+const vatNotes = v => String(v || '').trim().slice(0, 500);
+
+// The company a return belongs to: the one with that VAT number, or failing that, that name
+async function vatCompany(ret) {
+  const { rows } = await q('SELECT id, name, details FROM companies');
+  const digits = v => String(v || '').replace(/\D/g, '');
+  const key = v => String(v || '').toUpperCase().replace(/\bLIMITED\b/g, 'LTD').replace(/[^A-Z0-9]/g, '');
+  const byNumber = ret.vat_number ? rows.filter(c => digits(openDetails(c.details).vat_number) === ret.vat_number) : [];
+  const byName = key(ret.business_name) ? rows.filter(c => key(c.name) === key(ret.business_name)) : [];
+  const hits = byNumber.length ? byNumber : byName;
+  return hits.length === 1 ? hits[0] : null;
+}
+// Tick the quarter's VAT deadline for that company. Remembers the tick only when this made
+// it, so taking the return away later does not undo one the admin ticked by hand.
+async function vatTick(ret) {
+  const company = await vatCompany(ret);
+  if (!company) return null;
+  const { rows } = await q('INSERT INTO company_deadlines_done (company_id, kind, due) VALUES (?, ?, ?) ON CONFLICT DO NOTHING RETURNING id', [company.id, 'vat', addDays(addMonths(ret.period_end, 1), 7)]);
+  await q('UPDATE vat_returns SET deadline_mark_id = ? WHERE id = ?', [rows[0] ? rows[0].id : null, ret.id]);
+  return company.name;
+}
+const vatUntick = ret => (ret.deadline_mark_id ? q('DELETE FROM company_deadlines_done WHERE id = ?', [ret.deadline_mark_id]) : null);
+
+app.get('/api/vat-returns', requireAuth, requireVat, async (req, res) => {
+  const { rows } = await q(`SELECT ${VAT_COLS} FROM vat_returns ORDER BY period_end DESC, business_name, id DESC`);
+  res.json(rows.map(vatOut));
+});
+
+app.post('/api/vat-returns', requireAuth, requireVat, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const data = String(b.file_data || '').replace(/^data:[^,]*,/, '');
+    if (!data) return res.status(400).json({ error: 'No file was sent' });
+    const buf = Buffer.from(data, 'base64');
+    const type = vatFileType(buf);
+    if (!type) return res.status(400).json({ error: 'That file is not a PDF or a photo. Save the receipt as a PDF and try again.' });
+    if (buf.length > VAT_FILE_MAX_BYTES) return res.status(413).json({ error: 'The file must be under 3 MB' });
+    const name = String(b.file_name || '').replace(/[^\x20-\x7E]/g, '_').replace(/["\\]/g, '').slice(0, 200) || (type === 'application/pdf' ? 'vat-return.pdf' : 'vat-return');
+    const read = type === 'application/pdf' ? readVatReturn(buf, name) : { boxes: {} };
+    const today = new Date().toISOString().slice(0, 10);
+    // What the receipt says comes first; the quarter the person picked is for when it says nothing
+    const chosen = vatMonthEnd(b.period_end), printed = read.period_end && read.period_end <= today ? read.period_end : null;
+    const period_end = chosen || printed || vatMonthEnd(b.period_hint);
+    const found = { business_name: read.business_name || '', boxes: Object.keys(read.boxes || {}).length, submitted_at: read.submitted_at || null };
+    if (!period_end) return res.status(422).json({ need: 'period', error: 'Which quarter is this return for?', found });
+    if (period_end > today) return res.status(400).json({ error: 'That quarter has not ended yet' });
+    // A file that names no business joins the one already on the page, when there is only one
+    let vat_number = read.vat_number || '', business_name = read.business_name || '';
+    if (!vat_number && !business_name) {
+      const { rows: known } = await q('SELECT DISTINCT vat_number, business_name FROM vat_returns');
+      if (known.length === 1) ({ vat_number, business_name } = known[0]);
+    }
+    const { rows: had } = await q(`SELECT ${VAT_COLS} FROM vat_returns WHERE vat_number = ? AND period_end = ?`, [vat_number, period_end]);
+    if (had[0] && !b.replace) return res.status(409).json({ check: 'exists', period_end, error: `A return is already stored for ${vatPeriodWords(period_end)}. Replace it with this file?` });
+    const { rows } = await q(
+      `INSERT INTO vat_returns (period_end, business_name, vat_number, boxes, submitted_at, receipt_id, filed_by, notes, file_name, file_data, file_size, uploaded_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (vat_number, period_end) DO UPDATE SET business_name = EXCLUDED.business_name, boxes = EXCLUDED.boxes, submitted_at = EXCLUDED.submitted_at,
+         receipt_id = EXCLUDED.receipt_id, filed_by = EXCLUDED.filed_by, notes = CASE WHEN EXCLUDED.notes = '' THEN vat_returns.notes ELSE EXCLUDED.notes END,
+         file_name = EXCLUDED.file_name, file_data = EXCLUDED.file_data, file_size = EXCLUDED.file_size, uploaded_by = EXCLUDED.uploaded_by, created_at = NOW()
+       RETURNING ${VAT_COLS}`,
+      [period_end, business_name, vat_number, JSON.stringify(read.boxes || {}), read.submitted_at || null, read.receipt_id || '', read.filed_by || '', vatNotes(b.notes),
+        name, buf.toString('base64'), buf.length, adminName(req)]);
+    const ticked = rows[0].deadline_mark_id ? null : await vatTick(rows[0]);
+    res.json({ ...vatOut(rows[0]), replaced: !!had[0], ticked, read: !!read.read && !!printed });
+  } catch (e) { console.error('VAT return could not be stored:', e.message); res.status(500).json({ error: 'The return could not be stored. Try again.' }); }
+});
+
+// Put a return under another quarter (when the receipt was read wrongly), or change its note
+app.put('/api/vat-returns/:id', requireAuth, requireVat, async (req, res) => {
+  const id = parseInt(req.params.id) || 0;
+  const { rows: was } = await q(`SELECT ${VAT_COLS} FROM vat_returns WHERE id = ?`, [id]);
+  if (!was[0]) return res.status(404).json({ error: 'Not found' });
+  const period_end = req.body?.period_end === undefined ? was[0].period_end : vatMonthEnd(req.body.period_end);
+  if (!period_end) return res.status(400).json({ error: 'Choose the month the quarter ends in' });
+  if (period_end > new Date().toISOString().slice(0, 10)) return res.status(400).json({ error: 'That quarter has not ended yet' });
+  if (period_end !== was[0].period_end && (await q('SELECT 1 FROM vat_returns WHERE vat_number = ? AND period_end = ? AND id <> ?', [was[0].vat_number, period_end, id])).rows.length) {
+    return res.status(409).json({ error: `A return is already stored for ${vatPeriodWords(period_end)}. Remove that one first.` });
+  }
+  const notes = req.body?.notes === undefined ? was[0].notes : vatNotes(req.body.notes);
+  const { rows } = await q(`UPDATE vat_returns SET period_end = ?, notes = ? WHERE id = ? RETURNING ${VAT_COLS}`, [period_end, notes, id]);
+  if (period_end !== was[0].period_end) { await vatUntick(was[0]); await vatTick(rows[0]); }
+  res.json(vatOut(rows[0]));
+});
+
+app.get('/api/vat-returns/:id/file', requireAuth, requireVat, async (req, res) => {
+  const { rows } = await q('SELECT file_name, file_data FROM vat_returns WHERE id = ?', [parseInt(req.params.id) || 0]);
+  if (!rows[0]) return res.status(404).json({ error: 'Not found' });
+  const buf = Buffer.from(rows[0].file_data, 'base64');
+  res.setHeader('Content-Type', vatFileType(buf) || 'application/octet-stream');
+  res.setHeader('Content-Disposition', `inline; filename="${rows[0].file_name}"`);
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.send(buf);
+});
+
+app.delete('/api/vat-returns/:id', requireAuth, requireVat, async (req, res) => {
+  const { rows } = await q('DELETE FROM vat_returns WHERE id = ? RETURNING id, deadline_mark_id', [parseInt(req.params.id) || 0]);
+  if (!rows[0]) return res.status(404).json({ error: 'Not found' });
+  await vatUntick(rows[0]);
   res.json({ ok: true });
 });
 
