@@ -127,8 +127,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   const m = thisMonth();
-  document.getElementById('repFrom').value = m.from;
-  document.getElementById('repTo').value = m.to;
   document.getElementById('trackMonth').value = m.from.slice(0, 7);
 
   document.querySelectorAll('.nav-item').forEach(el => {
@@ -158,7 +156,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Deep-link / PWA shortcut support: /?page=salary opens that page directly
   try {
     const startPage = new URLSearchParams(window.location.search).get('page');
-    const validPages = ['dashboard','salary','employees','reports','calendar','admins','hotels','expenses','subscriptions','portfolio','deals','eventkit','spending','companies'];
+    const validPages = ['dashboard','salary','employees','calendar','admins','hotels','expenses','subscriptions','portfolio','deals','eventkit','spending','companies'];
     if (startPage && validPages.includes(startPage)) {
       navigate(startPage);
       // tidy the URL so a manual refresh doesn't re-trigger
@@ -253,8 +251,45 @@ function initSidebarCollapse() {
 // What the accounts login can open: deals and invoices, costs, the portfolio's revenue, the calendar
 const ACCOUNTS_PAGES = ['dashboard', 'calendar', 'deals', 'portfolio', 'expenses', 'subscriptions', 'hotels'];
 
+// Subscriptions and Spending sit inside Expenses: one entry in the menu, and the same row of tabs on all three
+const MONEY_ICON = d => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const MONEY_VIEWS = [
+  { page: 'expenses', label: 'Expenses', icon: MONEY_ICON('<path d="M4 4h16v16H4z"/><path d="M9 9h6M9 13h6M9 17h3"/>') },
+  { page: 'subscriptions', label: 'Subscriptions', icon: MONEY_ICON('<rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/>') },
+  { page: 'spending', label: 'Spending', adminOnly: true, icon: MONEY_ICON('<line x1="4" y1="20" x2="4" y2="10"/><line x1="10" y1="20" x2="10" y2="4"/><line x1="16" y1="20" x2="16" y2="13"/><line x1="22" y1="20" x2="2" y2="20"/>') },
+];
+const MONEY_PAGES = MONEY_VIEWS.map(v => v.page);
+// The entry in the menu a page belongs to
+const menuPage = page => (MONEY_PAGES.includes(page) ? 'expenses' : page);
+// The tabs this person can open (Spending is for the admin)
+const moneyViews = () => MONEY_VIEWS.filter(v => !v.adminOnly || currentUser?.role === 'admin');
+
+function renderMoneyTabs(page) {
+  const html = moneyViews().map(v => `<button type="button" class="money-tab${v.page === page ? ' is-active' : ''}" data-view="${v.page}"${v.page === page ? ' aria-current="page"' : ''} onclick="moneyGo('${v.page}')"><span class="money-tab-ico" aria-hidden="true">${v.icon}</span><span class="money-tab-label">${v.label}</span></button>`).join('');
+  document.querySelectorAll(`#page-${page} .money-tabs`).forEach(el => { el.innerHTML = html; });
+}
+
+// Switch tab and keep the keyboard on the tab that was chosen
+function moneyGo(page) {
+  navigate(page);
+  document.querySelector(`#page-${page} .money-tab.is-active`)?.focus({ preventScroll: true });
+}
+
+// Left and right arrows move along the tabs
+document.addEventListener('keydown', e => {
+  const tab = e.target.closest?.('.money-tab');
+  if (!tab || e.ctrlKey || e.metaKey || e.altKey) return;
+  const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+  const pages = moneyViews().map(v => v.page);
+  const to = e.key === 'Home' ? pages[0] : e.key === 'End' ? pages[pages.length - 1] : step ? pages[pages.indexOf(tab.dataset.view) + step] : null;
+  if (!to) return;
+  e.preventDefault();
+  if (to !== tab.dataset.view) moneyGo(to);
+});
+
 function navigate(page) {
-  if (page === 'tracking') page = 'dashboard'; // daily tracking was retired; old links land on the dashboard
+  // Daily tracking and Reports were retired; old links land on the dashboard
+  if (page === 'tracking' || page === 'reports') page = 'dashboard';
   // Salary and Employees sections are admin-only
   if (['salary', 'employees', 'spending', 'companies'].includes(page) && currentUser?.role !== 'admin') return;
   if (currentUser?.role === 'accounts' && !ACCOUNTS_PAGES.includes(page)) return;
@@ -263,16 +298,15 @@ function navigate(page) {
   document.querySelectorAll('.bottom-nav-item').forEach(n => n.classList.remove('active'));
   document.getElementById('page-' + page).classList.add('active');
   // An employee's own page keeps the menu on the page it was opened from
-  const navPage = page === 'employee' ? _empPageReturn : page;
+  const navPage = menuPage(page === 'employee' ? _empPageReturn : page);
   if (page !== 'employee' && _profileMode === 'page') { _profileEmpId = null; const pb = document.getElementById('empPageBody'); if (pb) pb.innerHTML = ''; }
   document.querySelector(`.nav-item[data-page="${navPage}"]`)?.classList.add('active');
   document.querySelector(`.bottom-nav-item[data-page="${navPage}"]`)?.classList.add('active');
-  const titles = { dashboard:'Dashboard', salary:'Salary', employees:'Employees', reports:'Reports', calendar:'Calendar', admins:'Admin', hotels:'Hotels', expenses:'Expenses', subscriptions:'Subscriptions', portfolio:'Portfolio', deals:'Deals', eventkit:'Event kit', employee:'Employee', spending:'Spending', companies:'Companies', mydeals:'My deals', profile:'My profile', payslips:'Payslips', directory:'Team' };
+  const titles = { dashboard:'Dashboard', salary:'Salary', employees:'Employees', calendar:'Calendar', admins:'Admin', hotels:'Hotels', expenses:'Expenses', subscriptions:'Expenses', portfolio:'Portfolio', deals:'Deals', eventkit:'Event kit', employee:'Employee', spending:'Expenses', companies:'Companies', mydeals:'My deals', profile:'My profile', payslips:'Payslips', directory:'Team' };
   // One plain line under the page name saying what the page is for (the dashboard keeps its own look)
   const subs = {
     salary: 'Who to pay this month, and what has been paid',
     employees: 'Everyone who works here, and their details',
-    reports: 'Pay and deductions for any dates, ready to download',
     calendar: 'Days off, bank holidays and reminders',
     admins: 'Who can sign in, and what they can do',
     hotels: 'What each event costs, and what has been paid',
@@ -287,6 +321,7 @@ function navigate(page) {
   const subEl = document.getElementById('pageSub');
   if (subEl) subEl.textContent = subs[page] || '';
   document.getElementById('pageTitle').textContent = titles[page] || page;
+  if (MONEY_PAGES.includes(page)) renderMoneyTabs(page);
   // Opening a page always fetches it fresh, so what colleagues changed shows up
   if (page !== 'employee' && PAGE_LOADERS[page]) PAGE_LOADERS[page]();
   _lastPageRefresh = Date.now();
@@ -661,7 +696,7 @@ async function loadEmployees() {
   const res = await fetch('/api/employees');
   const raw = await res.json();
   employees = Array.isArray(raw) ? raw : [];
-  ['trackEmp', 'repEmp', 'calEmpFilter'].forEach(id => {
+  ['trackEmp', 'calEmpFilter'].forEach(id => {
     const sel = document.getElementById(id);
     const prev = sel.value;
     if (id === 'trackEmp') sel.innerHTML = '<option value="">Choose a person</option>';
@@ -2126,6 +2161,88 @@ async function epDeleteId(empId) {
   loadEmpOnboarding(empId);
 }
 
+// ── Place of work: where everyone works, set for several people in one go (admin) ──
+// It is what a contract says under Location of Employment. One that is already signed keeps
+// its wording; one still waiting for a signature follows what is chosen here.
+const WORK_PLACES = [['office', 'In the office'], ['hybrid', 'Hybrid'], ['remote', 'Remote']];
+let _wp = null;   // { q, rows: [{ id, name, sub, was, now }] }
+const wpChanged = () => (_wp ? _wp.rows.filter(r => r.now !== r.was) : []);
+
+async function openWorkPlaces() {
+  const res = await fetch('/api/employees/all').catch(() => null);
+  if (!res || !res.ok) { showToast('Could not load the list of people', 'error'); return; }
+  const all = await res.json().catch(() => []);
+  const here = (Array.isArray(all) ? all : []).filter(e => e.active).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  _wp = { q: '', rows: here.map(e => ({ id: Number(e.id), name: e.name || '',
+    sub: [e.employment_type === 'self_employed' && e.currency === 'PHP' ? 'Philippines-based' : '', e.job_title || e.department || ''].filter(Boolean).join(' · '),
+    was: ['office', 'hybrid', 'remote'].includes(e.work_arrangement) ? e.work_arrangement : 'office' })) };
+  _wp.rows.forEach(r => { r.now = r.was; });
+  let m = document.getElementById('workPlacesModal');
+  if (!m) {
+    m = document.createElement('div');
+    m.className = 'modal-overlay';
+    m.id = 'workPlacesModal';
+    // (a click outside closes it only while nothing has been changed, so choices are not lost by a slip)
+    m.addEventListener('click', e => { if (e.target === m && !wpChanged().length) closeModal('workPlacesModal'); });
+    document.body.appendChild(m);
+  }
+  m.innerHTML = `<div class="modal wp-modal" style="max-width:640px">
+    <div class="modal-header"><h2>Place of work</h2><button class="modal-close" aria-label="Close" onclick="closeModal('workPlacesModal')">✕</button></div>
+    <p class="wp-lead">Where each person works. Their contract says this under Location of Employment.</p>
+    <div class="wp-bar">
+      <span class="wp-sum" id="wpSum"></span>
+      ${_wp.rows.length > 8 ? '<input type="search" class="wp-search" id="wpSearch" placeholder="Search a name" autocomplete="off" aria-label="Search a name" oninput="_wp.q=this.value;wpDraw()">' : ''}
+    </div>
+    <div><div class="wp-list" id="wpList"></div></div>
+    <p class="obf-foot wp-foot">A contract that is already signed stays exactly as it was signed. One still waiting for a signature follows what you choose here.</p>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="closeModal('workPlacesModal')">Cancel</button>
+      <button class="btn btn-primary" id="wpSave" onclick="saveWorkPlaces()" disabled>Save</button>
+    </div>
+  </div>`;
+  wpDraw();
+  openModal('workPlacesModal');
+}
+
+function wpDraw() {
+  const list = document.getElementById('wpList');
+  if (!list || !_wp) return;
+  const q = (_wp.q || '').trim().toLowerCase(), shown = _wp.rows.filter(r => !q || r.name.toLowerCase().includes(q));
+  list.innerHTML = shown.length ? shown.map(r => `<div class="wp-row${r.now !== r.was ? ' is-changed' : ''}">
+      <span class="emp-avatar" aria-hidden="true">${esc(empInitials(r.name))}</span>
+      <span class="wp-who"><b>${esc(r.name)}</b>${r.sub ? `<small title="${esc(r.sub)}">${esc(r.sub)}</small>` : ''}</span>
+      <span class="emp-seg wp-seg" role="group" aria-label="Where ${esc(r.name)} works">${WORK_PLACES.map(([v, label]) =>
+        `<button type="button" class="${r.now === v ? 'active' : ''}" aria-pressed="${r.now === v}" onclick="wpSet(${r.id}, '${v}')">${label}</button>`).join('')}</span>
+    </div>`).join('') : `<p class="wp-none">${_wp.rows.length ? 'Nobody by that name.' : 'There is nobody on the books yet.'}</p>`;
+  const count = v => _wp.rows.filter(r => r.now === v).length, n = wpChanged().length;
+  const sum = document.getElementById('wpSum'), save = document.getElementById('wpSave');
+  if (sum) sum.textContent = `${count('office')} in the office · ${count('hybrid')} hybrid · ${count('remote')} remote`;
+  if (save) { save.disabled = !n; save.textContent = n ? `Save ${n} ${n === 1 ? 'change' : 'changes'}` : 'Save'; }
+}
+
+function wpSet(id, where) {
+  const r = _wp && _wp.rows.find(x => x.id === id);
+  if (!r || r.now === where) return;
+  r.now = where;
+  const top = document.getElementById('wpList') ? document.getElementById('wpList').scrollTop : 0;
+  wpDraw();
+  if (document.getElementById('wpList')) document.getElementById('wpList').scrollTop = top;
+}
+
+async function saveWorkPlaces() {
+  const changes = wpChanged().map(r => ({ id: r.id, work_arrangement: r.now }));
+  if (!changes.length) return;
+  const btn = document.getElementById('wpSave');
+  if (btn) btn.disabled = true;
+  const res = await fetch('/api/employees/work-arrangements', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ changes }) }).catch(() => null);
+  const data = res ? await res.json().catch(() => ({})) : {};
+  if (!res || !res.ok) { if (btn) btn.disabled = false; showToast(data.error || 'Could not save. Check the connection and try again.', 'error'); return; }
+  closeModal('workPlacesModal');
+  showToast(`Place of work saved for ${changes.length} ${changes.length === 1 ? 'person' : 'people'}`, 'success');
+  _wp = null;
+  loadEmpTable();
+}
+
 // ── Onboarding files: the company's own NDA and starter sheet (admin) ──
 const OB_FILES = {
   nda: { title: 'Team member agreement', who: 'Everyone signs this: employees and contractors', empty: 'Upload the agreement as a PDF. Staff read it in the platform and sign it; a signed copy goes on their employee file.' },
@@ -2878,189 +2995,6 @@ async function deletePayment(id) {
   loadEmployeeRecords();
 }
 
-// ─── REPORTS ─────────────────────────────────────────────────────────────────
-function _repTile(label, value, sub, color) {
-  return '<div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px 22px;display:flex;flex-direction:column;gap:8px">' +
-    '<div style="font:600 10px/1 var(--font-mono);color:var(--muted)">' + label + '</div>' +
-    '<div style="font:700 30px/1 var(--font-mono);color:' + color + ';letter-spacing:-1px">' + value + '</div>' +
-    '<div style="font:500 11px/1 var(--font-mono);color:var(--muted)">' + sub + '</div>' +
-  '</div>';
-}
-
-async function loadReport() {
-  const from    = document.getElementById('repFrom').value;
-  const to      = document.getElementById('repTo').value;
-  const empId   = document.getElementById('repEmp').value;
-  const container = document.getElementById('reportContent');
-
-  if (!from || !to) return showToast('Please select a date range', 'info');
-
-  container.innerHTML = '<div class="empty-state"><div class="empty-title">Building the report…</div></div>';
-
-  try {
-    const params = new URLSearchParams({ from, to });
-    const year   = new Date(from).getFullYear();
-
-    const [summaryRes, salaryRes] = await Promise.all([
-      fetch('/api/summary?' + params),
-      fetch('/api/salary-overview?year=' + year)
-    ]);
-
-    if (!summaryRes.ok) throw new Error('Server error ' + summaryRes.status);
-    const summary = await summaryRes.json();
-    if (!Array.isArray(summary)) throw new Error(summary.error || 'Unexpected response');
-
-    const salaryData = salaryRes.ok ? await salaryRes.json() : [];
-    const filtered   = empId ? summary.filter(e => e.employee_id === parseInt(empId)) : summary;
-
-    if (!filtered.length) {
-      container.innerHTML = '<div class="empty-state"><div class="empty-title">Nothing in those dates</div><div class="empty-hint">Try a wider range, or a different person.</div></div>';
-      return;
-    }
-
-    // ── Period stats ──────────────────────────────────────────────────────────
-    const fromDate   = new Date(from);
-    const toDate     = new Date(to);
-    const periodDays = Math.ceil((toDate - fromDate) / 86400000) + 1;
-    const dateLabel  = fromDate.toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})
-                     + ' – ' + toDate.toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'});
-
-    const filteredIds = new Set(filtered.map(e => e.employee_id));
-    const relSalary   = salaryData.filter(e => !empId || filteredIds.has(e.employee_id));
-
-    // Total payroll paid in period (use payment_month/payment_year to bucket)
-    const fromYM = year * 100 + fromDate.getMonth() + 1;
-    const toYM   = new Date(to).getFullYear() * 100 + new Date(to).getMonth() + 1;
-    let totalPayrollPaid = 0;
-    relSalary.forEach(e => {
-      (e.payments || []).forEach(p => {
-        const ym = (parseInt(p.payment_year) || 0) * 100 + (parseInt(p.payment_month) || 0);
-        if (ym >= fromYM && ym <= toYM) totalPayrollPaid += parseFloat(p.amount || 0);
-      });
-    });
-
-    const totalDeduct  = filtered.reduce((a, b) => a + (parseFloat(b.total_deduction) || 0), 0);
-    const timeDeduct   = filtered.reduce((a, b) => a + (parseFloat(b.total_time_deduction) || 0), 0);
-    const dayDeduct    = filtered.reduce((a, b) => a + (parseFloat(b.excess_day_deduction) || 0), 0);
-    const deductPct    = totalPayrollPaid > 0 ? ((totalDeduct / totalPayrollPaid) * 100).toFixed(1) : '0.0';
-    const activeCount  = filtered.length;
-
-    // ── Monthly trend data ────────────────────────────────────────────────────
-    const MONTHS_SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-    const curMonth     = new Date().getMonth();
-    const monthlyTotals = new Array(12).fill(0);
-    relSalary.forEach(e => {
-      (e.payments || []).forEach(p => {
-        const m = parseInt(p.payment_month) - 1;
-        const y = parseInt(p.payment_year);
-        if (!isNaN(m) && y === year && m >= 0 && m < 12) monthlyTotals[m] += parseFloat(p.amount || 0);
-      });
-    });
-
-    const chartLabels = MONTHS_SHORT.slice(0, curMonth + 1);
-    const chartVals   = monthlyTotals.slice(0, curMonth + 1);
-    const maxVal      = Math.max(...chartVals, 1);
-
-    // ── Build HTML ────────────────────────────────────────────────────────────
-    let html = '';
-
-    // Stat tiles
-    html += '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:20px">';
-    html += _repTile('Period', periodDays + ' days', dateLabel, 'var(--text)');
-    html += _repTile('Total Payroll', '£' + Math.round(totalPayrollPaid).toLocaleString('en-GB'), 'paid this period', 'var(--positive)');
-    html += _repTile('Total Deductions', '£' + Math.round(totalDeduct).toLocaleString('en-GB'), deductPct + '% of gross', 'var(--negative)');
-    html += _repTile('Active Records', String(activeCount), 'across ' + activeCount + ' staff', 'var(--primary)');
-    html += '</div>';
-
-    // Chart + breakdown row
-    html += '<div style="display:grid;grid-template-columns:3fr 2fr;gap:16px;margin-bottom:20px">';
-
-    // Payroll trend chart
-    html += '<div class="card">';
-    html += '<div class="card-header"><span class="card-title">Payroll trend</span>' +
-            '<span style="font:500 11px/1 var(--font-mono);color:var(--muted)">' + year + ' · monthly</span></div>';
-    html += '<div style="display:flex;align-items:flex-end;gap:6px;height:150px;padding:4px 4px 0">';
-    chartLabels.forEach(function(m, i) {
-      var val  = chartVals[i];
-      var barH = val > 0 ? Math.max(10, Math.round((val / maxVal) * 110)) : 4;
-      var lbl  = val > 0 ? (val >= 1000 ? '£' + (val/1000).toFixed(1) + 'k' : '£' + Math.round(val)) : '';
-      var isNow = (i === curMonth);
-      var barBg = isNow ? 'var(--primary)' : 'var(--surface-3)';
-      html += '<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0">';
-      html += '<div style="font:600 9px/1 var(--font-mono);color:' + (isNow ? 'var(--primary)' : 'var(--muted)') + ';text-align:center;white-space:nowrap">' + lbl + '</div>';
-      html += '<div style="background:' + barBg + ';border-radius:3px 3px 0 0;width:100%;height:' + barH + 'px"></div>';
-      html += '<div style="font:500 9px/1 var(--font-mono);color:' + (isNow ? 'var(--text)' : 'var(--muted)') + '">' + m + '</div>';
-      html += '</div>';
-    });
-    html += '</div></div>';
-
-    // Deductions breakdown
-    html += '<div class="card">';
-    html += '<div class="card-header"><span class="card-title">Deductions breakdown</span></div>';
-    var deductBase = timeDeduct + dayDeduct || 1;
-    var cats = [
-      { label: 'Time deductions', val: timeDeduct, color: 'var(--primary)' },
-      { label: 'Day-off overage', val: dayDeduct, color: 'var(--negative)' }
-    ];
-    cats.forEach(function(c) {
-      var pct = Math.round((c.val / deductBase) * 100);
-      html += '<div style="margin-bottom:16px">';
-      html += '<div style="display:flex;justify-content:space-between;font:500 11px/1 var(--font-mono);color:var(--muted);margin-bottom:7px">';
-      html += '<span>' + c.label + '</span><span>£' + c.val.toFixed(0) + ' &middot; ' + pct + '%</span></div>';
-      html += '<div style="height:6px;background:var(--border);border-radius:3px">';
-      html += '<div style="height:100%;width:' + pct + '%;background:' + c.color + ';border-radius:3px"></div>';
-      html += '</div></div>';
-    });
-    html += '</div>';
-    html += '</div>'; // end 2-col row
-
-    // Payroll ledger table
-    html += '<div class="card">';
-    html += '<div class="card-header"><span class="card-title">Payroll so far this year</span>' +
-            '<span style="font:500 11px/1 var(--font-mono);color:var(--muted)">' + year + '</span></div>';
-    html += '<div class="table-wrap"><table><thead><tr>';
-    html += '<th>Employee</th><th>Type</th>';
-    chartLabels.forEach(function(m) { html += '<th style="text-align:right">' + m + '</th>'; });
-    html += '<th style="text-align:right;color:var(--primary)">Total so far</th>';
-    html += '</tr></thead><tbody>';
-
-    relSalary.forEach(function(emp) {
-      var initials = (emp.name || '').split(' ').map(function(w){ return w[0]||''; }).join('').slice(0,2).toUpperCase();
-      var typeLabel = emp.employment_type === 'self_employed' ? 'SE' : 'PR';
-      var typeCls   = emp.employment_type === 'self_employed' ? 'badge-yellow' : 'badge-blue';
-      var empMonthly = new Array(12).fill(0);
-      (emp.payments || []).forEach(function(p) {
-        var m = parseInt(p.payment_month) - 1;
-        var y = parseInt(p.payment_year);
-        if (!isNaN(m) && y === year && m >= 0 && m < 12) empMonthly[m] += parseFloat(p.amount || 0);
-      });
-      var ytd = empMonthly.slice(0, curMonth + 1).reduce(function(a,b){ return a+b; }, 0);
-
-      html += '<tr>';
-      html += '<td><div style="display:flex;align-items:center;gap:10px">';
-      html += '<div style="width:30px;height:30px;border-radius:50%;background:var(--primary);display:flex;align-items:center;justify-content:center;font:700 10px/1 var(--font-mono);color:#000;flex-shrink:0">' + initials + '</div>';
-      html += '<div><div style="font-weight:700;font-size:0.84rem">' + esc(emp.name || '') + '</div>';
-      html += '<div style="font-size:0.71rem;color:var(--muted)">' + esc(emp.job_title || '') + '</div></div></div></td>';
-      html += '<td><span class="badge ' + typeCls + '">' + typeLabel + '</span></td>';
-      chartLabels.forEach(function(m, i) {
-        var v = empMonthly[i];
-        html += '<td style="text-align:right;font:500 12px/1 var(--font-mono);color:' + (v > 0 ? 'var(--text)' : 'var(--dim)') + '">' +
-                (v > 0 ? '£' + v.toLocaleString('en-GB',{maximumFractionDigits:0}) : '&mdash;') + '</td>';
-      });
-      html += '<td style="text-align:right;font:700 13px/1 var(--font-mono);color:var(--primary)">' +
-              (ytd > 0 ? '£' + ytd.toLocaleString('en-GB') : '&mdash;') + '</td>';
-      html += '</tr>';
-    });
-
-    html += '</tbody></table></div></div>';
-
-    container.innerHTML = html;
-
-  } catch (e) {
-    container.innerHTML = '<div class="alert alert-error">Failed to generate report: ' + esc(e.message) + '</div>';
-  }
-}
-
 // ─── ADMINS ──────────────────────────────────────────────────────────────────
 async function loadAdmins() {
   const res = await fetch('/api/admins');
@@ -3398,23 +3332,36 @@ const paySince = () => (/^\d{4}-\d{2}$/.test(_pay.since || '') ? Number(_pay.sin
 // they go. So nobody who has left is shown as owed anything, nor chased.)
 function payLeaverOwed() { return 0; }
 
+// Whether last year still counts towards what needs attention. Everyone should be paid up by
+// the end of December and nothing rolls into January, so what a year ended still owing stays
+// on the list all through the next year, until it is paid or marked nothing owed. That holds
+// for a year this page was keeping watch over (`_pay.since`); when that is not known, last
+// year counts until the end of March, as it always has.
+function payLastYearCounts() {
+  const now = payNow(), since = paySince();
+  return since ? since <= (now.year - 1) * 12 + 12 : now.month <= 3;
+}
 // What still needs dealing with as of today: months that have gone by unpaid, months set
 // aside to pay later, and months paid short or only in part. Newest first. Unpaid and short months are
-// looked for in this year (and in last year until the end of March), and only from the
+// looked for in this year and in last year (see payLastYearCounts), and only from the
 // month this page began keeping watch (`_pay.since`): what went before is history, kept in
 // the year view, not a list of jobs. A month set aside to pay later stays on the list from
 // any year, until it is paid or marked nothing owed. People who have left are not chased
-// here: what they are still owed is under the Left tab.
+// here: what they are still owed is under the Left tab. Someone self-employed paid less
+// than a month's pay is not listed either: the rest is asked for with the next month's pay
+// (the month's row says "includes ... from earlier months"). That stops at the year end:
+// what they are still owed for last year is listed, and is no part of January's pay.
 function payAttention(overviews) {
-  const now = payNow(), items = [], since = paySince();
+  const now = payNow(), items = [], since = paySince(), lastYear = payLastYearCounts();
   Object.keys(overviews || {}).map(Number).sort().forEach(year => {
     if (year > now.year) return;
-    const recent = year === now.year || (year === now.year - 1 && now.month <= 3);
+    const recent = year === now.year || (year === now.year - 1 && lastYear);
     (overviews[year] || []).filter(row => !payHasLeft(row)).forEach(row => (row.months || []).forEach(m => {
-      // (self-employed: one item, for what rolled over from months gone by onto the month in hand)
+      // (self-employed: a month paid less rolls onto the next one and is paid with it, so what
+      // rolled over is part of the month in hand and no job of its own. Only what a year gone
+      // by ended still owing is listed.)
       if (!payIsPayroll(row)) {
-        if (year === now.year && m.month === now.month && m.arrears > 0.005 && m.left > 0.005) items.push({ kind: 'behind', row, m, year, amount: m.arrears });
-        else if (year < now.year && recent && m.left > 0.005 && m.status !== 'none') items.push({ kind: 'missed', row, m, year, amount: m.left });
+        if (year < now.year && recent && m.left > 0.005 && m.status !== 'none') items.push({ kind: 'missed', row, m, year, amount: m.left });
         return;
       }
       const past = year < now.year || m.month < now.month, unpaid = past && !m.paid && m.status !== 'none' && m.left > 0.005;
@@ -3459,11 +3406,11 @@ function payToDoCount(overviews) {
   const now = payNow(), rows = overviews[now.year] || [];
   return (payWeekStarted() ? getUnpaidThisMonth(rows, now.year, now.month).length : 0) + payAttention(overviews).length;
 }
-// The years that count towards what needs attention now: this year, last year until the end
-// of March, and an earlier year with a month still set aside (as last fetched)
+// The years that count towards what needs attention now: this year, last year (see
+// payLastYearCounts), and an earlier year with a month still set aside (as last fetched)
 function payAttentionYears() {
-  const now = payNow();
-  return Object.fromEntries(Object.entries(_pay.data).filter(([y]) => Number(y) === now.year || (Number(y) === now.year - 1 && now.month <= 3) || (_pay.laterYears || []).includes(Number(y))));
+  const now = payNow(), lastYear = payLastYearCounts();
+  return Object.fromEntries(Object.entries(_pay.data).filter(([y]) => Number(y) === now.year || (Number(y) === now.year - 1 && lastYear) || (_pay.laterYears || []).includes(Number(y))));
 }
 function paySetBadge() {
   if (!_pay.data[payNow().year]) return;
@@ -3488,17 +3435,21 @@ async function payFetchYear(year) {
   } finally { clearTimeout(timer); }
 }
 
-// This year's figures, last year's until the end of March, and any earlier year with a month
-// still set aside to pay later: what the badge, the dashboard and the reminders count from.
-// `more` are other years on show somewhere (the page, an open dialog); a year that only one
-// of those needs does not stop the rest loading.
+// This year's figures, last year's while it still counts (see payLastYearCounts), and any
+// earlier year with a month still set aside to pay later: what the badge, the dashboard and
+// the reminders count from. `more` are other years on show somewhere (the page, an open
+// dialog); a year that only one of those needs does not stop the rest loading.
 async function payLoadYears(more = []) {
   const now = payNow(), core = [now.year, ...(now.month <= 3 ? [now.year - 1] : [])];
   const extra = [...new Set(more)].filter(y => y && !core.includes(y));
-  const [later] = await Promise.all([payLaterBefore(), ...core.map(payFetchYear), ...extra.map(y => payFetchYear(y).catch(() => {}))]);
-  _pay.laterYears = later.years; _pay.since = later.since || null;
-  await Promise.all(later.years.filter(y => !core.includes(y) && !extra.includes(y)).map(y => payFetchYear(y).catch(() => {})));
-  return [...core, ...extra, ...later.years];
+  // (whether last year counts after March is known once `since` is; it is fetched alongside
+  // the rest as soon as that answer is in, not after them)
+  const laterAsk = payLaterBefore().then(later => { _pay.laterYears = later.years; _pay.since = later.since || null; return later; });
+  const lastYear = laterAsk.then(() => (!core.includes(now.year - 1) && payLastYearCounts() ? payFetchYear(now.year - 1).then(() => [now.year - 1]) : []));
+  const [later, last] = await Promise.all([laterAsk, lastYear, ...core.map(payFetchYear), ...extra.map(y => payFetchYear(y).catch(() => {}))]);
+  const have = [...core, ...last, ...extra];
+  await Promise.all(later.years.filter(y => !have.includes(y)).map(y => payFetchYear(y).catch(() => {})));
+  return [...new Set([...have, ...later.years])];
 }
 
 // The page this one replaced kept "skip for this month" in the browser. Anyone skipped
@@ -3739,10 +3690,13 @@ function payAttentionHtml(all) {
         <button class="btn btn-ghost btn-sm" onclick="payFixShort(${id}, ${year}, ${m.month})" title="The full amount did go out: correct what was logged">It was paid in full</button>
         <button class="btn btn-ghost btn-sm" onclick="payNothingMore(${id}, ${year}, ${m.month})" title="What was paid is right and nothing more is owed for this month">Nothing more owed</button>`;
     } else {
-      // (a payment logged in the month may have gone to older months first)
-      text = it.kind === 'behind' ? 'Owed from earlier months' : it.kind === 'later' ? `${when}: set aside to pay later` : !payIsPayroll(row) ? `Still owed for ${year}` : `${when}: no payment logged`;
-      btns = `<button class="btn btn-primary btn-sm" onclick="openPayModal({ id: ${id}, year: ${year}, month: ${m.month} })">${it.kind === 'behind' ? 'Pay now' : 'Mark paid'}</button>`
-        + (it.kind === 'behind' ? '' : `<button class="btn btn-ghost btn-sm" onclick="paySkip(${id}, ${year}, ${m.month}, 'none')">Nothing owed</button>`);
+      text = it.kind === 'later' ? `${when}: set aside to pay later` : !payIsPayroll(row) ? `Still owed for ${year}` : `${when}: no payment logged`;
+      // (someone self-employed: what the year ended still owing is one figure across its months,
+      // so "nothing owed" settles the whole of it, not only the last month's own pay)
+      btns = `<button class="btn btn-primary btn-sm" onclick="openPayModal({ id: ${id}, year: ${year}, month: ${m.month} })">Mark paid</button>`
+        + (it.kind === 'missed' && !payIsPayroll(row)
+          ? `<button class="btn btn-ghost btn-sm" onclick="payNothingMoreYear(${id}, ${year}, ${m.month})" title="Nothing more is owed for ${year}">Nothing owed</button>`
+          : `<button class="btn btn-ghost btn-sm" onclick="paySkip(${id}, ${year}, ${m.month}, 'none')">Nothing owed</button>`);
     }
     return `<div class="pay-att is-${it.kind}">
         <div class="pay-who"><button class="emp-link" onclick="openPayPerson(${id}, ${year})">${esc(row.name || '')}</button><small>${esc(text)}</small></div>
@@ -4083,6 +4037,20 @@ async function payNothingMore(id, year, month) {
   const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
   if (await spSend('POST', '/api/office-deductions', { employee_id: id, amount: m.short, description: `Nothing more owed for ${MONTHS[month]} ${year}`,
     deduction_date: `${year}-${String(month).padStart(2, '0')}-${String(last).padStart(2, '0')}`, notes: 'Agreed on the Salary page: what was paid is right' })) { showToast(`${MONTHS[month]} settled`, 'success'); loadSalaryPage(); }
+}
+
+// Someone self-employed whose year ended still owed something that is not owed after all.
+// The whole of it is settled the way a month paid short is: a deduction on the year's last
+// month, which can be deleted from their year. (Marking that month "nothing owed" would only
+// take off the month's own pay and leave what rolled onto it from the months before.)
+async function payNothingMoreYear(id, year, month) {
+  const row = payPerson(id, year), m = payMonthOf(row, month);
+  if (!row || !m || !(m.left > 0.005)) return;
+  const cur = payCur(row);
+  if (!await showConfirm(`Nothing more is owed to ${row.name} for ${year}? The ${payMoney(m.left, cur)} still owed is recorded as a deduction for ${MONTHS[month]} ${year}. You can delete it from their year.`)) return;
+  const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  if (await spSend('POST', '/api/office-deductions', { employee_id: id, amount: m.left, description: `Nothing more owed for ${year}`,
+    deduction_date: `${year}-${String(month).padStart(2, '0')}-${String(last).padStart(2, '0')}`, notes: 'Agreed on the Salary page: nothing more is owed for the year' })) { showToast(`${year} settled for ${row.name}`, 'success'); loadSalaryPage(); }
 }
 
 // A month flagged short where the full amount did go out: correct what was logged. For a
@@ -6647,6 +6615,29 @@ let _programmeDecisions = {};       // key -> 'rename' | 'create' | 'skip'
 // row needs a decision again. The choice is remembered per browser.
 let _portShowProgramme = (() => { try { return localStorage.getItem('portShowProgramme') === '1'; } catch { return false; } })();
 
+// How the event list at the foot of the page is laid out: a section for each producer team,
+// or every event in date order with a section for each month. Remembered per browser.
+let _portListView = (() => { try { return localStorage.getItem('portListView') === 'timeline' ? 'timeline' : 'team'; } catch { return 'team'; } })();
+function setPortListView(view) {
+  const v = view === 'timeline' ? 'timeline' : 'team';
+  if (v === _portListView) return;
+  _portListView = v;
+  try { localStorage.setItem('portListView', v); } catch { /* private mode: not remembered */ }
+  // (the list is redrawn in place: its heading stays where it was on the screen)
+  const head = () => document.querySelector('#portfolioGrid .pf-list--events .pf-list-hd');
+  const was = head() ? head().getBoundingClientRect().top : null;
+  renderPortfolioGrid();
+  const now = head();
+  if (was != null && now) {
+    const by = now.getBoundingClientRect().top - was;
+    let box = now.parentElement;
+    while (box && box !== document.body && !(box.scrollHeight > box.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+    if (Math.abs(by) > 1) { if (box && box !== document.body) box.scrollTop += by; else window.scrollBy(0, by); }
+  }
+  const on = document.querySelector(`#portfolioGrid .pf-view-seg button[data-v="${v}"]`);
+  if (on) on.focus({ preventScroll: true });
+}
+
 const PORT_PRODUCERS = ['Gio & Karam', 'Tara & Maryam', 'Fidak', 'Santos', 'Arj & Leena'];
 
 // Series ids match the sales CRM's events catalogue, so the two apps agree on
@@ -6782,7 +6773,7 @@ function portFilterCards(q) {
   // A team with nothing showing hides its header too.
   document.querySelectorAll('#portfolioGrid .pf-group').forEach(g => {
     const any = [...g.querySelectorAll('.pec-card')].some(c => c.style.display !== 'none');
-    g.style.display = any ? '' : 'none';
+    g.style.display = any || !_portSearch ? '' : 'none';
   });
 }
 
@@ -6976,26 +6967,60 @@ function renderPortfolioGrid() {
     if (!bd) return -1;
     return ad.localeCompare(bd) || String(a.name).localeCompare(String(b.name));
   };
-  const listHtml =
-    `<section class="pf-list">
-      <div class="pf-list-hd">
-        <h2 class="pf-panel-title">Events by producer team</h2>
-        <span class="pf-panel-aside">${filtered.length} event${filtered.length === 1 ? '' : 's'} · see each event's deals under Revenue by series</span>
-      </div>
-      ${producers.map(p => {
-        const evs = byProducer.get(p).sort(byDate);
-        const pAlloc = evs.reduce((a, e) => a + num(e.total_pipeline), 0);
-        const pPaid  = evs.reduce((a, e) => a + num(e.total_won), 0);
-        return `<div class="pf-group" data-producer="${esc(p.toLowerCase())}">
+  const groupTotal = evs => {
+    const a = evs.reduce((t, e) => t + num(e.total_pipeline), 0), pd = evs.reduce((t, e) => t + num(e.total_won), 0);
+    return `<span class="pf-group-total"><small>Deals won</small> ${fmtGBP(a)} <small>· Paid</small> ${fmtGBP(pd)} <small>· Owed</small> ${fmtGBP(Math.max(0, a - pd))}</span>`;
+  };
+  const count = n => `${n} event${n === 1 ? '' : 's'}`;
+  const teamGroups = () => producers.map(p => {
+    const evs = byProducer.get(p).sort(byDate);
+    return `<div class="pf-group" data-producer="${esc(p.toLowerCase())}">
           <div class="pf-group-hd">
             <span class="pf-group-name">${p ? esc(p) : 'Other events'}</span>
-            <span class="pf-group-n">${evs.length} event${evs.length === 1 ? '' : 's'}</span>
-            <span class="pf-group-total"><small>Deals won</small> ${fmtGBP(pAlloc)} <small>· Paid</small> ${fmtGBP(pPaid)} <small>· Owed</small> ${fmtGBP(Math.max(0, pAlloc - pPaid))}</span>
+            <span class="pf-group-n">${count(evs.length)}</span>
+            ${groupTotal(evs)}
           </div>
           ${p ? renderGroupTeam(p) : ''}
           ${evs.map(e => renderPortfolioEventCard(e)).join('')}
         </div>`;
-      }).join('')}
+  }).join('');
+  // In date order: a section for each month, soonest first. An event whose day is still to be
+  // confirmed keeps its month, after that month's dated events; one with no date goes last.
+  const monthGroups = () => {
+    const monthOf = e => (e.event_date && e.date_tbc !== 'date' ? String(e.event_date).slice(0, 7) : '');
+    const day = e => String(e.event_date || '').slice(0, 10);
+    const inOrder = [...filtered].sort((a, b) => {
+      const am = monthOf(a), bm = monthOf(b);
+      if (am !== bm) return !am ? 1 : !bm ? -1 : am.localeCompare(bm);
+      return ((a.date_tbc === 'day' ? 1 : 0) - (b.date_tbc === 'day' ? 1 : 0)) || day(a).localeCompare(day(b)) || String(a.name).localeCompare(String(b.name));
+    });
+    const d = new Date(), today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    // (the first event still to come, when some have already been: it shows where the year has got to)
+    const exact = e => !!e.event_date && !e.date_tbc;
+    const next = inOrder.some(e => exact(e) && day(e) < today) ? inOrder.find(e => exact(e) && day(e) >= today) : null;
+    const months = [];
+    inOrder.forEach(e => { const k = monthOf(e); if (!months.length || months[months.length - 1].key !== k) months.push({ key: k, evs: [] }); months[months.length - 1].evs.push(e); });
+    return months.map(g => `<div class="pf-group pf-group--month" data-month="${esc(g.key || 'tbc')}">
+          <div class="pf-group-hd">
+            <span class="pf-group-name">${g.key ? `${MONTHS[parseInt(g.key.slice(5, 7), 10)]} ${g.key.slice(0, 4)}` : 'Date to be confirmed'}</span>
+            <span class="pf-group-n">${count(g.evs.length)}</span>
+            ${groupTotal(g.evs)}
+          </div>
+          ${g.evs.map(e => renderPortfolioEventCard(e, { timeline: true, next: !!next && e.id === next.id })).join('')}
+        </div>`).join('');
+  };
+  const timeline = _portListView === 'timeline';
+  const listHtml =
+    `<section class="pf-list pf-list--events${timeline ? ' pf-list--timeline' : ''}">
+      <div class="pf-list-hd">
+        <h2 class="pf-panel-title">${timeline ? 'Events in date order' : 'Events by producer team'}</h2>
+        <span class="pf-panel-aside">${count(filtered.length)} · see each event's deals under Revenue by series</span>
+        <div class="emp-seg pf-view-seg" role="group" aria-label="How the events are listed">
+          <button type="button" data-v="team" class="${timeline ? '' : 'active'}" aria-pressed="${!timeline}" onclick="setPortListView('team')">By producer team</button>
+          <button type="button" data-v="timeline" class="${timeline ? 'active' : ''}" aria-pressed="${timeline}" onclick="setPortListView('timeline')">In date order</button>
+        </div>
+      </div>
+      ${timeline ? monthGroups() : teamGroups()}
       ${newTeams.map(t => `<div class="pf-group" data-producer="${esc(t.name.toLowerCase())}">
           <div class="pf-group-hd">
             <span class="pf-group-name">${esc(t.name)}</span>
@@ -7487,7 +7512,9 @@ async function pfSetTarget(eventId, name, current) {
   renderPortfolioGrid();
 }
 
-function renderPortfolioEventCard(ev) {
+// `opts.timeline`: the list is in date order, so the card leads with the day and says which
+// team runs it (in the team view the section says that). `opts.next`: the next one to come.
+function renderPortfolioEventCard(ev, opts = {}) {
   const won         = parseFloat(ev.total_won) || 0;
   const pipeline    = parseFloat(ev.total_pipeline) || 0;
   const outstanding = Math.max(0, pipeline - won);
@@ -7498,14 +7525,22 @@ function renderPortfolioEventCard(ev) {
   const isTbc       = !!ev.date_tbc || !ev.event_date;
   const looksLike   = ev.programme_key ? '' : programmeLooksLike(ev.id);
   const hay         = [ev.name, ev.location, ev.producer, series && PORT_SERIES_MAP[series] ? PORT_SERIES_MAP[series].short : ''].join(' ').toLowerCase();
+  // The day, as a block at the start of the row (date order only): "12 Fri", or TBC
+  const dm = !isTbc && String(ev.event_date).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const dayBlock = !opts.timeline ? '' : dm
+    ? `<span class="pf-row-date" aria-hidden="true"><b>${parseInt(dm[3], 10)}</b><small>${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(Date.UTC(+dm[1], +dm[2] - 1, +dm[3])).getUTCDay()]}</small></span>`
+    : `<span class="pf-row-date is-tbc" aria-hidden="true"><b>–</b><small>TBC</small></span>`;
 
   return `<div class="pec-card pf-row" data-name="${esc(hay)}" data-id="${ev.id}">
     <div class="pf-row-main">
       <div class="pf-row-id">
         <div class="pf-row-btn pf-row-static">
+          ${dayBlock}
           <span class="pf-row-txt">
             <span class="pf-row-name">${esc(ev.name)}</span>
             <span class="pf-row-meta">
+              ${opts.next ? '<span class="pf-meta-item pf-meta-next">Next up</span>' : ''}
+              ${opts.timeline ? `<span class="pf-meta-item pf-meta-team">${ev.producer ? esc(ev.producer) : 'No team yet'}</span>` : ''}
               ${renderSeriesChip(series)}
               ${ev.location ? `<span class="pf-meta-item">${PF_ICON_PIN}${esc(ev.location)}</span>` : ''}
               <span class="pf-meta-item${isTbc ? ' pf-meta-tbc' : ''}">${esc(when)}</span>
@@ -14961,13 +14996,15 @@ const QS_ICON = {
 // Other words people use for a page or a job
 const QS_WORDS = {
   dashboard: 'home overview', calendar: 'holiday leave days off time off bank holidays reminders', salary: 'pay payroll wages payslips',
-  employees: 'staff people team', reports: 'download export csv deductions', hotels: 'events rooms', deals: 'sponsorship sales invoices',
+  employees: 'staff people team', hotels: 'events rooms', deals: 'sponsorship sales invoices',
   portfolio: 'events programme teams', expenses: 'costs receipts invoices', subscriptions: 'recurring software', spending: 'costs year budget',
   companies: 'filing deadlines companies house hmrc', admins: 'users sign in logins passwords', eventkit: 'packing kit', mydeals: 'sales',
   profile: 'my details', payslips: 'pay', directory: 'team people',
 };
 
 function qsPageShown(page) {
+  // Subscriptions and Spending are tabs inside Expenses
+  if (page !== 'expenses' && MONEY_PAGES.includes(page)) return qsPageShown('expenses') && moneyViews().some(v => v.page === page);
   const n = document.querySelector(`.sidebar-nav .nav-item[data-page="${page}"]`);
   return !!n && !n.classList.contains('hidden') && n.style.display !== 'none';
 }
@@ -14980,6 +15017,7 @@ function qsItems() {
     const page = n.dataset.page, label = n.querySelector('.nav-label')?.textContent.trim();
     if (!label || !qsPageShown(page)) return;
     items.push({ kind: 'Go to', label, words: QS_WORDS[page] || '', icon: n.querySelector('.icon')?.innerHTML || '', run: () => { navigate(page); closeMobileNav(); } });
+    if (page === 'expenses') moneyViews().filter(v => v.page !== 'expenses').forEach(v => items.push({ kind: 'Go to', label: v.label, sub: 'In Expenses', words: QS_WORDS[v.page] || '', icon: v.icon, run: () => { navigate(v.page); closeMobileNav(); } }));
   });
   if (office) {
     const job = (label, words, page, run) => { if (qsPageShown(page)) items.push({ kind: 'Do', label, words, icon: QS_ICON.plus, run: () => { navigate(page); run(); } }); };

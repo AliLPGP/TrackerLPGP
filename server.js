@@ -1046,6 +1046,30 @@ app.put('/api/employees/:id', requireAuth, requireAdmin, async (req, res) => {
   res.json({ success: true });
 });
 
+// Where people work, for several of them in one go (Employees, Place of work). Only that
+// changes. A contract already signed keeps the wording it was signed with; one still waiting
+// for a signature reads from the record, so it follows.
+const WORK_ARRANGEMENTS = ['office', 'hybrid', 'remote'];
+app.post('/api/employees/work-arrangements', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const list = req.body && Array.isArray(req.body.changes) ? req.body.changes : null;
+    if (!list || !list.length) return res.status(400).json({ error: 'Nothing to change' });
+    if (list.length > 1000) return res.status(400).json({ error: 'Too many people in one go' });
+    const want = new Map();
+    for (const c of list) {
+      const id = Number(c && c.id);
+      if (!Number.isInteger(id) || id <= 0 || !WORK_ARRANGEMENTS.includes(c.work_arrangement)) return res.status(400).json({ error: 'One of the choices is not a place of work' });
+      want.set(id, c.work_arrangement);
+    }
+    let changed = 0;
+    for (const [id, where] of want) {
+      const { rows } = await q('UPDATE employees SET work_arrangement = ? WHERE id = ? AND work_arrangement <> ? RETURNING id', [where, id, where]);
+      changed += rows.length;
+    }
+    res.json({ ok: true, changed });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 app.patch('/api/employees/:id', requireAuth, requireAdmin, async (req, res) => {
   try {
     const { portal_pin } = req.body;

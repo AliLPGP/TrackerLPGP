@@ -8173,7 +8173,7 @@ body[data-role="accounts"] #page-portfolio .pf-row-actions { display: none !impo
 .sc-month.is-paid { color: var(--muted); }
 
 /* ═══ Spending: the year's costs, biggest first ═══ */
-#page-spending { max-width: 980px; margin: 0 auto; }
+#spendingBody { max-width: 980px; margin: 0 auto; }
 :root .sp-card, :root .co-card { padding: 24px 26px; }
 .sp-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding-bottom: 18px; border-bottom: 1px solid var(--line, var(--border)); }
 .sp-eyebrow { font: 600 11px/1 var(--font-mono); letter-spacing: .8px; text-transform: uppercase; color: var(--muted); }
@@ -9192,3 +9192,61 @@ td .cbx, .pay-slip-row .cbx { min-width: 170px; }
 a.btn { text-decoration: none; }
 /* A step left for later on the last onboarding screen */
 .ob-summary .is-later .ob-tick-sm { background: var(--surface-3); color: var(--muted); }
+
+/* ── Place of work: everyone's in one list (admin) ── */
+.wp-lead { margin: 0 0 12px; font: 400 13.5px/1.5 var(--font-sans); color: var(--muted); }
+.wp-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px 14px; flex-wrap: wrap; margin-bottom: 10px; }
+.wp-sum { font: 500 13px/1.4 var(--font-sans); color: var(--text); }
+.wp-search { flex: 0 1 220px; min-width: 0; height: 34px; padding: 0 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); font: 400 13.5px/1 var(--font-sans); }
+.wp-search:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.wp-list { max-height: min(52vh, 480px); overflow-y: auto; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
+.wp-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 10px 12px; border-top: 1px solid var(--border); position: relative; }
+.wp-row:first-child { border-top: 0; }
+.wp-row.is-changed { background: var(--accent-soft); }
+.wp-row.is-changed::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 3px; background: var(--accent); }
+.wp-who { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.wp-who b { font: 600 13.5px/1.3 var(--font-sans); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wp-who small { font: 400 12px/1.3 var(--font-sans); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root .wp-seg { flex-wrap: nowrap; }
+.wp-none { margin: 0; padding: 22px 14px; text-align: center; font: 400 13.5px/1.5 var(--font-sans); color: var(--muted); }
+.wp-foot { margin: 12px 0 0; }
+@media (max-width: 560px) {
+  .wp-row { grid-template-columns: auto minmax(0, 1fr); row-gap: 8px; }
+  .wp-row .wp-seg { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, 1fr); }
+  .wp-search { flex-basis: 100%; }
+}
+
+/* ── Portfolio: the event list by team or in date order ── */
+.pf-list-hd .pf-view-seg { flex-shrink: 0; }
+.pf-row-date { flex: 0 0 44px; height: 44px; display: grid; place-content: center; justify-items: center; gap: 2px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); }
+.pf-row-date b { font: 600 16px/1 var(--font-sans); font-feature-settings: "tnum"; }
+.pf-row-date small { font: 500 10.5px/1 var(--font-sans); }
+.pf-row-date.is-tbc { background: var(--surface-2); color: var(--muted); border: 1px dashed var(--border-bright, var(--border)); }
+.pf-list--timeline .pf-row-btn { gap: 12px; }
+.pf-row-meta .pf-meta-team { color: var(--text); font-weight: 500; }
+.pf-row-meta .pf-meta-next { padding: 2px 7px; border-radius: 999px; background: var(--accent); color: #fff; font-weight: 600; }
+@media (max-width: 640px) {
+  .pf-list-hd .pf-view-seg { width: 100%; display: grid; grid-template-columns: 1fr 1fr; }
+}
+
+/* ── Expenses: tabs for Expenses, Subscriptions and Spending ── */
+.money-tabs { display: flex; gap: 2px; margin: 0 0 18px; box-shadow: inset 0 -1px 0 var(--border); overflow-x: auto; scrollbar-width: none; }
+.money-tabs::-webkit-scrollbar { display: none; }
+.money-tabs:empty { display: none; }
+.money-tab { appearance: none; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 8px; margin: 0; padding: 11px 16px 11px; border: 0; border-bottom: 2px solid transparent; border-radius: 10px 10px 0 0; background: none; color: var(--muted); font: 600 14.5px/1.2 var(--font-sans); white-space: nowrap; cursor: pointer; transition: color .15s ease, background-color .15s ease, border-color .15s ease; }
+.money-tab:hover { color: var(--text); background: var(--surface-2); }
+.money-tab.is-active { color: var(--text); border-bottom-color: var(--accent); }
+.money-tab-ico { display: inline-flex; color: var(--dim, var(--muted)); transition: color .15s ease; }
+.money-tab:hover .money-tab-ico { color: var(--muted); }
+.money-tab.is-active .money-tab-ico { color: var(--accent); }
+.money-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (max-width: 640px) {
+  .money-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; margin-bottom: 14px; }
+  .money-tab { padding: 11px 6px 11px; gap: 6px; font-size: 13.5px; }
+}
+@media (max-width: 420px) {
+  .money-tab-ico { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .money-tab, .money-tab-ico { transition: none; }
+}

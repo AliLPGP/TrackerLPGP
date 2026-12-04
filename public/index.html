@@ -91,10 +91,6 @@
         <span class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 22V12a9 9 0 0 1 18 0v10"/><path d="M3 22h18"/><path d="M9 22v-4h6v4"/></svg></span>
         <span class="nav-label">Hotels</span>
       </div>
-      <div class="nav-item" data-page="reports">
-        <span class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg></span>
-        <span class="nav-label">Reports</span>
-      </div>
       <div class="nav-section-label admin-manager-only hidden">Business</div>
       <div class="nav-item admin-manager-only hidden" data-page="deals">
         <span class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></span>
@@ -107,14 +103,6 @@
       <div class="nav-item admin-manager-only hidden" data-page="expenses">
         <span class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v16H4z"/><path d="M9 9h6M9 13h6M9 17h3"/></svg></span>
         <span class="nav-label">Expenses</span>
-      </div>
-      <div class="nav-item admin-manager-only hidden" data-page="subscriptions">
-        <span class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg></span>
-        <span class="nav-label">Subscriptions</span>
-      </div>
-      <div class="nav-item admin-only hidden" data-page="spending">
-        <span class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="20" x2="4" y2="10"/><line x1="10" y1="20" x2="10" y2="4"/><line x1="16" y1="20" x2="16" y2="13"/><line x1="22" y1="20" x2="2" y2="20"/></svg></span>
-        <span class="nav-label">Spending</span>
       </div>
       <div class="nav-item admin-only hidden" data-page="companies">
         <span class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18M5 21V5l7-2v18M12 9l7 2v10M8 9h1M8 13h1M8 17h1M15 14h1M15 17h1"/></svg></span>
@@ -286,6 +274,7 @@
         <div class="emp-head">
           <p class="emp-summary" id="empSub"></p>
           <div class="emp-head-actions">
+            <button class="btn btn-ghost" onclick="openWorkPlaces()">Place of work</button>
             <button class="btn btn-ghost" onclick="openOnboardingFiles()">Onboarding files</button>
             <button class="btn btn-primary" onclick="openEmpModal()">+ Add employee</button>
           </div>
@@ -320,31 +309,6 @@
               <tbody id="empTable"></tbody>
             </table>
           </div>
-        </div>
-      </div>
-
-      <!-- ══ REPORTS ══ -->
-      <div class="page" id="page-reports">
-                <div class="filter-bar" style="flex-wrap:wrap;gap:10px;align-items:flex-end">
-          <div class="form-group" style="min-width:160px">
-            <label>Report type</label>
-            <select id="repType">
-              <option value="payroll">Payroll summary</option>
-              <option value="deductions">Deductions detail</option>
-            </select>
-          </div>
-          <div class="form-group"><label>From</label><input type="date" id="repFrom"></div>
-          <div class="form-group"><label>To</label><input type="date" id="repTo"></div>
-          <div class="form-group" style="min-width:160px">
-            <label>Person</label>
-            <select id="repEmp" data-search="person"><option value="">Everyone</option></select>
-          </div>
-          <div style="display:flex;gap:8px;margin-top:auto">
-            <button class="btn btn-primary" onclick="loadReport()">Generate</button>
-          </div>
-        </div>
-        <div id="reportContent">
-          <div class="empty-state"><div class="empty-title">No report yet</div><div class="empty-hint">Choose the dates above, then press Generate.</div></div>
         </div>
       </div>
 
@@ -461,6 +425,7 @@
 
       <!-- ══ EXPENSES ══ -->
       <div class="page" id="page-expenses">
+        <nav class="money-tabs" aria-label="Expenses, subscriptions and spending"></nav>
         <div class="filter-bar" style="align-items:center;gap:10px;flex-wrap:wrap">
           <div class="deal-q-filters" id="expQFilters">
             <button class="deal-q-btn active" data-eq="all" onclick="setExpQuarter(this,'all')">All</button>
@@ -517,13 +482,15 @@
         </div>
       </div>
 
-      <!-- ══ SUBSCRIPTIONS ══ -->
-      <div class="page" id="page-spending"><div id="spendingBody"></div></div>
+      <!-- ══ SPENDING (admin): a tab inside Expenses ══ -->
+      <div class="page" id="page-spending"><nav class="money-tabs" aria-label="Expenses, subscriptions and spending"></nav><div id="spendingBody"></div></div>
 
       <!-- ══ COMPANIES (admin): Companies House filing deadlines ══ -->
       <div class="page" id="page-companies"><div id="companiesBody"></div></div>
 
+      <!-- ══ SUBSCRIPTIONS: a tab inside Expenses ══ -->
       <div class="page" id="page-subscriptions">
+        <nav class="money-tabs" aria-label="Expenses, subscriptions and spending"></nav>
         <div class="deal-filter-card deal-filter-actions" style="margin-bottom:16px">
           <div class="deal-q-filters" id="subCycleFilters">
             <button class="deal-q-btn active" data-cycle="all" onclick="setSubFilter('all')">All</button>
