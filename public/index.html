@@ -24,7 +24,7 @@
     /* Page head improvements */
     .page-head { display:flex; align-items:flex-start; justify-content:space-between; margin-bottom:20px; gap:12px; flex-wrap:wrap; }
     .page-head h1 { font:600 22px/1.1 var(--font-sans); color:var(--text); letter-spacing:-0.5px; display:flex; align-items:center; gap:10px; margin-bottom:4px; }
-    .page-head .tag { display:inline-flex; align-items:center; padding:2px 8px; background:var(--accent-soft); border:1px solid var(--accent-line); border-radius:4px; font:600 10px/1 var(--font-mono); text-transform:uppercase; letter-spacing:0.6px; color:var(--accent); }
+    .page-head .tag { display:inline-flex; align-items:center; padding:2px 8px; background:var(--accent-soft); border:1px solid var(--accent-line); border-radius:3px; font:600 10px/1 var(--font-mono); text-transform:uppercase; letter-spacing:0.6px; color:var(--accent); }
     .page-head .sub { font:500 11.5px/1 var(--font-mono); color:var(--muted); }
     .page-head .actions { display:flex; gap:8px; align-items:center; flex-shrink:0; }
     /* Dash 3-col */
@@ -382,13 +382,13 @@
             <button class="deal-q-btn" data-hyr="2027" onclick="setHotelYear(this,'2027')">2027</button>
           </div>
           <!-- Status filter -->
-          <select id="hotelStatusFilter" onchange="renderHotelTable()" style="border:1.5px solid var(--border);border-radius:9px;padding:8px 12px;font-size:0.85rem;font-family:inherit;background:var(--bg-2);color:var(--text)">
+          <select id="hotelStatusFilter" onchange="renderHotelTable()" style="border:1.5px solid var(--border);border-radius:3px;padding:8px 12px;font-size:0.85rem;font-family:inherit;background:var(--bg-2);color:var(--text)">
             <option value="">Any status</option>
             <option value="pending">Pending</option>
             <option value="partial">Partial</option>
             <option value="paid">Paid</option>
           </select>
-          <input type="search" id="hotelSearch" placeholder="Search events or hotels…" oninput="renderHotelTable()" style="border:1.5px solid var(--border);border-radius:9px;padding:8px 13px;font-size:0.85rem;font-family:inherit;outline:none;background:var(--bg-2);color:var(--text);min-width:180px" />
+          <input type="search" id="hotelSearch" placeholder="Search events or hotels…" oninput="renderHotelTable()" style="border:1.5px solid var(--border);border-radius:3px;padding:8px 13px;font-size:0.85rem;font-family:inherit;outline:none;background:var(--bg-2);color:var(--text);min-width:180px" />
           <button class="btn btn-primary" style="margin-left:auto" onclick="openHotelModal()">+ Add event</button>
         </div>
 
@@ -441,7 +441,7 @@
             <button class="deal-q-btn" data-ev="vat" onclick="setExpVat(this,'vat')">VAT</button>
             <button class="deal-q-btn" data-ev="non_vat" onclick="setExpVat(this,'non_vat')">Non-VAT</button>
           </div>
-          <input type="search" id="expSearch" placeholder="Search expenses…" oninput="renderExpTable()" style="border:1.5px solid var(--border);border-radius:9px;padding:8px 13px;font-size:0.85rem;font-family:inherit;outline:none;background:var(--bg-2);color:var(--text);min-width:180px" />
+          <input type="search" id="expSearch" placeholder="Search expenses…" oninput="renderExpTable()" style="border:1.5px solid var(--border);border-radius:3px;padding:8px 13px;font-size:0.85rem;font-family:inherit;outline:none;background:var(--bg-2);color:var(--text);min-width:180px" />
           <button class="btn btn-primary" style="margin-left:auto" onclick="openExpModal()">+ Add expense</button>
         </div>
 
@@ -665,12 +665,12 @@
   <div id="cancelledSection" style="margin-top:24px">
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;cursor:pointer" onclick="toggleCancelledSection()">
       <span style="font:600 13.5px/1.3 var(--font-sans);color:var(--text-2)">Cancelled deals</span>
-      <span id="cancelledCount" style="background:rgba(239,68,68,0.15);color:#ef4444;border:1px solid rgba(239,68,68,0.3);border-radius:4px;padding:1px 7px;font-size:0.7rem;font-weight:700">0</span>
+      <span id="cancelledCount" style="background:var(--negative-soft);color:var(--negative);border:1px solid var(--negative-soft);border-radius:3px;padding:1px 7px;font-size:0.7rem;font-weight:700">0</span>
       <span style="flex:1;height:1px;background:var(--border)"></span>
       <span id="cancelledChevron" style="color:var(--muted);font-size:0.8rem;transition:transform 0.2s">▼</span>
     </div>
     <div id="cancelledTableWrap" class="hidden">
-      <div class="table-wrap" style="border:1px solid rgba(239,68,68,0.2);border-radius:10px;overflow:hidden">
+      <div class="table-wrap" style="border:1px solid rgba(239,68,68,0.2);border-radius:4px;overflow:hidden">
         <table id="cancelledTable" style="min-width:800px">
           <thead><tr>
             <th>Month</th><th>Company</th><th>Amount</th><th>Invoice #</th><th>Reason cancelled</th><th style="width:80px"></th>
@@ -1006,7 +1006,7 @@
     </div>
     <input type="hidden" id="termEmpId">
     <p id="termEmpName" style="font-weight:700;font-size:1rem;margin-bottom:16px;color:var(--text)"></p>
-    <div style="background:var(--danger-light);border:1px solid rgba(220,38,38,0.35);border-radius:8px;padding:12px 14px;margin-bottom:16px;font-size:0.84rem;color:var(--danger)">
+    <div style="background:var(--danger-light);border:1px solid rgba(220,38,38,0.35);border-radius:3px;padding:12px 14px;margin-bottom:16px;font-size:0.84rem;color:var(--danger)">
       Records will be kept. Salary will be calculated up to the termination date.
     </div>
     <div class="form-row">
@@ -1317,7 +1317,7 @@
     </div>
     <div class="form-group">
       <label id="expReceiptLbl">Receipt</label>
-      <div id="expReceiptCurrent" class="hidden" style="display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--surface);border:1px solid var(--border);border-radius:8px;margin-bottom:8px">
+      <div id="expReceiptCurrent" class="hidden" style="display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--surface);border:1px solid var(--border);border-radius:3px;margin-bottom:8px">
         <span style="font-size:18px">🧾</span>
         <a id="expReceiptLink" href="#" target="_blank" style="font-weight:600;color:var(--accent);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></a>
         <button class="btn btn-ghost btn-sm" onclick="expRemoveReceipt()">Remove</button>
@@ -1576,9 +1576,9 @@
 </div>
 
 <!-- ══ Cell context menu ══ -->
-<div id="dealCellMenu" style="display:none;position:fixed;z-index:9999;background:var(--surface);border:1px solid var(--border);border-radius:8px;box-shadow:0 4px 20px rgba(0,0,0,.15);padding:4px;min-width:180px">
-  <button id="dealCellMenuHL" onclick="dealCellMenuAction('hl')" style="display:block;width:100%;text-align:left;padding:8px 12px;background:none;border:none;cursor:pointer;border-radius:6px;font-size:13px;color:var(--text)">🟠 Highlight orange</button>
-  <button id="dealCellMenuClear" onclick="dealCellMenuAction('clear')" style="display:block;width:100%;text-align:left;padding:8px 12px;background:none;border:none;cursor:pointer;border-radius:6px;font-size:13px;color:var(--muted)">✕ Clear highlight</button>
+<div id="dealCellMenu" style="display:none;position:fixed;z-index:9999;background:var(--surface);border:1px solid var(--border);border-radius:3px;box-shadow:0 4px 20px rgba(0,0,0,.15);padding:4px;min-width:180px">
+  <button id="dealCellMenuHL" onclick="dealCellMenuAction('hl')" style="display:block;width:100%;text-align:left;padding:8px 12px;background:none;border:none;cursor:pointer;border-radius:3px;font-size:13px;color:var(--text)">🟠 Highlight orange</button>
+  <button id="dealCellMenuClear" onclick="dealCellMenuAction('clear')" style="display:block;width:100%;text-align:left;padding:8px 12px;background:none;border:none;cursor:pointer;border-radius:3px;font-size:13px;color:var(--muted)">✕ Clear highlight</button>
 </div>
 
 <!-- ══ PANEL: Deal Invoice Upload ══ -->

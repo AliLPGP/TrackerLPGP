@@ -371,7 +371,7 @@ let _spendEditId = null;
 async function loadSpendingPage() {
   const box = document.getElementById('spendingBody');
   if (!box) return;
-  if (!box.innerHTML) box.innerHTML = '<div class="skeleton" style="height:320px;border-radius:16px"></div>';
+  if (!box.innerHTML) box.innerHTML = '<div class="skeleton" style="height:320px;border-radius:6px"></div>';
   const [itemsRes, empRes, hotelRes, subRes] = await Promise.all([fetch('/api/spending-items'), fetch('/api/employees/all'), fetch('/api/hotel-expenses'), fetch('/api/subscriptions')].map(p => p.catch(() => null)));
   const items = itemsRes && itemsRes.ok ? await itemsRes.json() : [];
   const emps = empRes && empRes.ok ? await empRes.json() : [];
@@ -514,7 +514,7 @@ function vatMissing(rows) {
 async function loadVatPage() {
   const box = document.getElementById('vatBody');
   if (!box) return;
-  if (!box.innerHTML) box.innerHTML = '<div class="vat-wrap"><div class="skeleton" style="height:96px;border-radius:16px"></div><div class="skeleton" style="height:240px;border-radius:16px"></div></div>';
+  if (!box.innerHTML) box.innerHTML = '<div class="vat-wrap"><div class="skeleton" style="height:96px;border-radius:6px"></div><div class="skeleton" style="height:240px;border-radius:6px"></div></div>';
   const res = await fetch('/api/vat-returns').catch(() => null);
   if (!res || !res.ok) {
     if (!_vat.drawn) box.innerHTML = '<div class="vat-wrap"><div class="card vat-fail"><p>The VAT returns could not be loaded.</p><button class="btn btn-ghost btn-sm" onclick="loadVatPage()">Try again</button></div></div>';
@@ -809,7 +809,7 @@ async function refreshCompaniesBadge() {
 async function loadCompaniesPage() {
   const box = document.getElementById('companiesBody');
   if (!box) return;
-  if (!box.innerHTML) box.innerHTML = '<div class="skeleton" style="height:320px;border-radius:16px"></div>';
+  if (!box.innerHTML) box.innerHTML = '<div class="skeleton" style="height:320px;border-radius:6px"></div>';
   const res = await fetch('/api/companies').catch(() => null);
   if (!res || !res.ok) { box.innerHTML = '<div class="card co-card"><div class="ep-empty">Could not load your companies. Try again in a moment.</div></div>'; return; }
   _companies = await res.json();
@@ -3000,7 +3000,7 @@ async function loadEmployeeRecords() {
               ${deduction > 0 ? `−£${deduction.toFixed(2)} deduction` : 'No deduction'}
             </span>
           </div>
-          <div style="font-size:0.78rem;background:var(--surface-2);border-radius:6px;padding:6px 10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <div style="font-size:0.78rem;background:var(--surface-2);border-radius:3px;padding:6px 10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
             <span>📐</span>
             <span>${used} used − ${allowance} free = <strong>${excess} excess</strong>${chargedDays !== excess ? `, <strong>${chargedDays}</strong> chargeable` : ''}</span>
             ${waived > 0 ? `<span style="opacity:0.4">·</span><span style="color:var(--positive)">£${waived.toFixed(2)} waived on no-deduct days</span>` : ''}
@@ -3301,7 +3301,7 @@ async function loadPaymentsSection(empId, emp) {
         const pr = empData.pro_rated;
         if (pr) {
           proRatedHtml = `
-          <div style="margin-top:14px;background:var(--positive-soft);border:1px solid rgba(22,163,74,0.30);border-radius:10px;padding:14px 16px">
+          <div style="margin-top:14px;background:var(--positive-soft);border:1px solid rgba(22,163,74,0.30);border-radius:4px;padding:14px 16px">
             <div style="font-size:0.72rem;font-weight:700;color:var(--positive);margin-bottom:8px">Pro-Rated Reference · Started ${pr.start_date}</div>
             <div style="font-size:0.85rem;display:flex;justify-content:space-between;font-weight:600">
               <span style="color:var(--muted)">Expected to date</span>
@@ -3403,7 +3403,7 @@ async function loadAdmins() {
     tr.innerHTML = `
       <td>
         <div style="display:flex;align-items:center;gap:10px">
-          <div style="width:28px;height:28px;border-radius:7px;background:var(--accent-soft);border:1px solid var(--accent-line);color:var(--accent);font:700 10px/1 var(--font-mono);display:grid;place-items:center;flex-shrink:0">${initials}</div>
+          <div style="width:28px;height:28px;border-radius:3px;background:var(--accent-soft);border:1px solid var(--accent-line);color:var(--accent);font:700 10px/1 var(--font-mono);display:grid;place-items:center;flex-shrink:0">${initials}</div>
           <strong>${esc(a.username)}</strong>
         </div>
       </td>
@@ -4020,7 +4020,7 @@ async function loadSalaryPage() {
   if (!body) { page.innerHTML = '<div id="salaryBody"></div>'; body = document.getElementById('salaryBody'); }
   const now = payNow();
   if (!_pay.year) { _pay.year = now.year; _pay.month = now.month; }
-  if (!body.innerHTML) body.innerHTML = '<div class="skeleton" style="height:360px;border-radius:16px"></div>';
+  if (!body.innerHTML) body.innerHTML = '<div class="skeleton" style="height:360px;border-radius:6px"></div>';
   const isOpen = id => !!document.getElementById(id)?.classList.contains('open');
   try {
     // Every year that is on show is read again, so nothing on screen is left behind after a
@@ -4140,7 +4140,7 @@ function payDrawBody() {
   const box = document.getElementById('payBody');
   if (!box) return;
   const now = payNow(), { year, month } = _pay, isNow = year === now.year && month === now.month;
-  if (!_pay.data[year]) { box.innerHTML = '<div class="card pay-card"><div class="skeleton" style="height:260px;border-radius:12px" aria-label="Loading"></div></div>'; return; }
+  if (!_pay.data[year]) { box.innerHTML = '<div class="card pay-card"><div class="skeleton" style="height:260px;border-radius:4px" aria-label="Loading"></div></div>'; return; }
   const attention = payAttention(payAttentionYears());
   const drawn = _pay.view === 'year' ? payYearHtml(year) : payMonthHtml(year, month, attention, isNow);
   box.innerHTML = drawn.body;
@@ -5706,14 +5706,14 @@ function renderDayOffRequestsBanner(pending) {
     const d = new Date(r.request_date);
     const typeLabel = parseFloat(r.is_day_off) === 1 ? 'Full day' : 'Half day';
     return '<div style="display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--border)">' +
-      '<div style="width:36px;text-align:center;background:var(--accent);border:1px solid var(--accent);border-radius:6px;padding:5px 0;flex-shrink:0">' +
+      '<div style="width:36px;text-align:center;background:var(--accent);border:1px solid var(--accent);border-radius:3px;padding:5px 0;flex-shrink:0">' +
         '<div style="font:800 13px/1 var(--font-mono);color:#fff">' + d.getUTCDate() + '</div>' +
         '<div style="font:600 9px/1 var(--font-mono);color:rgba(255,255,255,0.75)">' + MONS[d.getUTCMonth()] + '</div>' +
       '</div>' +
       '<div style="flex:1">' +
         '<div style="font:600 13px/1 var(--font-sans);color:var(--text)">' + esc(r.employee_name) + '</div>' +
         '<div style="font:500 11px/1 var(--font-mono);color:var(--muted);margin-top:3px">' + typeLabel + (r.department ? ' · ' + esc(r.department) : '') + '</div>' +
-        (r.reason ? '<div style="font:500 11px/1.4 var(--font-sans);color:var(--text-2);margin-top:4px;padding:4px 8px;background:var(--surface);border-radius:4px;border-left:2px solid var(--warning)">' + esc(r.reason) + '</div>' : '') +
+        (r.reason ? '<div style="font:500 11px/1.4 var(--font-sans);color:var(--text-2);margin-top:4px;padding:4px 8px;background:var(--surface);border-radius:3px;border-left:2px solid var(--warning)">' + esc(r.reason) + '</div>' : '') +
       '</div>' +
       '<div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px">' +
         '<div style="display:flex;gap:6px">' +
@@ -9218,10 +9218,10 @@ function openDealInvoicePanel(dealId) {
     const emptyHint = n === 1
       ? "Nothing on file — send the client their agreement, then upload it here"
       : "Upload the countersigned copy once it comes back";
-    return `<div id="dealInvSlot${n}" style="border:1px solid ${name ? 'rgba(95,211,150,0.35)' : 'var(--border)'};background:${name ? 'var(--positive-soft)' : 'transparent'};border-radius:10px;padding:14px 16px">
+    return `<div id="dealInvSlot${n}" style="border:1px solid ${name ? 'rgba(95,211,150,0.35)' : 'var(--border)'};background:${name ? 'var(--positive-soft)' : 'transparent'};border-radius:4px;padding:14px 16px">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
         <div style="font:700 12px/1 var(--font-mono);color:var(--muted)">${label}</div>
-        ${name ? '<span style="font:700 10px/1.6 var(--font-mono);color:var(--positive);background:rgba(95,211,150,0.18);padding:2px 8px;border-radius:20px">✓ ON FILE</span>' : ''}
+        ${name ? '<span style="font:700 10px/1.6 var(--font-mono);color:var(--positive);background:rgba(95,211,150,0.18);padding:2px 8px;border-radius:6px">✓ ON FILE</span>' : ''}
       </div>
       ${name
         ? `<div style="display:flex;align-items:center;gap:10px">
@@ -9246,11 +9246,11 @@ function openDealInvoicePanel(dealId) {
 
   const st = dealAgreementStatus(deal);
   const banner = st.key === 'need_invoice'
-    ? `<div style="border:1px solid rgba(234,88,12,0.35);background:rgba(234,88,12,0.12);border-radius:10px;padding:12px 14px;font-size:13px;color:#f59e0b">
+    ? `<div style="border:1px solid rgba(234,88,12,0.35);background:rgba(234,88,12,0.12);border-radius:4px;padding:12px 14px;font-size:13px;color:#f59e0b">
          <strong>Need to send invoice.</strong> ${esc(deal.company || deal.title || 'This deal')} has no agreement on file${deal.invoice_agreement_sent ? ' despite being marked sent' : ''} — send it, then upload it below.
        </div>`
     : st.key === 'awaiting_signature'
-      ? `<div style="border:1px solid var(--border);background:var(--surface-2);border-radius:10px;padding:12px 14px;font-size:13px;color:var(--muted)">
+      ? `<div style="border:1px solid var(--border);background:var(--surface-2);border-radius:4px;padding:12px 14px;font-size:13px;color:var(--muted)">
            Agreement sent. Waiting on the signed copy — upload it and tick <strong>Signed</strong> when it arrives.
          </div>`
       : '';
@@ -9562,7 +9562,7 @@ async function loadEmpNotifications() {
   badge.onclick = () => openEmpNotificationsModal(notifs);
   const bellSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>';
   if (unread > 0) {
-    badge.innerHTML = bellSvg + ' Notifications <span style="background:var(--negative);color:#fff;font:700 9px/1 var(--font-mono);padding:2px 5px;border-radius:8px;margin-left:2px">' + unread + '</span>';
+    badge.innerHTML = bellSvg + ' Notifications <span style="background:var(--negative);color:#fff;font:700 9px/1 var(--font-mono);padding:2px 5px;border-radius:3px;margin-left:2px">' + unread + '</span>';
     badge.style.borderColor = 'var(--negative)';
     badge.style.color = 'var(--text)';
   } else {
@@ -9586,7 +9586,7 @@ function openEmpNotificationsModal(notifs) {
         const d = new Date(n.created_at).toLocaleDateString('en-GB', {day:'2-digit', month:'short', year:'numeric'});
         const color = TYPE_COLOR[n.type] || 'var(--muted)';
         const icon  = TYPE_ICON[n.type]  || 'ℹ';
-        const unreadDot = !n.is_read ? '<span style="width:6px;height:6px;border-radius:50%;background:var(--negative);display:inline-block;margin-right:6px;flex-shrink:0;margin-top:2px"></span>' : '';
+        const unreadDot = !n.is_read ? '<span style="width:6px;height:6px;border-radius:4px;background:var(--negative);display:inline-block;margin-right:6px;flex-shrink:0;margin-top:2px"></span>' : '';
         return '<div style="display:flex;gap:10px;padding:14px 0;border-bottom:1px solid var(--border)">' +
           unreadDot +
           '<div style="flex:1">' +
@@ -9620,7 +9620,7 @@ function openEmpNotificationsModal(notifs) {
 async function loadEmployeeDashboard(user) {
   const el = document.getElementById('dashStats');
   if (!el) return;
-  el.innerHTML = '<div class="skeleton" style="height:200px;border-radius:16px"></div>';
+  el.innerHTML = '<div class="skeleton" style="height:200px;border-radius:6px"></div>';
 
   try {
     const [profileRes, remindersRes, salaryRes, warnRes] = await Promise.all([
@@ -9652,7 +9652,7 @@ async function loadEmployeeDashboard(user) {
       const itemHtml = r => {
         const isPast = r.reminder_date && r.reminder_date.slice(0,10) < new Date().toLocaleDateString('en-CA');
         return '<div style="display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--border)">' +
-          '<div onclick="empToggleReminder(' + r.id + ')" style="width:18px;height:18px;border:2px solid ' + (r.is_done?'var(--primary)':'var(--border)') + ';border-radius:4px;flex-shrink:0;cursor:pointer;display:flex;align-items:center;justify-content:center;background:' + (r.is_done?'var(--primary)':'transparent') + '">' +
+          '<div onclick="empToggleReminder(' + r.id + ')" style="width:18px;height:18px;border:2px solid ' + (r.is_done?'var(--primary)':'var(--border)') + ';border-radius:3px;flex-shrink:0;cursor:pointer;display:flex;align-items:center;justify-content:center;background:' + (r.is_done?'var(--primary)':'transparent') + '">' +
             (r.is_done ? '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round"><polyline points="2,6 5,9 10,3"/></svg>' : '') +
           '</div>' +
           '<div style="flex:1;min-width:0">' +
@@ -9770,8 +9770,8 @@ async function loadEmployeeDashboard(user) {
             '<div style="display:flex;justify-content:space-between;font:600 12px/1 var(--font-mono);color:var(--muted);margin-bottom:10px">' +
               '<span>Payments received</span><span style="color:' + barCol + '">' + pctPaid + '%</span>' +
             '</div>' +
-            '<div style="height:8px;background:var(--border);border-radius:4px">' +
-              '<div style="height:100%;width:' + barW + '%;background:' + barCol + ';border-radius:4px;transition:width .4s"></div>' +
+            '<div style="height:8px;background:var(--border);border-radius:3px">' +
+              '<div style="height:100%;width:' + barW + '%;background:' + barCol + ';border-radius:3px;transition:width .4s"></div>' +
             '</div>' +
             '<div style="display:flex;justify-content:space-between;font:500 11px/1 var(--font-mono);color:var(--muted);margin-top:8px">' +
               '<span>' + sSym + parseFloat(s.total_paid).toLocaleString('en-GB',{minimumFractionDigits:2}) + ' received</span>' +
@@ -9856,7 +9856,7 @@ async function loadEmployeeDashboard(user) {
         '<div class="card">' +
           '<div style="padding:24px">' +
             '<div style="display:flex;align-items:center;gap:16px;margin-bottom:20px">' +
-              '<div style="width:52px;height:52px;border-radius:50%;background:var(--primary);display:flex;align-items:center;justify-content:center;font:800 18px/1 var(--font-mono);color:#000;flex-shrink:0">' + initials + '</div>' +
+              '<div style="width:52px;height:52px;border-radius:4px;background:var(--primary);display:flex;align-items:center;justify-content:center;font:800 18px/1 var(--font-mono);color:#000;flex-shrink:0">' + initials + '</div>' +
               '<div style="min-width:0">' +
                 '<div style="font:700 18px/1.25 var(--font-sans);color:var(--text)">' + esc(profile.name||'') + '</div>' +
                 '<div style="font:500 12px/1.4 var(--font-mono);color:var(--muted);margin-top:4px">' + esc([profile.job_title, profile.department].filter(Boolean).join(' · ')) + '</div>' +
@@ -9870,12 +9870,12 @@ async function loadEmployeeDashboard(user) {
                 ? '<span style="color:var(--negative);white-space:nowrap">' + excessDays + ' excess day' + (excessDays !== 1 ? 's' : '') + '</span>'
                 : '<span style="color:' + barColor + ';white-space:nowrap">' + remaining + ' remaining</span>') +
             '</div>' +
-            '<div style="height:8px;background:var(--border);border-radius:4px;margin-bottom:8px">' +
-              '<div style="height:100%;width:' + pct + '%;background:' + barColor + ';border-radius:4px"></div>' +
+            '<div style="height:8px;background:var(--border);border-radius:3px;margin-bottom:8px">' +
+              '<div style="height:100%;width:' + pct + '%;background:' + barColor + ';border-radius:3px"></div>' +
             '</div>' +
             '<div style="font:500 11px/1 var(--font-mono);color:var(--muted)">' + daysUsed + ' used · ' + allowance + ' allowed</div>' +
             (excessDays > 0
-              ? '<div style="margin-top:8px;padding:8px 10px;background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.2);border-radius:6px;font:500 10px/1.4 var(--font-mono);color:var(--negative)">' +
+              ? '<div style="margin-top:8px;padding:8px 10px;background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.2);border-radius:3px;font:500 10px/1.4 var(--font-mono);color:var(--negative)">' +
                   excessDays + ' excess day' + (excessDays !== 1 ? 's' : '') + ' · ' +
                   (excessDeduct > 0 ? '£' + excessDeduct.toLocaleString('en-GB',{minimumFractionDigits:2}) + ' deducted from salary' : 'deduction calculated at year end') +
                 '</div>'
@@ -9916,7 +9916,7 @@ async function loadEmployeeDashboard(user) {
 async function loadEmployeeProfile() {
   const el = document.getElementById('profileContent');
   if (!el) return;
-  el.innerHTML = '<div class="skeleton" style="height:300px;border-radius:16px"></div>';
+  el.innerHTML = '<div class="skeleton" style="height:300px;border-radius:6px"></div>';
   try {
     const [res, obRes, warnRes] = await Promise.all([fetch('/api/employee/profile'), fetch('/api/employee/onboarding').catch(() => null), fetch('/api/employee/warnings').catch(() => null)]);
     const p = res.ok ? await res.json() : {};
@@ -9934,7 +9934,7 @@ async function loadEmployeeProfile() {
         // Details card
         '<div class="card" style="padding:24px">' +
           '<div style="display:flex;align-items:center;gap:16px;margin-bottom:20px">' +
-            '<div style="width:56px;height:56px;border-radius:50%;background:var(--primary);display:flex;align-items:center;justify-content:center;font:800 20px/1 var(--font-mono);color:#1a1a1f;flex-shrink:0">' + initials + '</div>' +
+            '<div style="width:56px;height:56px;border-radius:4px;background:var(--primary);display:flex;align-items:center;justify-content:center;font:800 20px/1 var(--font-mono);color:#1a1a1f;flex-shrink:0">' + initials + '</div>' +
             '<div><div style="font:700 18px/1 var(--font-sans);color:var(--text)">' + esc(p.name || '') + '</div>' +
               '<div style="font:500 12px/1 var(--font-mono);color:var(--muted);margin-top:5px">' + esc([p.job_title, p.department].filter(Boolean).join(' · ')) + '</div></div>' +
           '</div>' +
@@ -9959,7 +9959,7 @@ async function loadEmployeeProfile() {
           '<div style="font:500 12px/1.5 var(--font-mono);color:var(--muted);margin-bottom:18px">Your PIN is used to log in to the staff portal. Use 4–6 digits.</div>' +
           (p.has_pin
             ? '<div class="form-group" style="margin-bottom:14px"><label>Current PIN</label><input id="profCurrentPin" type="password" inputmode="numeric" maxlength="6" placeholder="••••" autocomplete="current-password"></div>'
-            : '<div style="margin-bottom:14px;padding:10px 12px;background:var(--warning-soft);border:1px solid var(--warning);border-radius:8px;font:500 11px/1.4 var(--font-mono);color:var(--warning)">No PIN set yet — set one below to secure your account.</div>') +
+            : '<div style="margin-bottom:14px;padding:10px 12px;background:var(--warning-soft);border:1px solid var(--warning);border-radius:3px;font:500 11px/1.4 var(--font-mono);color:var(--warning)">No PIN set yet — set one below to secure your account.</div>') +
           '<div class="form-group" style="margin-bottom:14px"><label>New PIN</label><input id="profNewPin" type="password" inputmode="numeric" maxlength="6" placeholder="4–6 digits" autocomplete="new-password"></div>' +
           '<div class="form-group" style="margin-bottom:18px"><label>Confirm new PIN</label><input id="profNewPin2" type="password" inputmode="numeric" maxlength="6" placeholder="Re-enter new PIN" autocomplete="new-password"></div>' +
           '<button class="btn btn-primary" style="width:100%" onclick="changeMyPin(' + (p.has_pin ? 'true' : 'false') + ')">Update PIN</button>' +
@@ -10056,7 +10056,7 @@ async function changeMyPin(hasPin) {
 async function loadEmployeePayslips() {
   const el = document.getElementById('payslipsContent');
   if (!el) return;
-  el.innerHTML = '<div class="skeleton" style="height:240px;border-radius:16px"></div>';
+  el.innerHTML = '<div class="skeleton" style="height:240px;border-radius:6px"></div>';
   try {
     const res = await fetch('/api/employee/payslips');
     if (!res.ok) throw new Error('Could not load payslips');
@@ -10859,7 +10859,7 @@ function onboardingCard(ob) {
 async function loadEmployeeDirectory() {
   const el = document.getElementById('directoryContent');
   if (!el) return;
-  el.innerHTML = '<div class="skeleton" style="height:300px;border-radius:16px"></div>';
+  el.innerHTML = '<div class="skeleton" style="height:300px;border-radius:6px"></div>';
   try {
     const res = await fetch('/api/employees/all');
     const all = res.ok ? await res.json() : [];
@@ -10880,7 +10880,7 @@ async function loadEmployeeDirectory() {
       const typeColors = { payroll:'var(--accent)', self_employed:'var(--positive)', contractor:'var(--warning)', intern:'var(--muted)' };
       const avatarBg = typeColors[e.employment_type] || 'var(--accent)';
       return '<div style="display:flex;align-items:center;gap:14px;padding:14px 0;border-bottom:1px solid var(--border)">' +
-        '<div style="width:42px;height:42px;border-radius:50%;background:' + avatarBg + ';display:flex;align-items:center;justify-content:center;font:700 14px/1 var(--font-mono);color:#1a1a1f;flex-shrink:0">' + initials + '</div>' +
+        '<div style="width:42px;height:42px;border-radius:4px;background:' + avatarBg + ';display:flex;align-items:center;justify-content:center;font:700 14px/1 var(--font-mono);color:#1a1a1f;flex-shrink:0">' + initials + '</div>' +
         '<div style="flex:1;min-width:0">' +
           '<div style="font:600 14px/1.2 var(--font-sans);color:var(--text)">' + esc(e.name) + '</div>' +
           (e.job_title ? '<div style="font:500 11px/1 var(--font-mono);color:var(--muted);margin-top:3px">' + esc(e.job_title) + '</div>' : '') +
@@ -10922,7 +10922,7 @@ let _dealYear      = '';
 async function loadDealTracker() {
   const page = document.getElementById('page-deals');
   if (!page) return;
-  page.innerHTML = '<div class="skeleton" style="height:500px;border-radius:16px;margin:24px"></div>';
+  page.innerHTML = '<div class="skeleton" style="height:500px;border-radius:6px;margin:24px"></div>';
   try {
     const res = await fetch('/api/deal-tracker');
     _dealData = res.ok ? await res.json() : [];
@@ -11047,24 +11047,24 @@ function renderDealTracker() {
 
     // Summary cards
     '<div style="padding:16px 24px;display:flex;gap:12px;flex-wrap:wrap">' +
-      '<div style="flex:1;min-width:140px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px 16px">' +
+      '<div style="flex:1;min-width:140px;background:var(--surface);border:1px solid var(--border);border-radius:4px;padding:14px 16px">' +
         '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">Total paid</div>' +
         '<div style="font:700 18px/1 var(--font-sans);color:var(--positive)">' + fmtTotal(totalPaid) + '</div>' +
       '</div>' +
-      '<div style="flex:1;min-width:140px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px 16px">' +
+      '<div style="flex:1;min-width:140px;background:var(--surface);border:1px solid var(--border);border-radius:4px;padding:14px 16px">' +
         '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">Total deal value</div>' +
         '<div style="font:700 18px/1 var(--font-sans);color:var(--text)">' + fmtTotal(totalDeal) + '</div>' +
       '</div>' +
-      '<div style="flex:1;min-width:140px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px 16px">' +
+      '<div style="flex:1;min-width:140px;background:var(--surface);border:1px solid var(--border);border-radius:4px;padding:14px 16px">' +
         '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">Tax / VAT</div>' +
         '<div style="font:700 18px/1 var(--font-sans);color:var(--text)">' + fmtTotal(totalVat) + '</div>' +
       '</div>' +
-      '<div style="flex:1;min-width:140px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px 16px">' +
+      '<div style="flex:1;min-width:140px;background:var(--surface);border:1px solid var(--border);border-radius:4px;padding:14px 16px">' +
         '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">Remaining</div>' +
         '<div style="font:700 18px/1 var(--font-sans);color:' + (remaining > 0 ? 'var(--negative)' : 'var(--positive)') + '">' + fmtTotal(remaining) + '</div>' +
       '</div>' +
       (_lastInvNum ? (
-        '<div style="flex:1;min-width:180px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px 16px">' +
+        '<div style="flex:1;min-width:180px;background:var(--surface);border:1px solid var(--border);border-radius:4px;padding:14px 16px">' +
           '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">Last invoice</div>' +
           '<div style="font:600 11px/1.3 var(--font-mono);color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + esc(_lastInvNum) + '">' + esc(_lastInvNum) + '</div>' +
           '<div style="font:500 10px/1 var(--font-mono);color:var(--primary);margin-top:8px">Next → ' + esc(_nextInvNum) + '</div>' +
@@ -11085,7 +11085,7 @@ function renderDealTracker() {
       const isFiltered = _dealFromMonth || _dealToMonth || _dealSearch;
 
       return '<div style="padding:0 24px 14px">' +
-        '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 14px;background:var(--surface);border:1px solid var(--border);border-radius:10px">' +
+        '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 14px;background:var(--surface);border:1px solid var(--border);border-radius:4px">' +
           // Text search
           '<input id="dealSearchInput" class="form-control" style="width:180px;font-size:12px;padding:6px 10px" placeholder="Search company, invoice…" value="' + esc(_dealSearch) + '" oninput="_dealSearch=this.value;renderDealTracker()">' +
           '<div style="width:1px;height:24px;background:var(--border);margin:0 4px"></div>' +
@@ -11098,7 +11098,7 @@ function renderDealTracker() {
             return '<div style="display:flex;gap:4px">' +
               qLabels.map((lbl,i) => {
                 const isActive = aq === i+1;
-                return '<button onclick="dealSetQuarter(' + (i+1) + ')" title="' + lbl + '" style="padding:5px 10px;font:700 11px/1 var(--font-mono);border-radius:6px;border:1px solid var(--border);background:' + (isActive?'var(--primary)':'var(--surface)') + ';color:' + (isActive?'#fff':'var(--text)') + ';cursor:pointer;white-space:nowrap">' + lbl + '</button>';
+                return '<button onclick="dealSetQuarter(' + (i+1) + ')" title="' + lbl + '" style="padding:5px 10px;font:700 11px/1 var(--font-mono);border-radius:3px;border:1px solid var(--border);background:' + (isActive?'var(--primary)':'var(--surface)') + ';color:' + (isActive?'#fff':'var(--text)') + ';cursor:pointer;white-space:nowrap">' + lbl + '</button>';
               }).join('') +
             '</div>';
           })()+
@@ -11118,7 +11118,7 @@ function renderDealTracker() {
 
     // Table
     '<div style="padding:0 24px 32px">' +
-      '<div style="border:1px solid var(--border);border-radius:12px;overflow:hidden">' +
+      '<div style="border:1px solid var(--border);border-radius:4px;overflow:hidden">' +
         '<div style="overflow-x:auto">' +
           '<div style="min-width:1400px">' +
             // Header
@@ -11165,12 +11165,12 @@ function renderDealTracker() {
     (cancelled.length ?
       '<div style="padding:0 24px 32px">' +
         '<details>' +
-          '<summary style="cursor:pointer;list-style:none;display:flex;align-items:center;gap:10px;padding:12px 16px;border:1px solid var(--border);border-radius:10px;background:var(--surface);font:600 13px/1 var(--font-sans);color:var(--muted);user-select:none">' +
+          '<summary style="cursor:pointer;list-style:none;display:flex;align-items:center;gap:10px;padding:12px 16px;border:1px solid var(--border);border-radius:4px;background:var(--surface);font:600 13px/1 var(--font-sans);color:var(--muted);user-select:none">' +
             '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>' +
             '<span style="flex:1">Cancelled deals</span>' +
-            '<span style="font:700 11px/1 var(--font-mono);background:rgba(239,68,68,0.12);color:var(--negative);padding:3px 8px;border-radius:20px">' + cancelled.length + '</span>' +
+            '<span style="font:700 11px/1 var(--font-mono);background:rgba(239,68,68,0.12);color:var(--negative);padding:3px 8px;border-radius:6px">' + cancelled.length + '</span>' +
           '</summary>' +
-          '<div style="margin-top:8px;border:1px solid var(--border);border-radius:10px;overflow:hidden">' +
+          '<div style="margin-top:8px;border:1px solid var(--border);border-radius:4px;overflow:hidden">' +
             '<div style="overflow-x:auto"><div style="min-width:1400px;opacity:.7">' +
               '<div style="display:flex;background:var(--surface-2,var(--surface));border-bottom:2px solid var(--border)">' + headerCols + '</div>' +
               cancelledHtml +
@@ -11511,12 +11511,12 @@ async function openInvoiceModal(dealId, event) {
       '<div style="margin-top:18px;padding-top:18px;border-top:1px solid var(--border)">' +
         '<div style="font:600 11px/1 var(--font-mono);color:var(--muted);margin-bottom:10px">Upload</div>' +
         '<div style="display:flex;gap:10px;flex-wrap:wrap">' +
-          '<label style="flex:1;min-width:140px;display:flex;align-items:center;justify-content:center;gap:8px;padding:12px;border:2px dashed var(--border);border-radius:8px;cursor:pointer;font:600 12px/1 var(--font-sans);color:var(--text);transition:border-color .2s" onmouseenter="this.style.borderColor=\'var(--primary)\'" onmouseleave="this.style.borderColor=\'\'">' +
+          '<label style="flex:1;min-width:140px;display:flex;align-items:center;justify-content:center;gap:8px;padding:12px;border:2px dashed var(--border);border-radius:3px;cursor:pointer;font:600 12px/1 var(--font-sans);color:var(--text);transition:border-color .2s" onmouseenter="this.style.borderColor=\'var(--primary)\'" onmouseleave="this.style.borderColor=\'\'">' +
             '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>' +
             'Upload PDF' +
             '<input type="file" accept=".pdf,application/pdf" style="display:none" onchange="uploadInvoiceFile(' + dealId + ',this,\'pdf\')">' +
           '</label>' +
-          '<label style="flex:1;min-width:140px;display:flex;align-items:center;justify-content:center;gap:8px;padding:12px;border:2px dashed var(--border);border-radius:8px;cursor:pointer;font:600 12px/1 var(--font-sans);color:var(--text);transition:border-color .2s" onmouseenter="this.style.borderColor=\'var(--primary)\'" onmouseleave="this.style.borderColor=\'\'">' +
+          '<label style="flex:1;min-width:140px;display:flex;align-items:center;justify-content:center;gap:8px;padding:12px;border:2px dashed var(--border);border-radius:3px;cursor:pointer;font:600 12px/1 var(--font-sans);color:var(--text);transition:border-color .2s" onmouseenter="this.style.borderColor=\'var(--primary)\'" onmouseleave="this.style.borderColor=\'\'">' +
             '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>' +
             'Upload Word Doc' +
             '<input type="file" accept=".doc,.docx,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" style="display:none" onchange="uploadInvoiceFile(' + dealId + ',this,\'word\')">' +
@@ -11547,8 +11547,8 @@ async function loadInvoiceFiles(dealId) {
     }
     const fmtSize = b => b < 1024 ? b + ' B' : b < 1048576 ? (b/1024).toFixed(0) + ' KB' : (b/1048576).toFixed(1) + ' MB';
     const icon = t => t === 'pdf'
-      ? '<div style="width:32px;height:32px;background:rgba(239,68,68,0.12);border-radius:6px;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:14px">📄</div>'
-      : '<div style="width:32px;height:32px;background:rgba(59,130,246,0.12);border-radius:6px;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:14px">📝</div>';
+      ? '<div style="width:32px;height:32px;background:rgba(239,68,68,0.12);border-radius:3px;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:14px">📄</div>'
+      : '<div style="width:32px;height:32px;background:rgba(59,130,246,0.12);border-radius:3px;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:14px">📝</div>';
     list.innerHTML = docs.map(d =>
       '<div style="display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border)">' +
         icon(d.file_type) +
@@ -11556,7 +11556,7 @@ async function loadInvoiceFiles(dealId) {
           '<div style="font:600 12px/1 var(--font-sans);color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(d.file_name) + '</div>' +
           '<div style="font:500 10px/1 var(--font-mono);color:var(--muted);margin-top:3px">' + fmtSize(d.file_size||0) + ' · ' + d.file_type.toUpperCase() + '</div>' +
         '</div>' +
-        '<button onclick="downloadInvoiceFile(' + d.id + ',\'' + esc(d.file_name) + '\',\'' + d.file_type + '\')" style="background:none;border:1px solid var(--border);border-radius:6px;padding:5px 10px;cursor:pointer;font:600 11px/1 var(--font-mono);color:var(--text)">↓ Download</button>' +
+        '<button onclick="downloadInvoiceFile(' + d.id + ',\'' + esc(d.file_name) + '\',\'' + d.file_type + '\')" style="background:none;border:1px solid var(--border);border-radius:3px;padding:5px 10px;cursor:pointer;font:600 11px/1 var(--font-mono);color:var(--text)">↓ Download</button>' +
         '<button onclick="deleteInvoiceFile(' + d.id + ',' + dealId + ')" style="background:none;border:none;color:var(--dim);cursor:pointer;font-size:16px;padding:4px">×</button>' +
       '</div>'
     ).join('');
@@ -11626,7 +11626,7 @@ function accOpenDealImport() {
     '<div class="modal-header"><h2>Import from Excel / CSV</h2><button class="modal-close" onclick="closeDealImport()">✕</button></div>' +
     '<div style="padding:20px">' +
       '<p style="font:500 13px/1.6 var(--font-sans);color:var(--muted);margin-bottom:16px">Select your Excel (.xlsx) or CSV file. Columns are matched automatically by header name.</p>' +
-      '<div style="border:2px dashed var(--border);border-radius:10px;padding:36px;text-align:center;cursor:pointer;transition:border-color .2s" id="accDealDropZone" onclick="document.getElementById(\'accDealImportFile\').click()" ondragover="event.preventDefault();this.style.borderColor=\'var(--primary)\'" ondragleave="this.style.borderColor=\'\'" ondrop="event.preventDefault();this.style.borderColor=\'\';processDealImportFile({files:event.dataTransfer.files})">' +
+      '<div style="border:2px dashed var(--border);border-radius:4px;padding:36px;text-align:center;cursor:pointer;transition:border-color .2s" id="accDealDropZone" onclick="document.getElementById(\'accDealImportFile\').click()" ondragover="event.preventDefault();this.style.borderColor=\'var(--primary)\'" ondragleave="this.style.borderColor=\'\'" ondrop="event.preventDefault();this.style.borderColor=\'\';processDealImportFile({files:event.dataTransfer.files})">' +
         '<div style="font-size:36px;margin-bottom:8px">📂</div>' +
         '<div style="font:600 13px/1 var(--font-sans);color:var(--text)">Click to choose file or drag &amp; drop</div>' +
         '<div style="font:500 11px/1 var(--font-mono);color:var(--muted);margin-top:6px">.xlsx · .xls · .csv</div>' +
@@ -11749,10 +11749,10 @@ function showDealImportPreview(rows) {
     '</tr>'
   ).join('');
   preview.innerHTML =
-    '<div style="margin-bottom:10px;padding:10px 14px;background:rgba(34,197,94,0.1);border-radius:8px;font:600 12px/1 var(--font-mono);color:var(--positive)">' +
+    '<div style="margin-bottom:10px;padding:10px 14px;background:rgba(34,197,94,0.1);border-radius:3px;font:600 12px/1 var(--font-mono);color:var(--positive)">' +
       rows.length + ' rows ready to import' + (rows.length > 6 ? ' (showing first 6 below)' : '') +
     '</div>' +
-    '<div style="overflow-x:auto;border-radius:8px;border:1px solid var(--border);margin-bottom:14px">' +
+    '<div style="overflow-x:auto;border-radius:3px;border:1px solid var(--border);margin-bottom:14px">' +
     '<table style="width:100%;border-collapse:collapse;font:500 11px/1 var(--font-mono)">' +
     '<thead><tr style="background:var(--surface)">' +
       '<th style="padding:8px;text-align:left;border-bottom:2px solid var(--border)">Month</th>' +
@@ -11848,7 +11848,7 @@ function empRemindersHtmlStandalone() {
   const itemHtml = r => {
     const isPast = r.reminder_date && r.reminder_date.slice(0,10) < new Date().toLocaleDateString('en-CA');
     return '<div style="display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--border)">' +
-      '<div onclick="empToggleReminder(' + r.id + ')" style="width:18px;height:18px;border:2px solid ' + (r.is_done?'var(--primary)':'var(--border)') + ';border-radius:4px;flex-shrink:0;cursor:pointer;display:flex;align-items:center;justify-content:center;background:' + (r.is_done?'var(--primary)':'transparent') + '">' +
+      '<div onclick="empToggleReminder(' + r.id + ')" style="width:18px;height:18px;border:2px solid ' + (r.is_done?'var(--primary)':'var(--border)') + ';border-radius:3px;flex-shrink:0;cursor:pointer;display:flex;align-items:center;justify-content:center;background:' + (r.is_done?'var(--primary)':'transparent') + '">' +
         (r.is_done ? '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round"><polyline points="2,6 5,9 10,3"/></svg>' : '') +
       '</div>' +
       '<div style="flex:1;min-width:0">' +
@@ -12599,7 +12599,7 @@ function previewDealImport(input) {
       return;
     }
     preview.innerHTML = `<div style="color:var(--success);margin-bottom:8px">✓ Found <strong>${_importRows.length}</strong> deals to import.</div>
-      <div style="max-height:160px;overflow-y:auto;border:1px solid var(--border);border-radius:8px;font-size:0.75rem">
+      <div style="max-height:160px;overflow-y:auto;border:1px solid var(--border);border-radius:3px;font-size:0.75rem">
         <table style="width:100%"><thead><tr style="background:var(--bg-2)">
           <th style="padding:4px 8px">Company</th><th style="padding:4px 8px">Amount</th>
           <th style="padding:4px 8px">Invoice #</th><th style="padding:4px 8px">Invoice date</th><th style="padding:4px 8px">By</th>
@@ -12755,7 +12755,7 @@ let _portfolioYear   = new Date().getFullYear();
 async function loadEmployeePortfolio() {
   const page = document.getElementById('page-portfolio');
   if (!page) return;
-  page.innerHTML = '<div class="skeleton" style="height:300px;border-radius:16px;margin:24px"></div>';
+  page.innerHTML = '<div class="skeleton" style="height:300px;border-radius:6px;margin:24px"></div>';
   try {
     const res = await fetch('/api/employee/portfolio');
     _portfolioEvents = res.ok ? await res.json() : [];
@@ -12782,7 +12782,7 @@ function renderPortfolioPage() {
   const undated  = _portfolioYear === curYear ? _portfolioEvents.filter(e => !e.event_date) : [];
 
   const yearTabs = years.map(y =>
-    `<button onclick="portfolioSetYear(${y})" style="padding:6px 16px;border-radius:20px;border:1px solid ${y===_portfolioYear?'var(--accent)':'var(--border)'};background:${y===_portfolioYear?'var(--accent)':'transparent'};color:${y===_portfolioYear?'#fff':'var(--muted)'};font:600 12px/1 var(--font-mono);cursor:pointer">${y}</button>`
+    `<button onclick="portfolioSetYear(${y})" style="padding:6px 16px;border-radius:6px;border:1px solid ${y===_portfolioYear?'var(--accent)':'var(--border)'};background:${y===_portfolioYear?'var(--accent)':'transparent'};color:${y===_portfolioYear?'#fff':'var(--muted)'};font:600 12px/1 var(--font-mono);cursor:pointer">${y}</button>`
   ).join('');
 
   const evtCard = (r) => {
@@ -12814,7 +12814,7 @@ function renderPortfolioPage() {
     </div>
     <!-- Add Event Modal -->
     <div id="portfolioModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:1000;align-items:center;justify-content:center">
-      <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:16px;padding:28px;width:100%;max-width:440px;margin:16px">
+      <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:28px;width:100%;max-width:440px;margin:16px">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px">
           <h3 style="font:700 16px/1 var(--font-sans);color:var(--text);margin:0">Add portfolio event</h3>
           <button onclick="closePortfolioModal()" style="background:none;border:none;color:var(--muted);font-size:18px;cursor:pointer;padding:0">✕</button>
@@ -12926,7 +12926,7 @@ async function loadEmployeeCalendar() {
     document.body.appendChild(m);
   }
 
-  container.innerHTML = '<div class="skeleton" style="height:400px;border-radius:12px"></div>';
+  container.innerHTML = '<div class="skeleton" style="height:400px;border-radius:4px"></div>';
 
   try {
     const [requestsRes, teamRes, upcomingRes, groupsRes, bhMap] = await Promise.all([
@@ -13015,13 +13015,13 @@ async function loadEmployeeCalendar() {
       if (team.length) {
         teamHtml = team.slice(0, 3).map(n => {
           const label = n.first || n;
-          return '<div style="font:600 9px/1.3 var(--font-mono);background:#7c3aed30;color:#c4b5fd;border-radius:4px;padding:2px 5px;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%">' + esc(label) + '</div>';
+          return '<div style="font:600 9px/1.3 var(--font-mono);background:#7c3aed30;color:#c4b5fd;border-radius:3px;padding:2px 5px;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%">' + esc(label) + '</div>';
         }).join('');
         if (team.length > 3) teamHtml += '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-top:2px">+' + (team.length-3) + ' more</div>';
       }
 
       gridHtml +=
-        '<div class="emp-cal-day" data-date="' + dateStr + '" style="background:' + bg + ';border:' + border + ';border-radius:8px;padding:8px 6px 6px;min-height:72px;cursor:pointer;display:flex;flex-direction:column;align-items:center;user-select:none"'
+        '<div class="emp-cal-day" data-date="' + dateStr + '" style="background:' + bg + ';border:' + border + ';border-radius:3px;padding:8px 6px 6px;min-height:72px;cursor:pointer;display:flex;flex-direction:column;align-items:center;user-select:none"'
         + ' onmousedown="empDayMouseDown(event,\'' + dateStr + '\')" onmouseenter="empDayMouseEnter(\'' + dateStr + '\')" ontouchstart="empDayMouseDown(event,\'' + dateStr + '\')">' +
           '<div style="font:' + (isToday?'800':'700') + ' 15px/1 var(--font-mono);color:' + (isToday?'var(--primary)':(isPast||isWeekend)?'var(--dim)':'var(--text)') + ';width:100%;text-align:center">' + d + '</div>' +
           statusBar + bhHtml + teamHtml +
@@ -13043,7 +13043,7 @@ async function loadEmployeeCalendar() {
       const rd = new Date(r.date);
       const label = parseFloat(r.is_day_off) === 0.5 ? 'Half day' : 'Day off';
       return '<div style="display:flex;gap:12px;padding:10px 0;border-bottom:1px solid var(--border);align-items:center">' +
-        '<div style="width:36px;min-width:36px;text-align:center;background:#7c3aed22;border:1px solid #7c3aed44;border-radius:7px;padding:5px 0">' +
+        '<div style="width:36px;min-width:36px;text-align:center;background:#7c3aed22;border:1px solid #7c3aed44;border-radius:3px;padding:5px 0">' +
           '<div style="font:800 13px/1 var(--font-mono);color:#a78bfa">' + rd.getUTCDate() + '</div>' +
           '<div style="font:600 9px/1 var(--font-mono);color:#a78bfa;margin-top:3px">' + MONS[rd.getUTCMonth()] + '</div>' +
         '</div>' +
@@ -13055,7 +13055,7 @@ async function loadEmployeeCalendar() {
     const remItems = upcomingReminders.slice(0, 5).map(r => {
       const rd = new Date(r.virtual_date);
       return '<div style="display:flex;gap:12px;padding:10px 0;border-bottom:1px solid var(--border);align-items:center">' +
-        '<div style="width:36px;min-width:36px;text-align:center;background:var(--accent);border:1px solid var(--accent);border-radius:7px;padding:5px 0">' +
+        '<div style="width:36px;min-width:36px;text-align:center;background:var(--accent);border:1px solid var(--accent);border-radius:3px;padding:5px 0">' +
           '<div style="font:800 13px/1 var(--font-mono);color:#fff">' + rd.getUTCDate() + '</div>' +
           '<div style="font:600 9px/1 var(--font-mono);color:rgba(255,255,255,0.75);margin-top:3px">' + MONS[rd.getUTCMonth()] + '</div>' +
         '</div>' +
@@ -13112,7 +13112,7 @@ function empDayClick(dateStr) {
     const statusColor = status === 'approved' ? 'var(--primary)' : status === 'pending' ? '#fb923c' : '#f87171';
     const statusLabel = status === 'approved' ? 'Day off approved' : status === 'pending' ? 'Request pending' : 'Request declined';
     const typeLabel = parseFloat(rec.is_day_off) === 0.5 ? 'Half day' : 'Full day';
-    body += '<div style="background:' + (status==='approved'?'#6ee7d410':status==='pending'?'#d9770610':'#ef444410') + ';border:1px solid ' + statusColor + '33;border-radius:8px;padding:12px 14px;margin-bottom:14px">' +
+    body += '<div style="background:' + (status==='approved'?'#6ee7d410':status==='pending'?'#d9770610':'#ef444410') + ';border:1px solid ' + statusColor + '33;border-radius:3px;padding:12px 14px;margin-bottom:14px">' +
       '<div style="font:700 11px/1 var(--font-mono);color:' + statusColor + ';letter-spacing:.5px;margin-bottom:6px">YOUR REQUEST</div>' +
       '<div style="font:600 13px/1 var(--font-sans);color:var(--text)">' + statusLabel + ' · ' + typeLabel + '</div>' +
       (rec.reason ? '<div style="font:500 11px/1.4 var(--font-sans);color:var(--muted);margin-top:6px">Reason: ' + esc(rec.reason) + '</div>' : '') +
@@ -13127,7 +13127,7 @@ function empDayClick(dateStr) {
       const name = n.full || n;
       const initials = name.split(' ').map(w=>w[0]).join('').slice(0,2).toUpperCase();
       return '<div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--border)">' +
-        '<div style="width:32px;height:32px;border-radius:50%;background:#7c3aed33;color:#c4b5fd;font:700 12px/32px var(--font-mono);text-align:center;flex-shrink:0">' + initials + '</div>' +
+        '<div style="width:32px;height:32px;border-radius:4px;background:#7c3aed33;color:#c4b5fd;font:700 12px/32px var(--font-mono);text-align:center;flex-shrink:0">' + initials + '</div>' +
         '<div style="font:600 13px/1 var(--font-sans);color:var(--text)">' + esc(name) + '</div>' +
       '</div>';
     }).join('');
