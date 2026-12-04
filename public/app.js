@@ -6763,6 +6763,29 @@ let _programmeDecisions = {};       // key -> 'rename' | 'create' | 'skip'
 // row needs a decision again. The choice is remembered per browser.
 let _portShowProgramme = (() => { try { return localStorage.getItem('portShowProgramme') === '1'; } catch { return false; } })();
 
+// How the event list at the foot of the page is laid out: a section for each producer team,
+// or every event in date order with a section for each month. Remembered per browser.
+let _portListView = (() => { try { return localStorage.getItem('portListView') === 'timeline' ? 'timeline' : 'team'; } catch { return 'team'; } })();
+function setPortListView(view) {
+  const v = view === 'timeline' ? 'timeline' : 'team';
+  if (v === _portListView) return;
+  _portListView = v;
+  try { localStorage.setItem('portListView', v); } catch { /* private mode: not remembered */ }
+  // (the list is redrawn in place: its heading stays where it was on the screen)
+  const head = () => document.querySelector('#portfolioGrid .pf-list--events .pf-list-hd');
+  const was = head() ? head().getBoundingClientRect().top : null;
+  renderPortfolioGrid();
+  const now = head();
+  if (was != null && now) {
+    const by = now.getBoundingClientRect().top - was;
+    let box = now.parentElement;
+    while (box && box !== document.body && !(box.scrollHeight > box.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+    if (Math.abs(by) > 1) { if (box && box !== document.body) box.scrollTop += by; else window.scrollBy(0, by); }
+  }
+  const on = document.querySelector(`#portfolioGrid .pf-view-seg button[data-v="${v}"]`);
+  if (on) on.focus({ preventScroll: true });
+}
+
 const PORT_PRODUCERS = ['Gio & Karam', 'Tara & Maryam', 'Fidak', 'Santos', 'Arj & Leena'];
 
 // Series ids match the sales CRM's events catalogue, so the two apps agree on
@@ -6898,7 +6921,7 @@ function portFilterCards(q) {
   // A team with nothing showing hides its header too.
   document.querySelectorAll('#portfolioGrid .pf-group').forEach(g => {
     const any = [...g.querySelectorAll('.pec-card')].some(c => c.style.display !== 'none');
-    g.style.display = any ? '' : 'none';
+    g.style.display = any || !_portSearch ? '' : 'none';
   });
 }
 
@@ -7092,26 +7115,60 @@ function renderPortfolioGrid() {
     if (!bd) return -1;
     return ad.localeCompare(bd) || String(a.name).localeCompare(String(b.name));
   };
-  const listHtml =
-    `<section class="pf-list">
-      <div class="pf-list-hd">
-        <h2 class="pf-panel-title">Events by producer team</h2>
-        <span class="pf-panel-aside">${filtered.length} event${filtered.length === 1 ? '' : 's'} · see each event's deals under Revenue by series</span>
-      </div>
-      ${producers.map(p => {
-        const evs = byProducer.get(p).sort(byDate);
-        const pAlloc = evs.reduce((a, e) => a + num(e.total_pipeline), 0);
-        const pPaid  = evs.reduce((a, e) => a + num(e.total_won), 0);
-        return `<div class="pf-group" data-producer="${esc(p.toLowerCase())}">
+  const groupTotal = evs => {
+    const a = evs.reduce((t, e) => t + num(e.total_pipeline), 0), pd = evs.reduce((t, e) => t + num(e.total_won), 0);
+    return `<span class="pf-group-total"><small>Deals won</small> ${fmtGBP(a)} <small>· Paid</small> ${fmtGBP(pd)} <small>· Owed</small> ${fmtGBP(Math.max(0, a - pd))}</span>`;
+  };
+  const count = n => `${n} event${n === 1 ? '' : 's'}`;
+  const teamGroups = () => producers.map(p => {
+    const evs = byProducer.get(p).sort(byDate);
+    return `<div class="pf-group" data-producer="${esc(p.toLowerCase())}">
           <div class="pf-group-hd">
             <span class="pf-group-name">${p ? esc(p) : 'Other events'}</span>
-            <span class="pf-group-n">${evs.length} event${evs.length === 1 ? '' : 's'}</span>
-            <span class="pf-group-total"><small>Deals won</small> ${fmtGBP(pAlloc)} <small>· Paid</small> ${fmtGBP(pPaid)} <small>· Owed</small> ${fmtGBP(Math.max(0, pAlloc - pPaid))}</span>
+            <span class="pf-group-n">${count(evs.length)}</span>
+            ${groupTotal(evs)}
           </div>
           ${p ? renderGroupTeam(p) : ''}
           ${evs.map(e => renderPortfolioEventCard(e)).join('')}
         </div>`;
-      }).join('')}
+  }).join('');
+  // In date order: a section for each month, soonest first. An event whose day is still to be
+  // confirmed keeps its month, after that month's dated events; one with no date goes last.
+  const monthGroups = () => {
+    const monthOf = e => (e.event_date && e.date_tbc !== 'date' ? String(e.event_date).slice(0, 7) : '');
+    const day = e => String(e.event_date || '').slice(0, 10);
+    const inOrder = [...filtered].sort((a, b) => {
+      const am = monthOf(a), bm = monthOf(b);
+      if (am !== bm) return !am ? 1 : !bm ? -1 : am.localeCompare(bm);
+      return ((a.date_tbc === 'day' ? 1 : 0) - (b.date_tbc === 'day' ? 1 : 0)) || day(a).localeCompare(day(b)) || String(a.name).localeCompare(String(b.name));
+    });
+    const d = new Date(), today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    // (the first event still to come, when some have already been: it shows where the year has got to)
+    const exact = e => !!e.event_date && !e.date_tbc;
+    const next = inOrder.some(e => exact(e) && day(e) < today) ? inOrder.find(e => exact(e) && day(e) >= today) : null;
+    const months = [];
+    inOrder.forEach(e => { const k = monthOf(e); if (!months.length || months[months.length - 1].key !== k) months.push({ key: k, evs: [] }); months[months.length - 1].evs.push(e); });
+    return months.map(g => `<div class="pf-group pf-group--month" data-month="${esc(g.key || 'tbc')}">
+          <div class="pf-group-hd">
+            <span class="pf-group-name">${g.key ? `${MONTHS[parseInt(g.key.slice(5, 7), 10)]} ${g.key.slice(0, 4)}` : 'Date to be confirmed'}</span>
+            <span class="pf-group-n">${count(g.evs.length)}</span>
+            ${groupTotal(g.evs)}
+          </div>
+          ${g.evs.map(e => renderPortfolioEventCard(e, { timeline: true, next: !!next && e.id === next.id })).join('')}
+        </div>`).join('');
+  };
+  const timeline = _portListView === 'timeline';
+  const listHtml =
+    `<section class="pf-list pf-list--events${timeline ? ' pf-list--timeline' : ''}">
+      <div class="pf-list-hd">
+        <h2 class="pf-panel-title">${timeline ? 'Events in date order' : 'Events by producer team'}</h2>
+        <span class="pf-panel-aside">${count(filtered.length)} · see each event's deals under Revenue by series</span>
+        <div class="emp-seg pf-view-seg" role="group" aria-label="How the events are listed">
+          <button type="button" data-v="team" class="${timeline ? '' : 'active'}" aria-pressed="${!timeline}" onclick="setPortListView('team')">By producer team</button>
+          <button type="button" data-v="timeline" class="${timeline ? 'active' : ''}" aria-pressed="${timeline}" onclick="setPortListView('timeline')">In date order</button>
+        </div>
+      </div>
+      ${timeline ? monthGroups() : teamGroups()}
       ${newTeams.map(t => `<div class="pf-group" data-producer="${esc(t.name.toLowerCase())}">
           <div class="pf-group-hd">
             <span class="pf-group-name">${esc(t.name)}</span>
@@ -7603,7 +7660,9 @@ async function pfSetTarget(eventId, name, current) {
   renderPortfolioGrid();
 }
 
-function renderPortfolioEventCard(ev) {
+// `opts.timeline`: the list is in date order, so the card leads with the day and says which
+// team runs it (in the team view the section says that). `opts.next`: the next one to come.
+function renderPortfolioEventCard(ev, opts = {}) {
   const won         = parseFloat(ev.total_won) || 0;
   const pipeline    = parseFloat(ev.total_pipeline) || 0;
   const outstanding = Math.max(0, pipeline - won);
@@ -7614,14 +7673,22 @@ function renderPortfolioEventCard(ev) {
   const isTbc       = !!ev.date_tbc || !ev.event_date;
   const looksLike   = ev.programme_key ? '' : programmeLooksLike(ev.id);
   const hay         = [ev.name, ev.location, ev.producer, series && PORT_SERIES_MAP[series] ? PORT_SERIES_MAP[series].short : ''].join(' ').toLowerCase();
+  // The day, as a block at the start of the row (date order only): "12 Fri", or TBC
+  const dm = !isTbc && String(ev.event_date).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const dayBlock = !opts.timeline ? '' : dm
+    ? `<span class="pf-row-date" aria-hidden="true"><b>${parseInt(dm[3], 10)}</b><small>${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(Date.UTC(+dm[1], +dm[2] - 1, +dm[3])).getUTCDay()]}</small></span>`
+    : `<span class="pf-row-date is-tbc" aria-hidden="true"><b>–</b><small>TBC</small></span>`;
 
   return `<div class="pec-card pf-row" data-name="${esc(hay)}" data-id="${ev.id}">
     <div class="pf-row-main">
       <div class="pf-row-id">
         <div class="pf-row-btn pf-row-static">
+          ${dayBlock}
           <span class="pf-row-txt">
             <span class="pf-row-name">${esc(ev.name)}</span>
             <span class="pf-row-meta">
+              ${opts.next ? '<span class="pf-meta-item pf-meta-next">Next up</span>' : ''}
+              ${opts.timeline ? `<span class="pf-meta-item pf-meta-team">${ev.producer ? esc(ev.producer) : 'No team yet'}</span>` : ''}
               ${renderSeriesChip(series)}
               ${ev.location ? `<span class="pf-meta-item">${PF_ICON_PIN}${esc(ev.location)}</span>` : ''}
               <span class="pf-meta-item${isTbc ? ' pf-meta-tbc' : ''}">${esc(when)}</span>

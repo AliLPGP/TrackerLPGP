@@ -9215,3 +9215,16 @@ a.btn { text-decoration: none; }
   .wp-row .wp-seg { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, 1fr); }
   .wp-search { flex-basis: 100%; }
 }
+
+/* ── Portfolio: the event list by team or in date order ── */
+.pf-list-hd .pf-view-seg { flex-shrink: 0; }
+.pf-row-date { flex: 0 0 44px; height: 44px; display: grid; place-content: center; justify-items: center; gap: 2px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); }
+.pf-row-date b { font: 600 16px/1 var(--font-sans); font-feature-settings: "tnum"; }
+.pf-row-date small { font: 500 10.5px/1 var(--font-sans); }
+.pf-row-date.is-tbc { background: var(--surface-2); color: var(--muted); border: 1px dashed var(--border-bright, var(--border)); }
+.pf-list--timeline .pf-row-btn { gap: 12px; }
+.pf-row-meta .pf-meta-team { color: var(--text); font-weight: 500; }
+.pf-row-meta .pf-meta-next { padding: 2px 7px; border-radius: 999px; background: var(--accent); color: #fff; font-weight: 600; }
+@media (max-width: 640px) {
+  .pf-list-hd .pf-view-seg { width: 100%; display: grid; grid-template-columns: 1fr 1fr; }
+}
