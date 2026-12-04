@@ -3,7 +3,7 @@
 process.env.OPS_BRIDGE_KEY = 'test-secret-key';
 const express = require('express');
 const { createBridgeRouter } = require('../bridge.js');
-const { createProgrammeRouter, leaveOutProgrammeEntry } = require('../programme-routes');
+const { createProgrammeRouter, leaveOutProgrammeEntry, applyConfirmedDates } = require('../programme-routes');
 
 // Two deals for Barings (one per event cycle), one for BlackRock, one cancelled.
 const DEAL_ROWS = [
@@ -59,6 +59,16 @@ async function q(sql, params = []) {
     return { rows: value === undefined ? [] : [{ value }] };
   }
   if (/^\s*INSERT INTO app_settings/i.test(sql)) { DB.settings[params[0]] = params[1]; return { rows: [] }; }
+  // --- confirmed dates: the listed events that came from the calendar, and the date one of them takes ---
+  if (/FROM portfolio_events WHERE programme_key IS NOT NULL/i.test(sql)) {
+    return { rows: DB.events.filter((e) => e.programme_key).map(({ id, name, event_date, date_tbc, programme_key }) => ({ id, name, event_date, date_tbc, programme_key })) };
+  }
+  if (/^\s*UPDATE portfolio_events SET event_date = \?, date_tbc = \? WHERE id = \? AND programme_key = \?/i.test(sql)) {
+    const row = DB.events.find((e) => e.id === params[2] && e.programme_key === params[3]);
+    if (!row) return { rows: [] };
+    row.event_date = params[0]; row.date_tbc = params[1];
+    return { rows: [{ id: row.id }] };
+  }
   // --- writes ---
   if (/^\s*INSERT INTO deals/i.test(sql)) {
     const [title, company, contact_name, amount, currency, stage, notes,
@@ -440,8 +450,8 @@ const server = app.listen(0, async () => {
   check('a linked row cannot be re-pointed at another event', rePoint.results[0].outcome === 'row-already-linked', JSON.stringify(rePoint.results));
   check('...and keeps its original key', DB.events.find((e) => e.id === 12).programme_key === '2027:ops-new-york');
 
-  // The list is the one set of events and dates: the calendar never measures a
-  // listed event against itself, and has no way to change one.
+  // The list is the one set of events and dates: nobody is shown a listed event
+  // measured against the calendar, and there is no button that overwrites one.
   prog = await (await fetch(pbase)).json();
   DB.events.find((e) => e.id === 12).event_date = '2027-06-02';
   DB.events.find((e) => e.id === 12).name = 'Operating Partners NYC, new name';
@@ -471,6 +481,47 @@ const server = app.listen(0, async () => {
     check('...so it is not offered as missing again', afterDelete.items.find((i) => i.key === 'sports-new-york').left_out === true && afterDelete.counts.left_out === 1);
     check('a key that is not on the calendar is ignored', await leaveOutProgrammeEntry(q, '2027:not-an-event') === false && await leaveOutProgrammeEntry(q, null) === false);
     check('the choices are stored as plain lists', JSON.stringify(JSON.parse(DB.settings.programme_2027_choices)) === JSON.stringify({ left_out: ['sports-new-york'], own_rows: [] }), DB.settings.programme_2027_choices);
+  }
+
+  console.log('\nConfirmed dates reach the list by themselves');
+  {
+    const row12 = DB.events.find((e) => e.id === 12);
+    const marks = () => JSON.parse(DB.settings.programme_2027_confirmed || '{}');
+    check('an event added through the panel has its confirmed date marked', marks().applied['ops-new-york'] === '2027-05-19|' && marks().applied['pd-berlin'] === '2027-03-18|' && marks().applied['pd-new-york'] === '2027-04-15|', JSON.stringify(marks().applied));
+    // A date somebody changes in the list afterwards stays as they set it
+    row12.event_date = '2027-06-02';
+    check('a date edited in the list afterwards is left alone', (await applyConfirmedDates(q)).length === 0 && row12.event_date === '2027-06-02');
+
+    // A list from before this existed: linked events, nothing marked, one of them on an old date
+    delete DB.settings.programme_2027_confirmed;
+    row12.event_date = '2027-05-12';
+    const pdNyBefore = JSON.stringify(DB.events.find((e) => e.id === 13));
+    const made = await applyConfirmedDates(q);
+    check('an event on an old date takes its confirmed date', made.length === 1 && made[0].key === 'ops-new-york' && made[0].id === 12 && made[0].from.date === '2027-05-12' && made[0].to.date === '2027-05-19' && row12.event_date === '2027-05-19' && row12.date_tbc === '', JSON.stringify(made));
+    check('...its name is not touched', row12.name === '3rd Annual Operating Partners New York' && made[0].name === row12.name);
+    check('an event already on its confirmed date is not changed or reported', JSON.stringify(DB.events.find((e) => e.id === 13)) === pdNyBefore);
+    check('every listed calendar event is marked, the ones not in the list are not', marks().applied['pd-new-york'] === '2027-04-15|' && marks().applied['pd-berlin'] === '2027-03-18|' && !('dt-europe' in marks().applied), JSON.stringify(marks().applied));
+    check('running it again changes nothing', (await applyConfirmedDates(q)).length === 0 && row12.event_date === '2027-05-19');
+    row12.event_date = '2027-06-02';
+    check('...and a later edit in the list stands', (await applyConfirmedDates(q)).length === 0 && row12.event_date === '2027-06-02');
+    row12.event_date = '2027-05-19';
+
+    // What changed is said once, to whoever opens the Portfolio next
+    let told = await (await fetch(pbase)).json();
+    check('the change is handed to the Portfolio page', told.date_updates.length === 1 && told.date_updates[0].key === 'ops-new-york' && told.date_updates[0].to.date === '2027-05-19', JSON.stringify(told.date_updates));
+    check('reading it puts it away', (await fetch(`${pbase}/dates-seen`, { method: 'POST' })).status === 200 && (await (await fetch(pbase)).json()).date_updates.length === 0);
+    check('...without forgetting which dates were applied', marks().applied['ops-new-york'] === '2027-05-19|' && (await applyConfirmedDates(q)).length === 0);
+
+    // The calendar only knows the month (November, day TBC): a real day in that month is kept,
+    // a day in another month gives way to the confirmed month.
+    DB.events.push({ id: 40, name: 'Retreat', event_date: '2027-11-12', location: '', notes: '', producer: '', date_tbc: '', programme_year: 2027, programme_key: '2027:ops-retreat', deal_count: 0 });
+    check('a real day is kept when the calendar only confirms the month', (await applyConfirmedDates(q)).length === 0 && DB.events.find((e) => e.id === 40).event_date === '2027-11-12' && marks().applied['ops-retreat'] === '2027-11-01|day');
+    const state = marks(); delete state.applied['ops-retreat']; DB.settings.programme_2027_confirmed = JSON.stringify(state);
+    DB.events.find((e) => e.id === 40).event_date = '2027-10-12';
+    const moved = await applyConfirmedDates(q);
+    check('a day in the wrong month gives way to the confirmed month', moved.length === 1 && moved[0].to.date === '2027-11-01' && moved[0].to.tbc === 'day' && DB.events.find((e) => e.id === 40).date_tbc === 'day', JSON.stringify(moved));
+    DB.events.splice(DB.events.findIndex((e) => e.id === 40), 1);
+    await fetch(`${pbase}/dates-seen`, { method: 'POST' });
   }
 
   console.log('\nProgramme dates as the driver returns them');

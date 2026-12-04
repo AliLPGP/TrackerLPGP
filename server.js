@@ -10,7 +10,7 @@ const Docxtemplater = require('docxtemplater');
 const { sql, initDb } = require('./database');
 const { registerWasteman } = require('./wasteman');
 const { createBridgeRouter } = require('./bridge');
-const { createProgrammeRouter, leaveOutProgrammeEntry } = require('./programme-routes');
+const { createProgrammeRouter, leaveOutProgrammeEntry, applyConfirmedDates } = require('./programme-routes');
 const { createPortalRouter } = require('./portal-routes');
 const programmeSeries = require('./programme-2027');
 
@@ -256,6 +256,8 @@ async function ensureDb() {
     // Only one concurrent init attempt at a time; reset on failure so next request can retry
     if (!dbInitPromise) {
       dbInitPromise = initDb()
+        // Events in the list take the confirmed 2027 dates before anything reads them
+        .then(() => applyConfirmedDates(q).catch(e => console.warn('Confirmed dates not applied:', e.message)))
         .then(() => { dbInitialized = true; })
         .catch(err => { dbInitPromise = null; throw err; });
     }
@@ -340,18 +342,79 @@ function safeJsonParse(v, fallback) { try { return JSON.parse(v); } catch { retu
 function requireAuth(req, res, next) {
   const token = req.cookies.token;
   if (!token) return res.status(401).json({ error: 'Not authenticated' });
-  try {
-    const decoded = jwt.verify(token, JWT_SECRET);
-    req.user = decoded; req.admin = req.user;
-    next();
-  } catch {
-    res.status(401).json({ error: 'Session expired, please log in again' });
-  }
+  let decoded;
+  try { decoded = jwt.verify(token, JWT_SECRET); }
+  catch { return res.status(401).json({ error: 'Session expired, please log in again' }); }
+  req.user = decoded; req.admin = req.user;
+  // A manager or accounts sign-in carries the pages the admin lets it open
+  if (!Object.hasOwn(ROLE_PAGE_DEFAULTS, decoded.role)) return next();
+  loadRolePages().then(
+    all => { req.user.pages = new Set(all[decoded.role]); next(); },
+    () => res.status(503).json({ error: 'Could not check what this sign-in may open. Please try again.' }));
 }
 
 function requireAdmin(req, res, next) {
   if (req.admin?.role !== 'admin') return res.status(403).json({ error: 'Access restricted to admins' });
   next();
+}
+
+// ─── WHAT EACH ROLE CAN OPEN ─────────────────────────────────────────────────
+// The admin decides which pages the manager and the accounts sign-in can open (Admin page,
+// "What each role can do"). The choice is enforced here, on every request for a page's data,
+// not only hidden in the menu. Salary, Employees, Spending, Companies and the Admin page are
+// not on offer: they stay with the admin whatever is saved.
+const ROLE_PAGES = [
+  { key: 'calendar',      label: 'Calendar',      about: 'Days off, bank holidays and reminders' },
+  { key: 'eventkit',      label: 'Event kit',     about: 'What to pack and send for each event' },
+  { key: 'hotels',        label: 'Hotels',        about: 'What each event costs, and what has been paid' },
+  { key: 'deals',         label: 'Deals',         about: 'Sponsorship deals, invoices and what has been paid' },
+  { key: 'portfolio',     label: 'Portfolio',     about: 'The events programme, and what each event has brought in' },
+  { key: 'expenses',      label: 'Expenses',      about: 'Company costs, receipts and invoices waiting to be paid' },
+  { key: 'subscriptions', label: 'Subscriptions', about: 'What the company pays for regularly', inside: 'expenses' },
+  { key: 'vat',           label: 'VAT returns',   about: 'Each quarter\u2019s VAT return, with its receipt from HMRC', inside: 'expenses' },
+];
+// What each role opens until the admin says otherwise: as the tracker has always worked
+const ROLE_PAGE_DEFAULTS = {
+  manager:  ['calendar', 'eventkit', 'hotels', 'deals', 'portfolio', 'expenses', 'subscriptions'],
+  accounts: ['calendar', 'hotels', 'deals', 'portfolio', 'expenses', 'subscriptions', 'vat'],
+};
+const ROLE_PAGES_KEY = 'role_pages';
+// A list of pages as it is kept: known pages only, in the usual order, and a tab inside
+// Expenses only together with Expenses itself
+function cleanRolePages(list) {
+  const want = new Set(Array.isArray(list) ? list.map(String) : []);
+  return ROLE_PAGES.filter(p => want.has(p.key) && (!p.inside || want.has(p.inside))).map(p => p.key);
+}
+// Read at most every few seconds: a change made on one server instance reaches the others
+// within that time, and the instance that saved it knows at once
+let rolePagesCache = { at: 0, value: null };
+const ROLE_PAGES_FRESH_MS = 10 * 1000;
+async function loadRolePages(fresh) {
+  if (!fresh && rolePagesCache.value && Math.abs(Date.now() - rolePagesCache.at) < ROLE_PAGES_FRESH_MS) return rolePagesCache.value;
+  const { rows } = await q(`SELECT value FROM app_settings WHERE key = ?`, [ROLE_PAGES_KEY]);
+  const saved = rows.length ? safeJsonParse(rows[0].value, {}) : {};
+  const value = {};
+  for (const [role, usual] of Object.entries(ROLE_PAGE_DEFAULTS)) {
+    value[role] = cleanRolePages(saved && Array.isArray(saved[role]) ? saved[role] : usual);
+  }
+  rolePagesCache = { at: Date.now(), value };
+  return value;
+}
+// May this person open one of these pages? The admin always may; a staff sign-in never
+// (the staff portal has its own routes).
+function hasPage(req, ...pages) {
+  const u = req.admin;
+  if (!u) return false;
+  if (u.role === 'admin') return true;
+  return !!u.pages && pages.some(p => u.pages.has(p));
+}
+function requirePage(...pages) {
+  return (req, res, next) => (hasPage(req, ...pages) ? next() : res.status(403).json({ error: 'Access restricted' }));
+}
+// For what the staff portal shares with the office (the calendar, event kits): staff as
+// before, the office by page
+function officePage(...pages) {
+  return (req, res, next) => ((req.admin?.role === 'employee' || hasPage(req, ...pages)) ? next() : res.status(403).json({ error: 'Access restricted' }));
 }
 
 // neon() returns rows array directly; wrap in { rows } for consistent usage throughout
@@ -786,7 +849,9 @@ async function calcExcessDeductions(empId, year, annualSalary, allowance) {
 app.use('/api/bridge', createBridgeRouter({ q, ensureDb, insertDealEvents }));
 // The confirmed programme, reconciled against existing events. Admin-only:
 // applying it renames rows that deals are allocated to.
-app.use('/api/programme', createProgrammeRouter({ q, requireAuth, requireAdminOrManager }));
+// Filling the events list from the calendar is Portfolio work: a manager needs that page
+app.use('/api/programme', createProgrammeRouter({ q, requireAuth,
+  requireAdminOrManager: (req, res, next) => requireAdminOrManager(req, res, () => requirePage('portfolio')(req, res, next)) }));
 
 // Staff portal: onboarding, payslips, bank holidays, holiday requests, probation
 app.use('/api', createPortalRouter({ q, requireAuth, requireAdmin, requireAdminOrManager, allowanceFor, notifyAdmin: sendAdminEmail, mailer }));
@@ -877,7 +942,30 @@ app.get('/api/me', requireAuth, async (req, res) => {
     try { employment_type = ((await q('SELECT employment_type FROM employees WHERE id = ?', [req.user.employee_id])).rows[0] || {}).employment_type || null; } catch {}
     return res.json({ role: 'employee', employee_id: req.user.employee_id, name: req.user.name, email: req.user.email, employment_type });
   }
-  res.json({ username: req.user.username, role: req.user.role || 'admin' });
+  const role = req.user.role || 'admin';
+  // `pages`: which of the pages on offer this sign-in can open (the menu follows it)
+  res.json({ username: req.user.username, role, pages: role === 'admin' ? ROLE_PAGES.map(p => p.key) : [...(req.user.pages || [])] });
+});
+
+// What the manager and the accounts sign-in can open: read and changed by the admin only
+const roleAccessView = roles => ({ pages: ROLE_PAGES, roles, usual: ROLE_PAGE_DEFAULTS });
+app.get('/api/role-access', requireAuth, requireAdmin, async (req, res) => {
+  try { res.json(roleAccessView(await loadRolePages(true))); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.put('/api/role-access', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const now = await loadRolePages(true);
+    const next = {};
+    // A role that is not in the request keeps what it has
+    for (const role of Object.keys(ROLE_PAGE_DEFAULTS)) next[role] = Array.isArray(req.body?.[role]) ? cleanRolePages(req.body[role]) : now[role];
+    await q(
+      `INSERT INTO app_settings (key, value) VALUES (?, ?)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+      [ROLE_PAGES_KEY, JSON.stringify(next)]);
+    rolePagesCache = { at: Date.now(), value: next };
+    res.json(roleAccessView(next));
+  } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 // PWA icons — generated as SVG served with image/png MIME for compatibility
@@ -1464,7 +1552,7 @@ app.get('/api/records/:employeeId', requireAuth, async (req, res) => {
   res.json(enriched.map(r => payFor(req, r)));
 });
 
-app.post('/api/records', requireAuth, async (req, res) => {
+app.post('/api/records', requireAuth, requirePage('calendar'), async (req, res) => {
   const { employee_id, record_date, break_minutes, phone_minutes, wasted_minutes, late_minutes, is_day_off, notes, no_deduction } = req.body;
   if (!employee_id || !record_date) return res.status(400).json({ error: 'employee_id and record_date required' });
   const dayOffVal = parseFloat(is_day_off) || 0;
@@ -1484,7 +1572,7 @@ app.post('/api/records', requireAuth, async (req, res) => {
   }
 });
 
-app.put('/api/records/:id', requireAuth, async (req, res) => {
+app.put('/api/records/:id', requireAuth, requirePage('calendar'), async (req, res) => {
   const { break_minutes, phone_minutes, wasted_minutes, late_minutes, is_day_off, notes, no_deduction } = req.body;
   const dayOffVal = parseFloat(is_day_off) || 0;
   // Only a day off can be exempt: switching a record back to a working day clears the flag.
@@ -1501,7 +1589,7 @@ app.put('/api/records/:id', requireAuth, async (req, res) => {
   res.json({ success: true });
 });
 
-app.delete('/api/records/:id', requireAuth, async (req, res) => {
+app.delete('/api/records/:id', requireAuth, requirePage('calendar'), async (req, res) => {
   await q('DELETE FROM daily_records WHERE id = ?', [req.params.id]);
   res.json({ success: true });
 });
@@ -2031,7 +2119,7 @@ app.get('/api/salary-overview', requireAuth, requireAdmin, async (req, res) => {
 
 // ─── CALENDAR ────────────────────────────────────────────────────────────────
 
-app.get('/api/calendar', requireAuth, async (req, res) => {
+app.get('/api/calendar', requireAuth, officePage('calendar'), async (req, res) => {
   const year  = parseInt(req.query.year)  || new Date().getFullYear();
   const month = parseInt(req.query.month) || (new Date().getMonth() + 1);
   const from  = `${year}-${String(month).padStart(2,'0')}-01`;
@@ -2251,7 +2339,7 @@ function expandReminders(rows, year, month) {
   return results;
 }
 
-app.get('/api/calendar-reminders/upcoming', requireAuth, async (req, res) => {
+app.get('/api/calendar-reminders/upcoming', requireAuth, officePage('calendar'), async (req, res) => {
   try {
     const days = parseInt(req.query.days) || 7;
     const today = new Date();
@@ -2286,7 +2374,7 @@ app.get('/api/calendar-reminders/upcoming', requireAuth, async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-app.get('/api/calendar-reminders', requireAuth, async (req, res) => {
+app.get('/api/calendar-reminders', requireAuth, officePage('calendar'), async (req, res) => {
   try {
     const year  = parseInt(req.query.year)  || new Date().getFullYear();
     const month = parseInt(req.query.month) || (new Date().getMonth() + 1);
@@ -2295,7 +2383,7 @@ app.get('/api/calendar-reminders', requireAuth, async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-app.post('/api/calendar-reminders', requireAuth, async (req, res) => {
+app.post('/api/calendar-reminders', requireAuth, requirePage('calendar'), async (req, res) => {
   try {
     const { title, reminder_date, recurrence, category, amount, currency, notes, visible_to_staff } = req.body;
     if (!title || !reminder_date) return res.status(400).json({ error: 'title and reminder_date required' });
@@ -2310,7 +2398,7 @@ app.post('/api/calendar-reminders', requireAuth, async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-app.delete('/api/calendar-reminders/:id', requireAuth, async (req, res) => {
+app.delete('/api/calendar-reminders/:id', requireAuth, requirePage('calendar'), async (req, res) => {
   try {
     await q('DELETE FROM calendar_reminders WHERE id = ?', [req.params.id]);
     res.json({ success: true });
@@ -2491,7 +2579,7 @@ function hotelYear(v) {
   return Number.isFinite(n) ? n : null;
 }
 
-app.get('/api/hotel-expenses', requireAuth, async (req, res) => {
+app.get('/api/hotel-expenses', requireAuth, requirePage('hotels'), async (req, res) => {
   try {
     const { rows } = await q('SELECT * FROM hotel_expenses ORDER BY sort_order, id');
     // Blob is streamed on demand via /api/hotel-expenses/:id/invoice
@@ -2500,7 +2588,7 @@ app.get('/api/hotel-expenses', requireAuth, async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-app.post('/api/hotel-expenses', requireAuth, async (req, res) => {
+app.post('/api/hotel-expenses', requireAuth, requirePage('hotels'), async (req, res) => {
   try {
     const { event_name, hotel, cost, av_amount, av_billing, paid_amount,
             currency, staff_hotel, flights, printing, status, notes, event_year } = req.body;
@@ -2515,7 +2603,7 @@ app.post('/api/hotel-expenses', requireAuth, async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-app.put('/api/hotel-expenses/:id', requireAuth, async (req, res) => {
+app.put('/api/hotel-expenses/:id', requireAuth, requirePage('hotels'), async (req, res) => {
   try {
     const { event_name, hotel, cost, av_amount, av_billing, paid_amount,
             currency, staff_hotel, flights, printing, status, notes, event_year } = req.body;
@@ -2534,7 +2622,7 @@ app.put('/api/hotel-expenses/:id', requireAuth, async (req, res) => {
 });
 
 // Upload invoice (base64) for a hotel expense
-app.post('/api/hotel-expenses/:id/invoice', requireAuth, async (req, res) => {
+app.post('/api/hotel-expenses/:id/invoice', requireAuth, requirePage('hotels'), async (req, res) => {
   try {
     const { invoice_name, invoice_data } = req.body;
     if (!invoice_name || !invoice_data) return res.status(400).json({ error: 'invoice_name and invoice_data required' });
@@ -2548,7 +2636,7 @@ app.post('/api/hotel-expenses/:id/invoice', requireAuth, async (req, res) => {
 });
 
 // Download invoice
-app.get('/api/hotel-expenses/:id/invoice', requireAuth, async (req, res) => {
+app.get('/api/hotel-expenses/:id/invoice', requireAuth, requirePage('hotels'), async (req, res) => {
   try {
     const { rows } = await q(`SELECT invoice_name, invoice_data FROM hotel_expenses WHERE id=?`, [req.params.id]);
     const r = rows[0];
@@ -2563,14 +2651,14 @@ app.get('/api/hotel-expenses/:id/invoice', requireAuth, async (req, res) => {
 });
 
 // Delete invoice
-app.delete('/api/hotel-expenses/:id/invoice', requireAuth, async (req, res) => {
+app.delete('/api/hotel-expenses/:id/invoice', requireAuth, requirePage('hotels'), async (req, res) => {
   try {
     await q(`UPDATE hotel_expenses SET invoice_name=NULL, invoice_data=NULL WHERE id=?`, [req.params.id]);
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-app.delete('/api/hotel-expenses/:id', requireAuth, async (req, res) => {
+app.delete('/api/hotel-expenses/:id', requireAuth, requirePage('hotels'), async (req, res) => {
   try {
     await q('DELETE FROM hotel_expenses WHERE id = ?', [req.params.id]);
     res.json({ ok: true });
@@ -2578,7 +2666,7 @@ app.delete('/api/hotel-expenses/:id', requireAuth, async (req, res) => {
 });
 
 // PATCH: update individual fields of a hotel expense row
-app.patch('/api/hotel-expenses/:id', requireAuth, async (req, res) => {
+app.patch('/api/hotel-expenses/:id', requireAuth, requirePage('hotels'), async (req, res) => {
   try {
     const allowed = ['event_name','hotel','cost','currency','av_amount','av_billing','paid_amount','staff_hotel','flights','printing','status','notes','invoice_name','event_year'];
     const fields = Object.keys(req.body).filter(k => allowed.includes(k));
@@ -2595,14 +2683,14 @@ app.patch('/api/hotel-expenses/:id', requireAuth, async (req, res) => {
 
 // ─── COMPANY EXPENSES ─────────────────────────────────────────────────────────
 
-app.get('/api/expenses', requireAuth, requireFinance, async (req, res) => {
+app.get('/api/expenses', requireAuth, requirePage('expenses'), async (req, res) => {
   try {
     const { rows } = await q('SELECT id, category, description, vat_status, amount, vat_amount, currency, expense_date, notes, status, due_date, receipt_name, (receipt_data IS NOT NULL) AS has_receipt, created_at FROM company_expenses ORDER BY expense_date DESC, id DESC');
     res.json(rows);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-app.post('/api/expenses', requireAuth, requireFinance, async (req, res) => {
+app.post('/api/expenses', requireAuth, requirePage('expenses'), async (req, res) => {
   try {
     const { category, description, vat_status, amount, vat_amount, currency, expense_date, notes, status, due_date, receipt_name, receipt_data } = req.body;
     if (!expense_date) return res.status(400).json({ error: 'expense_date required' });
@@ -2620,7 +2708,7 @@ app.post('/api/expenses', requireAuth, requireFinance, async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-app.put('/api/expenses/:id', requireAuth, requireFinance, async (req, res) => {
+app.put('/api/expenses/:id', requireAuth, requirePage('expenses'), async (req, res) => {
   try {
     const { category, description, vat_status, amount, vat_amount, currency, expense_date, notes, status, due_date } = req.body;
     const isVat = vat_status === 'vat';
@@ -2639,7 +2727,7 @@ app.put('/api/expenses/:id', requireAuth, requireFinance, async (req, res) => {
 
 // Mark a pending invoice as paid — stamps the payment date so it is
 // allocated to the right month/quarter alongside regular expenses
-app.patch('/api/expenses/:id/paid', requireAuth, requireFinance, async (req, res) => {
+app.patch('/api/expenses/:id/paid', requireAuth, requirePage('expenses'), async (req, res) => {
   try {
     const paidDate = req.body?.paid_date || new Date().toISOString().slice(0, 10);
     const { rows } = await q(
@@ -2652,7 +2740,7 @@ app.patch('/api/expenses/:id/paid', requireAuth, requireFinance, async (req, res
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-app.delete('/api/expenses/:id', requireAuth, requireFinance, async (req, res) => {
+app.delete('/api/expenses/:id', requireAuth, requirePage('expenses'), async (req, res) => {
   try {
     await q('DELETE FROM company_expenses WHERE id = ?', [req.params.id]);
     res.json({ ok: true });
@@ -2660,7 +2748,7 @@ app.delete('/api/expenses/:id', requireAuth, requireFinance, async (req, res) =>
 });
 
 // Upload receipt (base64) for an expense
-app.post('/api/expenses/:id/receipt', requireAuth, requireFinance, async (req, res) => {
+app.post('/api/expenses/:id/receipt', requireAuth, requirePage('expenses'), async (req, res) => {
   try {
     const { receipt_name, receipt_data } = req.body;
     if (!receipt_name || !receipt_data) return res.status(400).json({ error: 'receipt_name and receipt_data required' });
@@ -2674,7 +2762,7 @@ app.post('/api/expenses/:id/receipt', requireAuth, requireFinance, async (req, r
 });
 
 // Download/view receipt
-app.get('/api/expenses/:id/receipt', requireAuth, requireFinance, async (req, res) => {
+app.get('/api/expenses/:id/receipt', requireAuth, requirePage('expenses'), async (req, res) => {
   try {
     const { rows } = await q(`SELECT receipt_name, receipt_data FROM company_expenses WHERE id=?`, [req.params.id]);
     const r = rows[0];
@@ -2688,7 +2776,7 @@ app.get('/api/expenses/:id/receipt', requireAuth, requireFinance, async (req, re
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-app.delete('/api/expenses/:id/receipt', requireAuth, requireFinance, async (req, res) => {
+app.delete('/api/expenses/:id/receipt', requireAuth, requirePage('expenses'), async (req, res) => {
   try {
     await q(`UPDATE company_expenses SET receipt_name=NULL, receipt_data=NULL WHERE id=?`, [req.params.id]);
     res.json({ ok: true });
@@ -2702,13 +2790,6 @@ function requireAdminOrManager(req, res, next) {
   next();
 }
 
-// The money side of the business (deals, invoices, expenses, subscriptions): admins,
-// managers and the accounts login. Never salaries, which stay admin-only.
-function requireFinance(req, res, next) {
-  const r = req.admin?.role;
-  if (r !== 'admin' && r !== 'manager' && r !== 'accounts') return res.status(403).json({ error: 'Access restricted' });
-  next();
-}
 
 // ─── COMPANIES (admin) ────────────────────────────────────────────────────────
 // The owner's companies and when each one's confirmation statement and accounts are due
@@ -2866,11 +2947,6 @@ app.delete('/api/companies/:id', requireAuth, requireAdmin, async (req, res) => 
 const { readVatReturn } = require('./vat-read');
 const VAT_FILE_MAX_BYTES = 3 * 1024 * 1024;
 const VAT_COLS = `id, period_end::TEXT AS period_end, business_name, vat_number, boxes, to_char(submitted_at, 'YYYY-MM-DD HH24:MI:SS') AS submitted_at, receipt_id, filed_by, notes, file_name, file_size, uploaded_by, deadline_mark_id, created_at`;
-function requireVat(req, res, next) {
-  const r = req.admin?.role;
-  if (r !== 'admin' && r !== 'accounts') return res.status(403).json({ error: 'Access restricted' });
-  next();
-}
 // PDF, PNG or JPEG, told from the file itself
 const vatFileType = buf => (buf.subarray(0, 5).toString('latin1') === '%PDF-' ? 'application/pdf'
   : buf.subarray(0, 4).toString('latin1') === '\x89PNG' ? 'image/png'
@@ -2915,12 +2991,12 @@ async function vatTick(ret) {
 }
 const vatUntick = ret => (ret.deadline_mark_id ? q('DELETE FROM company_deadlines_done WHERE id = ?', [ret.deadline_mark_id]) : null);
 
-app.get('/api/vat-returns', requireAuth, requireVat, async (req, res) => {
+app.get('/api/vat-returns', requireAuth, requirePage('vat'), async (req, res) => {
   const { rows } = await q(`SELECT ${VAT_COLS} FROM vat_returns ORDER BY period_end DESC, business_name, id DESC`);
   res.json(rows.map(vatOut));
 });
 
-app.post('/api/vat-returns', requireAuth, requireVat, async (req, res) => {
+app.post('/api/vat-returns', requireAuth, requirePage('vat'), async (req, res) => {
   try {
     const b = req.body || {};
     const data = String(b.file_data || '').replace(/^data:[^,]*,/, '');
@@ -2961,7 +3037,7 @@ app.post('/api/vat-returns', requireAuth, requireVat, async (req, res) => {
 });
 
 // Put a return under another quarter (when the receipt was read wrongly), or change its note
-app.put('/api/vat-returns/:id', requireAuth, requireVat, async (req, res) => {
+app.put('/api/vat-returns/:id', requireAuth, requirePage('vat'), async (req, res) => {
   const id = parseInt(req.params.id) || 0;
   const { rows: was } = await q(`SELECT ${VAT_COLS} FROM vat_returns WHERE id = ?`, [id]);
   if (!was[0]) return res.status(404).json({ error: 'Not found' });
@@ -2977,7 +3053,7 @@ app.put('/api/vat-returns/:id', requireAuth, requireVat, async (req, res) => {
   res.json(vatOut(rows[0]));
 });
 
-app.get('/api/vat-returns/:id/file', requireAuth, requireVat, async (req, res) => {
+app.get('/api/vat-returns/:id/file', requireAuth, requirePage('vat'), async (req, res) => {
   const { rows } = await q('SELECT file_name, file_data FROM vat_returns WHERE id = ?', [parseInt(req.params.id) || 0]);
   if (!rows[0]) return res.status(404).json({ error: 'Not found' });
   const buf = Buffer.from(rows[0].file_data, 'base64');
@@ -2987,7 +3063,7 @@ app.get('/api/vat-returns/:id/file', requireAuth, requireVat, async (req, res) =
   res.send(buf);
 });
 
-app.delete('/api/vat-returns/:id', requireAuth, requireVat, async (req, res) => {
+app.delete('/api/vat-returns/:id', requireAuth, requirePage('vat'), async (req, res) => {
   const { rows } = await q('DELETE FROM vat_returns WHERE id = ? RETURNING id, deadline_mark_id', [parseInt(req.params.id) || 0]);
   if (!rows[0]) return res.status(404).json({ error: 'Not found' });
   await vatUntick(rows[0]);
@@ -3025,13 +3101,13 @@ app.delete('/api/spending-items/:id', requireAuth, requireAdmin, async (req, res
   res.json({ ok: true });
 });
 
-app.get('/api/subscriptions', requireAuth, requireFinance, async (req, res) => {
+app.get('/api/subscriptions', requireAuth, requirePage('subscriptions'), async (req, res) => {
   try {
     const { rows } = await q('SELECT * FROM subscriptions ORDER BY created_at DESC');
     res.json(rows);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
-app.post('/api/subscriptions', requireAuth, requireFinance, async (req, res) => {
+app.post('/api/subscriptions', requireAuth, requirePage('subscriptions'), async (req, res) => {
   try {
     const { name, vendor, amount, currency, billing_cycle, renewal_date, notes, quantity } = req.body;
     const { rows } = await q(
@@ -3042,7 +3118,7 @@ app.post('/api/subscriptions', requireAuth, requireFinance, async (req, res) => 
     res.json(rows[0]);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
-app.put('/api/subscriptions/:id', requireAuth, requireFinance, async (req, res) => {
+app.put('/api/subscriptions/:id', requireAuth, requirePage('subscriptions'), async (req, res) => {
   try {
     const { name, vendor, amount, currency, billing_cycle, renewal_date, notes, active, quantity } = req.body;
     const { rows } = await q(
@@ -3054,7 +3130,7 @@ app.put('/api/subscriptions/:id', requireAuth, requireFinance, async (req, res) 
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 // Toggle active/inactive without touching the rest of the row; records when it was deactivated
-app.patch('/api/subscriptions/:id/active', requireAuth, requireFinance, async (req, res) => {
+app.patch('/api/subscriptions/:id/active', requireAuth, requirePage('subscriptions'), async (req, res) => {
   try {
     const active = req.body.active !== false;
     const { rows } = await q(
@@ -3068,7 +3144,7 @@ app.patch('/api/subscriptions/:id/active', requireAuth, requireFinance, async (r
     res.json(rows[0]);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
-app.delete('/api/subscriptions/:id', requireAuth, requireFinance, async (req, res) => {
+app.delete('/api/subscriptions/:id', requireAuth, requirePage('subscriptions'), async (req, res) => {
   try { await q('DELETE FROM subscriptions WHERE id=?', [req.params.id]); res.json({ ok: true }); }
   catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -3094,11 +3170,18 @@ async function portfolioEventsWithTotals() {
   return rows;
 }
 app.get('/api/portfolio-events', requireAuth, async (req, res) => {
-  try { res.json(await portfolioEventsWithTotals()); }
-  catch (e) { res.status(500).json({ error: e.message }); }
+  try {
+    const rows = await portfolioEventsWithTotals();
+    // The money on each event belongs to the Portfolio page. An office sign-in without that
+    // page still gets the events themselves (other pages list them), with the figures left out.
+    const office = req.admin.role === 'manager' || req.admin.role === 'accounts';
+    res.json(office && !hasPage(req, 'portfolio')
+      ? rows.map(({ total_won, total_pipeline, deal_count, companies, revenue_target, ...event }) => event)
+      : rows);
+  } catch (e) { res.status(500).json({ error: e.message }); }
 });
 // GET /api/portfolio-events/:id/deals — deals linked to an event with paid status
-app.get('/api/portfolio-events/:id/deals', requireAuth, requireFinance, async (req, res) => {
+app.get('/api/portfolio-events/:id/deals', requireAuth, requirePage('portfolio', 'deals'), async (req, res) => {
   try {
     const { rows } = await q(`
       SELECT d.id, COALESCE(NULLIF(d.company,''),d.title) AS company,
@@ -3135,7 +3218,7 @@ function portfolioEventFields(body) {
     programme_year: Number.isFinite(year) ? year : (Number.isFinite(yearFallback) ? yearFallback : null),
   };
 }
-app.post('/api/portfolio-events', requireAuth, requireAdminOrManager, async (req, res) => {
+app.post('/api/portfolio-events', requireAuth, requireAdminOrManager, requirePage('portfolio'), async (req, res) => {
   try {
     const f = portfolioEventFields(req.body);
     const { rows } = await q(
@@ -3146,7 +3229,7 @@ app.post('/api/portfolio-events', requireAuth, requireAdminOrManager, async (req
     res.json(rows[0]);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
-app.put('/api/portfolio-events/:id', requireAuth, requireAdminOrManager, async (req, res) => {
+app.put('/api/portfolio-events/:id', requireAuth, requireAdminOrManager, requirePage('portfolio'), async (req, res) => {
   try {
     const f = portfolioEventFields(req.body);
     const { rows } = await q(
@@ -3161,7 +3244,7 @@ app.put('/api/portfolio-events/:id', requireAuth, requireAdminOrManager, async (
 });
 // Move an event to a producer team (or take it out of one). Only the team changes.
 // An event's sponsorship target in GBP (empty clears it)
-app.patch('/api/portfolio-events/:id/target', requireAuth, requireAdminOrManager, async (req, res) => {
+app.patch('/api/portfolio-events/:id/target', requireAuth, requireAdminOrManager, requirePage('portfolio'), async (req, res) => {
   const raw = String(req.body.target ?? '').replace(/[£,\s]/g, '');
   const parsed = Math.round(parseFloat(raw) * 100) / 100;
   const target = raw === '' || parsed === 0 ? null : parsed; // 0 or empty removes it
@@ -3171,7 +3254,7 @@ app.patch('/api/portfolio-events/:id/target', requireAuth, requireAdminOrManager
   res.json({ ok: true, target });
 });
 
-app.patch('/api/portfolio-events/:id/producer', requireAuth, requireAdminOrManager, async (req, res) => {
+app.patch('/api/portfolio-events/:id/producer', requireAuth, requireAdminOrManager, requirePage('portfolio'), async (req, res) => {
   try {
     const producer = String(req.body.producer || '').trim().replace(/\s+/g, ' ').slice(0, 60);
     const { rows } = await q('UPDATE portfolio_events SET producer=? WHERE id=? RETURNING id, producer', [producer, req.params.id]);
@@ -3179,7 +3262,7 @@ app.patch('/api/portfolio-events/:id/producer', requireAuth, requireAdminOrManag
     res.json(rows[0]);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
-app.delete('/api/portfolio-events/:id', requireAuth, requireAdminOrManager, async (req, res) => {
+app.delete('/api/portfolio-events/:id', requireAuth, requireAdminOrManager, requirePage('portfolio'), async (req, res) => {
   try {
     const { rows } = await q('DELETE FROM portfolio_events WHERE id=? RETURNING programme_key', [req.params.id]);
     // An event that came from the 2027 calendar and is deleted on purpose is not offered again as missing
@@ -3203,7 +3286,7 @@ const PRODUCER_TEAM_SELECT = `
   FROM producer_teams t
   ${PRODUCER_TEAM_ROLES.map(r => `LEFT JOIN employees e_${r} ON e_${r}.id = t.${r}_id`).join('\n  ')}`;
 
-app.get('/api/producer-teams', requireAuth, requireFinance, async (_req, res) => {
+app.get('/api/producer-teams', requireAuth, requirePage('portfolio'), async (_req, res) => {
   try {
     const { rows } = await q(`${PRODUCER_TEAM_SELECT} ORDER BY t.name`);
     res.json(rows);
@@ -3211,7 +3294,7 @@ app.get('/api/producer-teams', requireAuth, requireFinance, async (_req, res) =>
 });
 
 // Body: { old_name?, name, <role>_id | <role> (typed name) }.
-app.put('/api/producer-teams', requireAuth, requireAdminOrManager, async (req, res) => {
+app.put('/api/producer-teams', requireAuth, requireAdminOrManager, requirePage('portfolio'), async (req, res) => {
   try {
     const name = String(req.body.name || '').trim().replace(/\s+/g, ' ').slice(0, 60);
     const key = producerKey(name);
@@ -3262,7 +3345,7 @@ app.put('/api/producer-teams', requireAuth, requireAdminOrManager, async (req, r
 });
 
 // Remove a team that has no events (a typo, or one that was never used).
-app.delete('/api/producer-teams/:key', requireAuth, requireAdminOrManager, async (req, res) => {
+app.delete('/api/producer-teams/:key', requireAuth, requireAdminOrManager, requirePage('portfolio'), async (req, res) => {
   try {
     const key = producerKey(decodeURIComponent(req.params.key));
     const { rows: used } = await q('SELECT 1 FROM portfolio_events WHERE UPPER(TRIM(producer))=? LIMIT 1', [key]);
@@ -3288,7 +3371,7 @@ app.get('/api/employees/:id/producer-teams', requireAuth, requireAdminOrManager,
 });
 
 // ─── DEALS ────────────────────────────────────────────────────────────────────
-app.get('/api/deals', requireAuth, requireFinance, async (req, res) => {
+app.get('/api/deals', requireAuth, requirePage('deals'), async (req, res) => {
   try {
     const { rows: deals } = await q(`
       SELECT d.*, se.name AS sales_name,
@@ -3306,7 +3389,7 @@ app.get('/api/deals', requireAuth, requireFinance, async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 // GET /api/deals/revenue-by-event — per-event revenue & payment breakdown
-app.get('/api/deals/revenue-by-event', requireAuth, requireFinance, async (req, res) => {
+app.get('/api/deals/revenue-by-event', requireAuth, requirePage('deals', 'portfolio'), async (req, res) => {
   try {
     const { rows } = await q(`
       SELECT
@@ -3353,7 +3436,7 @@ app.get('/api/employee/portfolio', requireAuth, async (req, res) => {
 });
 
 // GET /api/deals/last-invoice — return last invoice number used (must be before /:id routes)
-app.get('/api/deals/last-invoice', requireAuth, requireFinance, async (req, res) => {
+app.get('/api/deals/last-invoice', requireAuth, requirePage('deals'), async (req, res) => {
   try {
     const { rows } = await q(`SELECT id, invoice_number FROM deals WHERE invoice_number IS NOT NULL AND invoice_number != '' ORDER BY created_at DESC LIMIT 20`);
     let maxNum = 0; let lastRow = null;
@@ -3421,7 +3504,7 @@ async function setDealSalesPerson(dealId, empId) {
   await q('UPDATE deals SET sales_employee_id=(SELECT id FROM employees WHERE id=?) WHERE id=?', [id, dealId]);
 }
 
-app.post('/api/deals', requireAuth, requireFinance, async (req, res) => {
+app.post('/api/deals', requireAuth, requirePage('deals'), async (req, res) => {
   try {
     const { title, company, contact_name, amount, currency, stage, event_ids, event_packages, notes,
             invoice1_name, invoice1_data, invoice2_name, invoice2_data,
@@ -3455,7 +3538,7 @@ app.post('/api/deals', requireAuth, requireFinance, async (req, res) => {
     res.json(deal);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
-app.put('/api/deals/:id', requireAuth, requireFinance, async (req, res) => {
+app.put('/api/deals/:id', requireAuth, requirePage('deals'), async (req, res) => {
   try {
     const { title, company, contact_name, amount, currency, stage, event_ids, event_packages, notes,
             invoice1_name, invoice1_data, invoice2_name, invoice2_data,
@@ -3492,7 +3575,7 @@ app.put('/api/deals/:id', requireAuth, requireFinance, async (req, res) => {
     res.json(rows[0]);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
-app.patch('/api/deals/:id/stage', requireAuth, requireFinance, async (req, res) => {
+app.patch('/api/deals/:id/stage', requireAuth, requirePage('deals'), async (req, res) => {
   try {
     const { stage } = req.body;
     const { rows } = await q('UPDATE deals SET stage=? WHERE id=? RETURNING *', [stage, req.params.id]);
@@ -3500,7 +3583,7 @@ app.patch('/api/deals/:id/stage', requireAuth, requireFinance, async (req, res) 
     res.json(rows[0]);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
-app.delete('/api/deals/bulk', requireAuth, requireFinance, async (req, res) => {
+app.delete('/api/deals/bulk', requireAuth, requirePage('deals'), async (req, res) => {
   try {
     const { ids } = req.body;
     if (!Array.isArray(ids) || !ids.length) return res.status(400).json({ error: 'ids required' });
@@ -3535,11 +3618,11 @@ async function dealsFiledAgainstTheirEvents() {
     events_year: Number(r.y_min), n_events: Number(r.n_events),
   }));
 }
-app.get('/api/deals/refile-by-events', requireAuth, requireFinance, async (_req, res) => {
+app.get('/api/deals/refile-by-events', requireAuth, requirePage('deals'), async (_req, res) => {
   try { res.json({ deals: await dealsFiledAgainstTheirEvents() }); }
   catch (e) { res.status(500).json({ error: e.message }); }
 });
-app.post('/api/deals/refile-by-events', requireAuth, requireFinance, async (req, res) => {
+app.post('/api/deals/refile-by-events', requireAuth, requirePage('deals'), async (req, res) => {
   try {
     const pending = await dealsFiledAgainstTheirEvents();
     const only = Array.isArray(req.body && req.body.ids) ? new Set(req.body.ids.map(Number)) : null;
@@ -3548,7 +3631,7 @@ app.post('/api/deals/refile-by-events', requireAuth, requireFinance, async (req,
     res.json({ ok: true, refiled: todo.map((d) => ({ id: d.id, company: d.company, from: d.fiscal_year, to: d.events_year })) });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
-app.patch('/api/deals/bulk-year', requireAuth, requireFinance, async (req, res) => {
+app.patch('/api/deals/bulk-year', requireAuth, requirePage('deals'), async (req, res) => {
   try {
     const { ids, fiscal_year } = req.body;
     if (!Array.isArray(ids) || !ids.length) return res.status(400).json({ error: 'ids required' });
@@ -3559,11 +3642,11 @@ app.patch('/api/deals/bulk-year', requireAuth, requireFinance, async (req, res) 
     res.json({ ok: true, updated: safe.length });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
-app.delete('/api/deals/:id', requireAuth, requireFinance, async (req, res) => {
+app.delete('/api/deals/:id', requireAuth, requirePage('deals'), async (req, res) => {
   try { await q('DELETE FROM deals WHERE id=?', [req.params.id]); res.json({ ok: true }); }
   catch (e) { res.status(500).json({ error: e.message }); }
 });
-app.get('/api/deals/:id/invoice/:n', requireAuth, requireFinance, async (req, res) => {
+app.get('/api/deals/:id/invoice/:n', requireAuth, requirePage('deals'), async (req, res) => {
   try {
     const n = req.params.n === '2' ? 2 : 1;
     const { rows } = await q(`SELECT invoice${n}_name AS name, invoice${n}_data AS data FROM deals WHERE id=?`, [req.params.id]);
@@ -3578,7 +3661,7 @@ app.get('/api/deals/:id/invoice/:n', requireAuth, requireFinance, async (req, re
 });
 
 // POST /api/deals/:id/invoice/:n — upload invoice file (base64)
-app.post('/api/deals/:id/invoice/:n', requireAuth, requireFinance, async (req, res) => {
+app.post('/api/deals/:id/invoice/:n', requireAuth, requirePage('deals'), async (req, res) => {
   try {
     const n = req.params.n === '2' ? 2 : 1;
     const { invoice_name, invoice_data } = req.body;
@@ -3593,7 +3676,7 @@ app.post('/api/deals/:id/invoice/:n', requireAuth, requireFinance, async (req, r
 });
 
 // DELETE /api/deals/:id/invoice/:n — remove invoice file
-app.delete('/api/deals/:id/invoice/:n', requireAuth, requireFinance, async (req, res) => {
+app.delete('/api/deals/:id/invoice/:n', requireAuth, requirePage('deals'), async (req, res) => {
   try {
     const n = req.params.n === '2' ? 2 : 1;
     await q(`UPDATE deals SET invoice${n}_name=NULL, invoice${n}_data=NULL WHERE id=?`, [req.params.id]);
@@ -3602,7 +3685,7 @@ app.delete('/api/deals/:id/invoice/:n', requireAuth, requireFinance, async (req,
 });
 
 // PATCH /api/deals/:id/row-status — set row color status
-app.patch('/api/deals/:id/row-status', requireAuth, requireFinance, async (req, res) => {
+app.patch('/api/deals/:id/row-status', requireAuth, requirePage('deals'), async (req, res) => {
   try {
     const { row_status } = req.body;
     const valid = ['none','paid','flagged','issue','urgent'];
@@ -3614,7 +3697,7 @@ app.patch('/api/deals/:id/row-status', requireAuth, requireFinance, async (req, 
 });
 
 // PATCH /api/deals/:id/field — inline cell edit (single field update)
-app.patch('/api/deals/:id/field', requireAuth, requireFinance, async (req, res) => {
+app.patch('/api/deals/:id/field', requireAuth, requirePage('deals'), async (req, res) => {
   const ALLOWED = ['title','company','initials','stage','amount','currency','paid_inc_vat',
     'tax_vat','invoice_number','invoice_date','paid_date','bank','deal_month','fiscal_year',
     'invoice_agreement_sent','signature_received','notes','cancelled_reason','is_flagged'];
@@ -3635,7 +3718,7 @@ app.patch('/api/deals/:id/field', requireAuth, requireFinance, async (req, res) 
 });
 
 // PATCH /api/deals/:id/cancel — mark deal as cancelled with optional reason
-app.patch('/api/deals/:id/cancel', requireAuth, requireFinance, async (req, res) => {
+app.patch('/api/deals/:id/cancel', requireAuth, requirePage('deals'), async (req, res) => {
   try {
     const { reason = '' } = req.body;
     const { rows } = await q(
@@ -3648,7 +3731,7 @@ app.patch('/api/deals/:id/cancel', requireAuth, requireFinance, async (req, res)
 });
 
 // PATCH /api/deals/:id/uncancel — restore a cancelled deal
-app.patch('/api/deals/:id/uncancel', requireAuth, requireFinance, async (req, res) => {
+app.patch('/api/deals/:id/uncancel', requireAuth, requirePage('deals'), async (req, res) => {
   try {
     const { rows } = await q(
       `UPDATE deals SET stage_cancelled=false, cancelled_reason='', stage='Prospect' WHERE id=? RETURNING id`,
@@ -3666,7 +3749,7 @@ app.patch('/api/deals/:id/uncancel', requireAuth, requireFinance, async (req, re
 // invoiced it; after that it is the office's record.
 
 // Office: portal deals nobody in the office has looked at yet.
-app.get('/api/deals/portal-new', requireAuth, requireFinance, async (_req, res) => {
+app.get('/api/deals/portal-new', requireAuth, requirePage('deals'), async (_req, res) => {
   try {
     const { rows } = await q(`
       SELECT d.id, COALESCE(NULLIF(d.company,''), d.title) AS company, d.amount, d.currency, d.created_at,
@@ -3676,7 +3759,7 @@ app.get('/api/deals/portal-new', requireAuth, requireFinance, async (_req, res) 
     res.json(rows);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
-app.patch('/api/deals/:id/seen', requireAuth, requireFinance, async (req, res) => {
+app.patch('/api/deals/:id/seen', requireAuth, requirePage('deals'), async (req, res) => {
   try {
     await q('UPDATE deals SET office_seen=TRUE WHERE id=?', [req.params.id]);
     res.json({ ok: true });
@@ -4217,7 +4300,7 @@ function markInvoicePaid(zip, paidDate, method) {
   zip.file(file, xml);
 }
 
-app.post('/api/generate-invoice', requireAuth, requireFinance, async (req, res) => {
+app.post('/api/generate-invoice', requireAuth, requirePage('deals'), async (req, res) => {
   try {
     const templatePath = path.join(__dirname, 'public', 'invoice_template.docx');
     if (!fs.existsSync(templatePath)) return res.status(404).json({ error: 'Invoice template not found' });
@@ -4311,7 +4394,8 @@ function ekStaffCanSee(kit, user) {
   const email = String(user.email || '').trim().toLowerCase();
   return !!email && (kit.access_emails || []).some(e => String(e).trim().toLowerCase() === email);
 }
-const ekIsOffice = user => user.role === 'admin' || user.role === 'manager';
+// The office: the admin, and a manager or accounts sign-in the admin has given the Event kit page
+const ekIsOffice = user => user.role === 'admin' || ((user.role === 'manager' || user.role === 'accounts') && !!user.pages && user.pages.has('eventkit'));
 const ekIsTeam = (kit, user) => user.role === 'employee' && EK_ACCESS.some(r => kit[`${r}_id`] && kit[`${r}_id`] === user.employee_id);
 
 async function ekLoad(eventId) {
@@ -4366,7 +4450,7 @@ app.get('/api/event-kits/:eventId/file/:type', requireAuth, async (req, res) => 
 });
 
 // The event team and anyone else (by email) who should see the kit.
-app.patch('/api/event-kits/:eventId/team', requireAuth, requireAdminOrManager, async (req, res) => {
+app.patch('/api/event-kits/:eventId/team', requireAuth, requirePage('eventkit'), async (req, res) => {
   try {
     const eventId = parseInt(req.params.eventId, 10);
     if (!(await ekEnsure(eventId, req.admin.id))) return res.status(404).json({ error: 'No such event' });
@@ -4391,7 +4475,7 @@ app.patch('/api/event-kits/:eventId/team', requireAuth, requireAdminOrManager, a
 // One material's draft: a link, a file, both, or cleared. A new draft goes
 // back to the team for approval and drops any final version made from the
 // old one.
-app.put('/api/event-kits/:eventId/items/:type', requireAuth, requireAdminOrManager, async (req, res) => {
+app.put('/api/event-kits/:eventId/items/:type', requireAuth, requirePage('eventkit'), async (req, res) => {
   try {
     const type = req.params.type;
     if (!EK_MATERIALS.includes(type)) return res.status(400).json({ error: 'Unknown material' });
@@ -4420,7 +4504,7 @@ app.put('/api/event-kits/:eventId/items/:type', requireAuth, requireAdminOrManag
 
 // One material's final version, uploaded by the office once the draft is
 // approved: a link, a file, both, or cleared.
-app.put('/api/event-kits/:eventId/items/:type/final', requireAuth, requireAdminOrManager, async (req, res) => {
+app.put('/api/event-kits/:eventId/items/:type/final', requireAuth, requirePage('eventkit'), async (req, res) => {
   try {
     const type = req.params.type;
     if (!EK_MATERIALS.includes(type)) return res.status(400).json({ error: 'Unknown material' });
@@ -4510,7 +4594,7 @@ app.put('/api/agenda-notifications/:id/read', requireAuth, requireAdminOrManager
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-app.delete('/api/event-kits/:eventId', requireAuth, requireAdminOrManager, async (req, res) => {
+app.delete('/api/event-kits/:eventId', requireAuth, requirePage('eventkit'), async (req, res) => {
   try {
     await q('DELETE FROM event_kits WHERE event_id=?', [req.params.eventId]);
     res.json({ ok: true });
