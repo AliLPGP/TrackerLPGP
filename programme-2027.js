@@ -217,13 +217,17 @@ function suggestionScore(canon, row) {
  * under its shorthand name ("OPS Miami" beside "2nd Annual Operating Partners
  * Miami", once the latter was created rather than renamed). That row comes
  * back as the event's `duplicate`, for a person to merge in or dismiss.
+ *
+ * `ownRows` holds the ids of rows a person has said are events of their
+ * own ("no, a different event"); they are never offered as a match again.
  */
-function reconcile(existingRows) {
+function reconcile(existingRows, ownRows = new Set()) {
   const SUGGEST_FLOOR = 4;
   const byKey = new Map();
   for (const r of existingRows) if (r.programme_key) byKey.set(r.programme_key, r);
 
-  const candidates = existingRows.filter((r) => !r.programme_key && rowYear(r) === PROGRAMME_YEAR);
+  // A row a person has called an event of its own is never offered as anything else
+  const candidates = existingRows.filter((r) => !r.programme_key && rowYear(r) === PROGRAMME_YEAR && !ownRows.has(Number(r.id)));
 
   // Every (event, row) pair above the floor, best first, then take each pair
   // only if neither side is spoken for. This way "PD NYC" goes to the Private

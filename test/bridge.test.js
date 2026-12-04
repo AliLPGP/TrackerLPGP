@@ -3,7 +3,7 @@
 process.env.OPS_BRIDGE_KEY = 'test-secret-key';
 const express = require('express');
 const { createBridgeRouter } = require('../bridge.js');
-const { createProgrammeRouter } = require('../programme-routes');
+const { createProgrammeRouter, leaveOutProgrammeEntry } = require('../programme-routes');
 
 // Two deals for Barings (one per event cycle), one for BlackRock, one cancelled.
 const DEAL_ROWS = [
@@ -49,10 +49,16 @@ const DB = { deals: [...DEAL_ROWS], allocations: [], nextId: 5, events: [
   { id: 11, name: 'CFO Miami',     event_date: '2026-09-02', location: 'Four Seasons', notes: '', producer: '', date_tbc: '', programme_year: null, programme_key: null, deal_count: 1 },
   { id: 12, name: 'Ops NYC',       event_date: '2027-01-20', location: '', notes: '', producer: '', date_tbc: '', programme_year: null, programme_key: null, deal_count: 1 },
   { id: 13, name: 'PD NYC (Womens)', event_date: '2027-04-15', location: '', notes: 'womens', producer: '', date_tbc: '', programme_year: null, programme_key: null, deal_count: 0 },
-], nextEventId: 14 };
+], nextEventId: 14, settings: {} };
 const EVENT_IDS = [10, 11, 12];
 
 async function q(sql, params = []) {
+  // --- app_settings: where the calendar panel remembers what a person chose ---
+  if (/FROM app_settings WHERE key = \?/i.test(sql)) {
+    const value = DB.settings[params[0]];
+    return { rows: value === undefined ? [] : [{ value }] };
+  }
+  if (/^\s*INSERT INTO app_settings/i.test(sql)) { DB.settings[params[0]] = params[1]; return { rows: [] }; }
   // --- writes ---
   if (/^\s*INSERT INTO deals/i.test(sql)) {
     const [title, company, contact_name, amount, currency, stage, notes,
@@ -415,7 +421,7 @@ const server = app.listen(0, async () => {
   const pdNyRow = DB.events.find((e) => e.id === 13);
   check('rename keeps a real day the list only calls TBC', keepDay.results[0].outcome === 'renamed' && pdNyRow.event_date === '2027-04-15' && pdNyRow.date_tbc === '', JSON.stringify(pdNyRow));
   check('...and still takes the confirmed name and team', pdNyRow.name === '13th Annual Private Debt New York' && pdNyRow.producer === 'Arj & Leena');
-  check('skip does nothing', applied.results.find((r) => r.key === 'sports-new-york').outcome === 'skipped');
+  check('skip changes no event', applied.results.find((r) => r.key === 'sports-new-york').outcome === 'skipped' && !DB.events.some((e) => e.programme_key === '2027:sports-new-york'));
 
   const again = await (await fetch(`${pbase}/apply`, { method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ decisions: [{ key: 'ops-new-york', action: 'rename', row_id: 12 }, { key: 'pd-berlin', action: 'create' }] }) })).json();
@@ -434,16 +440,38 @@ const server = app.listen(0, async () => {
   check('a linked row cannot be re-pointed at another event', rePoint.results[0].outcome === 'row-already-linked', JSON.stringify(rePoint.results));
   check('...and keeps its original key', DB.events.find((e) => e.id === 12).programme_key === '2027:ops-new-york');
 
-  // Undo: unlink clears the key and nothing else.
-  const rowBefore = { ...DB.events.find((e) => e.id === 12) };
-  const unlinked = await (await fetch(`${pbase}/unlink`, { method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ row_id: 12 }) })).json();
-  const rowAfter = DB.events.find((e) => e.id === 12);
-  check('unlink succeeds', unlinked.ok === true, JSON.stringify(unlinked));
-  check('unlink clears only the key', rowAfter.programme_key == null && rowAfter.name === rowBefore.name && rowAfter.event_date === rowBefore.event_date && rowAfter.deal_count === rowBefore.deal_count);
+  // The list is the one set of events and dates: the calendar never measures a
+  // listed event against itself, and has no way to change one.
   prog = await (await fetch(pbase)).json();
-  check('an unlinked row becomes a suggestion again', prog.items.find((i) => i.key === 'ops-new-york').suggestion?.id === 12);
-  check('unlinking an unlinked row is a 404', (await fetch(`${pbase}/unlink`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ row_id: 11 }) })).status === 404);
+  DB.events.find((e) => e.id === 12).event_date = '2027-06-02';
+  DB.events.find((e) => e.id === 12).name = 'Operating Partners NYC, new name';
+  const afterEdit = await (await fetch(pbase)).json();
+  const edited = afterEdit.items.find((i) => i.key === 'ops-new-york');
+  check('an event edited in the list stays linked, with nothing pending', edited.status === 'linked' && !('out_of_date' in edited) && !('out_of_date' in afterEdit.counts), JSON.stringify(Object.keys(edited)));
+  check('the calendar cannot overwrite a listed event', (await fetch(`${pbase}/sync`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status === 404 && DB.events.find((e) => e.id === 12).event_date === '2027-06-02');
+  check('there is no unlink', (await fetch(`${pbase}/unlink`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ row_id: 12 }) })).status === 404 && DB.events.find((e) => e.id === 12).programme_key === '2027:ops-new-york');
+  DB.events.find((e) => e.id === 12).event_date = '2027-05-19';
+  DB.events.find((e) => e.id === 12).name = '3rd Annual Operating Partners New York';
+
+  console.log('\nProgramme choices are remembered');
+  {
+    const sportsNow = afterEdit.items.find((i) => i.key === 'sports-new-york');
+    check('a skipped event is marked as left out', sportsNow.status === 'missing' && sportsNow.left_out === true, JSON.stringify(sportsNow.left_out));
+    const stillMissing = afterEdit.items.filter((i) => i.status === 'missing');
+    check('...and no longer counts as waiting', afterEdit.counts.missing === stillMissing.length - 1 && afterEdit.counts.left_out === 1, JSON.stringify(afterEdit.counts));
+    const back = await (await fetch(`${pbase}/apply`, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ decisions: [{ key: 'sports-new-york', action: 'create' }] }) })).json();
+    const afterBack = await (await fetch(pbase)).json();
+    check('a left-out event can still be added later', back.results[0].outcome === 'created' && afterBack.items.find((i) => i.key === 'sports-new-york').status === 'linked' && afterBack.counts.left_out === 0, JSON.stringify(afterBack.counts));
+    // Deleting a calendar event from the list on purpose leaves it out for good
+    const gone = DB.events.findIndex((e) => e.programme_key === '2027:sports-new-york');
+    DB.events.splice(gone, 1);
+    check('deleting a calendar event leaves it out', await leaveOutProgrammeEntry(q, '2027:sports-new-york') === true);
+    const afterDelete = await (await fetch(pbase)).json();
+    check('...so it is not offered as missing again', afterDelete.items.find((i) => i.key === 'sports-new-york').left_out === true && afterDelete.counts.left_out === 1);
+    check('a key that is not on the calendar is ignored', await leaveOutProgrammeEntry(q, '2027:not-an-event') === false && await leaveOutProgrammeEntry(q, null) === false);
+    check('the choices are stored as plain lists', JSON.stringify(JSON.parse(DB.settings.programme_2027_choices)) === JSON.stringify({ left_out: ['sports-new-york'], own_rows: [] }), DB.settings.programme_2027_choices);
+  }
 
   console.log('\nProgramme dates as the driver returns them');
   {
@@ -469,7 +497,6 @@ const server = app.listen(0, async () => {
   // The state a panel user can end up in: the confirmed event was created
   // rather than renamed, so the old shorthand row still sits beside it with
   // the deals on it.
-  await decide([{ key: 'ops-new-york', action: 'rename', row_id: 12 }]);   // re-link after the unlink check above
   DB.events.push({ id: 30, name: 'OPS NYC', event_date: '2027-05-20', location: 'Convene', notes: '', producer: '', date_tbc: '', programme_year: null, programme_key: null, deal_count: 2 });
   DB.allocations.push(
     { deal_id: 2, event_id: 12, allocated_amount: 1500, package_label: 'Silver' },   // already on the linked row
@@ -484,6 +511,14 @@ const server = app.listen(0, async () => {
   check('...and counted', prog.counts.duplicates === 1, String(prog.counts.duplicates));
   check('...and not also suggested as a rename for another event', !prog.items.some((i) => i.suggestion?.id === 30));
   check('reading changes nothing', DB.events.some((e) => e.id === 30) && sumAlloc() === allocBefore);
+
+  // "No, a different event": both stay, and the question is not asked again...
+  const apart = (await decide([{ key: 'ops-new-york', action: 'leave', row_id: 30 }])).results[0];
+  prog = await (await fetch(pbase)).json();
+  check('telling two events apart keeps both', apart.outcome === 'left' && DB.events.some((e) => e.id === 30) && DB.events.some((e) => e.id === 12) && sumAlloc() === allocBefore, JSON.stringify(apart));
+  check('...and that row is not offered as anything again', prog.counts.duplicates === 0 && !prog.items.some((i) => i.duplicate?.id === 30 || i.suggestion?.id === 30), JSON.stringify(prog.counts));
+  // ...until someone changes their mind (here, by clearing what was remembered)
+  DB.settings.programme_2027_choices = JSON.stringify({ left_out: JSON.parse(DB.settings.programme_2027_choices).left_out, own_rows: [] });
 
   const merged = await decide([{ key: 'ops-new-york', action: 'merge', row_id: 30 }]);
   const mergeRes = merged.results[0];

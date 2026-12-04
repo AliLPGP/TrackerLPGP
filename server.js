@@ -10,7 +10,7 @@ const Docxtemplater = require('docxtemplater');
 const { sql, initDb } = require('./database');
 const { registerWasteman } = require('./wasteman');
 const { createBridgeRouter } = require('./bridge');
-const { createProgrammeRouter } = require('./programme-routes');
+const { createProgrammeRouter, leaveOutProgrammeEntry } = require('./programme-routes');
 const { createPortalRouter } = require('./portal-routes');
 const programmeSeries = require('./programme-2027');
 
@@ -3180,8 +3180,12 @@ app.patch('/api/portfolio-events/:id/producer', requireAuth, requireAdminOrManag
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 app.delete('/api/portfolio-events/:id', requireAuth, requireAdminOrManager, async (req, res) => {
-  try { await q('DELETE FROM portfolio_events WHERE id=?', [req.params.id]); res.json({ ok: true }); }
-  catch (e) { res.status(500).json({ error: e.message }); }
+  try {
+    const { rows } = await q('DELETE FROM portfolio_events WHERE id=? RETURNING programme_key', [req.params.id]);
+    // An event that came from the 2027 calendar and is deleted on purpose is not offered again as missing
+    if (rows[0] && rows[0].programme_key) await leaveOutProgrammeEntry(q, rows[0].programme_key).catch(() => {});
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 // ─── PRODUCER TEAMS ───────────────────────────────────────────────────────────

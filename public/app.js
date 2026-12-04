@@ -6982,11 +6982,11 @@ let _portSearch = '';
 // is applied by reading it; decisions are collected here and only sent when
 // the person presses Apply.
 let _programme2027 = { status: 'idle', data: null, error: null };
-let _programmeDecisions = {};       // key -> 'rename' | 'create' | 'skip'
-// The 2027 programme panel is a tool for placing rows, not a fixture of the
-// page: once every confirmed event is linked it stays out of the way, opened
-// from the toolbar when wanted, and only a one-line notice appears when a
-// row needs a decision again. The choice is remembered per browser.
+let _programmeDecisions = {};       // key -> 'create' | 'rename' | 'skip' | 'merge' | 'leave'
+// The 2027 calendar panel only helps fill the events list. While the calendar
+// has events that are not in the list, a one-line notice says so and the panel
+// opens from it (or from the toolbar); once it has nothing left to offer,
+// neither is shown. Whether the panel is open is remembered per browser.
 let _portShowProgramme = (() => { try { return localStorage.getItem('portShowProgramme') === '1'; } catch { return false; } })();
 
 // How the event list at the foot of the page is laid out: a section for each producer team,
@@ -7169,7 +7169,7 @@ function togglePortfolioProgramme() {
   renderPortfolioGrid();
 }
 
-// What the programme still needs from a person, from the last reconcile.
+// What the 2027 calendar still needs from a person, from the last check.
 function programmePending() {
   const p = _programme2027;
   if (p.status !== 'ready' || !p.data) return null;
@@ -7182,16 +7182,16 @@ function programmePending() {
 function renderProgrammeNotice() {
   const p = _programme2027;
   if (p.status === 'error') {
-    return `<div class="pf-prog-notice"><span class="pf-prog-dot pf-prog-dot--missing"></span><span>The 2027 programme could not be checked: ${esc(p.error || '')}</span><button class="btn btn-ghost btn-sm" onclick="loadProgramme2027()">Retry</button></div>`;
+    return `<div class="pf-prog-notice"><span class="pf-prog-dot pf-prog-dot--missing"></span><span>The 2027 calendar could not be checked: ${esc(p.error || '')}</span><button class="btn btn-ghost btn-sm" onclick="loadProgramme2027()">Retry</button></div>`;
   }
   const pend = programmePending();
   if (!pend || !pend.total) return '';
   const parts = [
-    pend.suggested ? `${pend.suggested} matched, awaiting confirmation` : '',
-    pend.duplicates ? `${pend.duplicates} older row${pend.duplicates === 1 ? '' : 's'} look${pend.duplicates === 1 ? 's' : ''} like ${pend.duplicates === 1 ? 'a linked event' : 'linked events'}` : '',
-    pend.missing ? `${pend.missing} to create` : '',
+    pend.missing ? `${pend.missing} event${pend.missing === 1 ? ' is' : 's are'} not in your list yet` : '',
+    pend.suggested ? `${pend.suggested} may already be in your list under another name` : '',
+    pend.duplicates ? `${pend.duplicates} older entr${pend.duplicates === 1 ? 'y looks' : 'ies look'} like ${pend.duplicates === 1 ? 'an event' : 'events'} you already have` : '',
   ].filter(Boolean).join(' · ');
-  return `<div class="pf-prog-notice"><span class="pf-prog-dot pf-prog-dot--suggested"></span><span><b>2027 programme</b> · ${parts}</span><button class="btn btn-ghost btn-sm" onclick="togglePortfolioProgramme()">Review</button></div>`;
+  return `<div class="pf-prog-notice"><span class="pf-prog-dot pf-prog-dot--suggested"></span><span><b>2027 calendar</b> · ${parts}</span><button class="btn btn-ghost btn-sm" onclick="togglePortfolioProgramme()">Review</button></div>`;
 }
 
 function renderPortfolioGrid() {
@@ -7222,12 +7222,13 @@ function renderPortfolioGrid() {
       `</div>` +
       `<input class="port-search" id="portSearch" style="width:260px" placeholder="Search events, cities, teams" oninput="portFilterCards(this.value)" value="${esc(_portSearch)}">` +
       `<span style="flex:1"></span>` +
-      `<button class="btn btn-ghost btn-sm" onclick="togglePortfolioProgramme()">${_portShowProgramme ? 'Hide' : 'Show'} 2027 programme</button>` +
+      (programmeOpenItems().length ? `<button class="btn btn-ghost btn-sm" onclick="togglePortfolioProgramme()">${_portShowProgramme ? 'Hide' : 'Show'} 2027 calendar</button>` : '') +
       `<button class="btn btn-ghost btn-sm" onclick="openPortTeamModal(null)">+ New team</button>` +
       `<button class="btn btn-primary btn-sm" onclick="openPortfolioModal()">+ Add event</button>` +
     `</div>`;
 
-  const programmeHtml = _portShowProgramme ? renderProgrammePanel() : renderProgrammeNotice();
+  // Nothing left on the calendar to add or confirm: no panel, no strip, just the events list
+  const programmeHtml = _portShowProgramme && programmeOpenItems().length ? renderProgrammePanel() : renderProgrammeNotice();
 
   const teamsWithoutEvents = _portTeams.filter(t => !portfolioData.some(e => portGroupKey(e.producer) === t.key));
   if (!filtered.length) {
@@ -7948,7 +7949,7 @@ function renderPortfolioEventCard(ev, opts = {}) {
               ${ev.location ? `<span class="pf-meta-item">${PF_ICON_PIN}${esc(ev.location)}</span>` : ''}
               <span class="pf-meta-item${isTbc ? ' pf-meta-tbc' : ''}">${esc(when)}</span>
               <span class="pf-meta-item">${PF_ICON_USERS}${dealCount}</span>
-              ${looksLike ? `<span class="pf-meta-item pf-meta-dup" title="The 2027 programme panel above can fold this row into it">looks like ${esc(looksLike)}</span>` : ''}
+              ${looksLike ? `<span class="pf-meta-item pf-meta-dup" title="The 2027 calendar panel above can make these one event">looks like ${esc(looksLike)}</span>` : ''}
             </span>
           </span>
         </div>
@@ -7991,251 +7992,202 @@ function viewEventDeals(eventId, eventName) {
   else { loadDeals().then(apply); }
 }
 
-// ── 2027 programme panel ──
+// ── 2027 calendar: events not in the list yet ──
 //
-// The confirmed programme reconciled against what the tracker holds. Every
-// row shows what will happen and nothing happens until "Apply" is pressed:
-// a rename keeps the row (and every deal on it), a create adds a row.
+// The events list on this page is the one set of events and dates. The 2027
+// calendar that came with the app only helps fill it: it offers its events
+// that are not in the list yet, and asks before treating an event already in
+// the list as one of its own. Once an event is in the list, its name and date
+// are whatever the list says; the calendar never changes them.
 
+/** The calendar entries a person can still do something about. */
+function programmeOpenItems() {
+  const items = (_programme2027.status === 'ready' && _programme2027.data && _programme2027.data.items) || [];
+  return items.filter(it => it.status !== 'linked' || it.duplicate);
+}
 function programmeDefaultDecision(item) {
-  if (item.status === 'suggested') return '';        // a person must choose
-  if (item.status === 'missing') return 'create';
-  if (item.duplicate) return '';                     // linked, but an older row looks like it: choose
-  return 'linked';
+  if (item.status === 'linked') return '';                  // an older entry looks like it: a person must choose
+  if (item.left_out) return 'skip';                         // left out before, and remembered
+  return item.status === 'missing' ? 'create' : '';         // a likely match needs a person to choose
 }
 function programmeNeedsChoice(item) {
-  return item.status === 'suggested' ? !!item.suggestion : (item.status === 'linked' && !!item.duplicate);
+  return item.status === 'linked' ? !!item.duplicate : (item.status === 'suggested' && !!item.suggestion && !item.left_out);
 }
 function programmeDecision(item) {
   return _programmeDecisions[item.key] || programmeDefaultDecision(item);
 }
 function programmeUndecided() {
-  const items = (_programme2027.data && _programme2027.data.items) || [];
-  return items.filter(it => programmeNeedsChoice(it) && !programmeDecision(it)).length;
+  return programmeOpenItems().filter(it => programmeNeedsChoice(it) && !programmeDecision(it)).length;
 }
 function acceptAllSuggestedRenames() {
-  const items = (_programme2027.data && _programme2027.data.items) || [];
-  items.forEach(it => {
+  programmeOpenItems().forEach(it => {
     if (it.status === 'suggested' && it.suggestion) _programmeDecisions[it.key] = 'rename';
     else if (it.status === 'linked' && it.duplicate) _programmeDecisions[it.key] = 'merge';
   });
   renderPortfolioGrid();
 }
-function setProgrammeDecision(key, action) {
+function programmeApplyLabel(t, undecided) {
+  if (undecided) return `Choose for ${undecided} possible match${undecided === 1 ? '' : 'es'} first`;
+  if (!t.total) return 'Nothing to save';
+  if (t.adds === t.total) return `Add ${t.adds} event${t.adds === 1 ? '' : 's'} to my list`;
+  return `Save ${t.total} choice${t.total === 1 ? '' : 's'}`;
+}
+function setProgrammeDecision(key, action, el) {
   _programmeDecisions[key] = action;
-  // Only the count on the Apply button changes; no need to redraw the page.
+  if (el) el.classList.toggle('pf-prog-select--undecided', !action);   // answered: the amber outline goes
+  // Only the count on the button changes; no need to redraw the page.
   const btn = document.getElementById('pfApplyBtn');
   const status = document.getElementById('pfApplyStatus');
-  if (btn || status) {
-    const { renames, creates, merges } = programmeTally();
-    const n = renames + creates + merges;
-    const undecided = programmeUndecided();
-    if (btn) {
-      btn.textContent = undecided ? `Choose for ${undecided} matched event${undecided === 1 ? '' : 's'} first` : `Apply ${n} decision${n === 1 ? '' : 's'}`;
-      btn.disabled = n === 0 || undecided > 0;
-    }
-    if (status) status.innerHTML = programmeTallyText(renames, creates, merges);
-  }
+  const t = programmeTally(), undecided = programmeUndecided();
+  if (btn) { btn.textContent = programmeApplyLabel(t, undecided); btn.disabled = !t.total || undecided > 0; }
+  if (status) status.innerHTML = programmeTallyText(t);
 }
+/** What pressing the button would do: events to add, matches to confirm, older entries to merge, and what is left alone. */
 function programmeTally() {
-  const items = (_programme2027.data && _programme2027.data.items) || [];
-  let renames = 0, creates = 0, merges = 0;
-  items.forEach(it => {
+  const t = { adds: 0, same: 0, merges: 0, out: 0, apart: 0, total: 0 };
+  programmeOpenItems().forEach(it => {
     const d = programmeDecision(it);
-    if (it.status === 'linked') { if (d === 'merge' && it.duplicate) merges++; return; }
-    if (d === 'rename' && it.suggestion) renames++;
-    else if (d === 'create') creates++;
+    if (it.status === 'linked') { if (d === 'merge') t.merges++; else if (d === 'leave') t.apart++; return; }
+    if (d === 'rename' && it.suggestion) t.same++;
+    else if (d === 'create') t.adds++;
+    else if (d === 'skip' && !it.left_out) t.out++;
   });
-  return { renames, creates, merges };
+  t.total = t.adds + t.same + t.merges + t.out + t.apart;
+  return t;
 }
-function programmeTallyText(renames, creates, merges) {
-  if (!renames && !creates && !merges) return 'Nothing to apply';
+function programmeTallyText(t) {
+  if (!t.total) return 'Nothing to save';
+  const n = (k, one, many) => (k ? `<b>${k}</b> ${k === 1 ? one : many}` : '');
   return [
-    renames ? `<b>${renames}</b> rename${renames === 1 ? '' : 's'}` : '',
-    creates ? `<b>${creates}</b> new event${creates === 1 ? '' : 's'}` : '',
-    merges ? `<b>${merges}</b> merge${merges === 1 ? '' : 's'}` : '',
-  ].filter(Boolean).join(' · ') + ' when applied';
+    n(t.adds, 'event to add', 'events to add'),
+    n(t.same, 'match to confirm', 'matches to confirm'),
+    n(t.merges, 'older entry to merge', 'older entries to merge'),
+    n(t.out, 'to leave out', 'to leave out'),
+    n(t.apart, 'kept as a separate event', 'kept as separate events'),
+  ].filter(Boolean).join(' · ');
 }
 
-// The confirmed event an unlinked row seems to be, per the reconcile: a
-// rename candidate, or an older duplicate of a row already linked.
+// The calendar event a row in the list seems to be, per the last check: a
+// likely match, or an older entry of an event that is already in the list.
 function programmeLooksLike(rowId) {
-  const items = (_programme2027.status === 'ready' && _programme2027.data && _programme2027.data.items) || [];
-  const it = items.find(i => (i.suggestion && i.suggestion.id === rowId) || (i.duplicate && i.duplicate.id === rowId));
+  const it = programmeOpenItems().find(i => (i.suggestion && i.suggestion.id === rowId && !i.left_out) || (i.duplicate && i.duplicate.id === rowId));
   return it ? it.name : '';
 }
 
 function renderProgrammePanel() {
-  const p = _programme2027;
-  const hd = (aside) => `<div class="pf-panel-hd">
-      <div>
-        <h2 class="pf-panel-title">2027 programme</h2>
-        <p class="pf-panel-desc">The confirmed calendar, 25 events across 5 producer teams, checked against what the tracker already holds. Renaming keeps a row and every deal allocated to it; merging moves an older row's deals onto the linked one and removes the old row. Nothing changes until you apply.</p>
-      </div>
-      <div class="pf-panel-aside">${aside || ''}</div>
-    </div>`;
-
-  if (p.status === 'loading' || p.status === 'idle') {
-    return `<section class="pf-panel">${hd('')}<p class="pf-prog-status">Loading the programme…</p></section>`;
-  }
-  if (p.status === 'error') {
-    return `<section class="pf-panel">${hd(`<button class="btn btn-ghost btn-sm" onclick="loadProgramme2027()">Retry</button>`)}<p class="pf-prog-status">Could not load the programme: ${esc(p.error || '')}</p></section>`;
-  }
-
-  const data = p.data;
-  const c = data.counts || { linked: 0, suggested: 0, missing: 0, duplicates: 0 };
+  const data = _programme2027.data;
+  const open = programmeOpenItems();
+  const c = data.counts || {};
   const dups = c.duplicates || 0;
-  const stale = c.out_of_date || 0;
+  const total = (data.items || []).length;
+  const year = data.year || 2027;
   const seriesShort = (id) => (data.series && data.series[id] && data.series[id].short) || (PORT_SERIES_MAP[id] && PORT_SERIES_MAP[id].short) || id;
-  const statusLine =
-    `<p class="pf-prog-status">` +
-      `<span class="pf-prog-dot pf-prog-dot--linked"></span><b>${c.linked}</b> linked &nbsp;·&nbsp; ` +
-      `<span class="pf-prog-dot pf-prog-dot--suggested"></span><b>${c.suggested}</b> matched, awaiting your confirmation &nbsp;·&nbsp; ` +
-      `<span class="pf-prog-dot pf-prog-dot--missing"></span><b>${c.missing}</b> to create` +
-      (dups ? ` &nbsp;·&nbsp; <span class="pf-prog-dot pf-prog-dot--suggested"></span><b>${dups}</b> older row${dups === 1 ? '' : 's'} look${dups === 1 ? 's' : ''} like ${dups === 1 ? 'a linked event' : 'linked events'}` : '') +
-      (stale ? ` &nbsp;·&nbsp; <b>${stale}</b> linked event${stale === 1 ? '' : 's'} behind the latest calendar` : '') +
-    `</p>`;
+  const dot = (kind) => `<span class="pf-prog-dot pf-prog-dot--${kind}"></span>`;
+  const statusLine = `<p class="pf-prog-status">` + [
+    `${dot('linked')}<b>${c.linked || 0}</b> of the calendar's ${total} events ${c.linked === 1 ? 'is' : 'are'} in your list`,
+    c.missing ? `${dot('missing')}<b>${c.missing}</b> not in it yet` : '',
+    c.suggested ? `${dot('suggested')}<b>${c.suggested}</b> may already be there under another name` : '',
+    dups ? `${dot('suggested')}<b>${dups}</b> older entr${dups === 1 ? 'y looks' : 'ies look'} like ${dups === 1 ? 'an event' : 'events'} already in it` : '',
+    c.left_out ? `<b>${c.left_out}</b> left out` : '',
+  ].filter(Boolean).join(' &nbsp;·&nbsp; ') + `</p>`;
 
+  const deals = (n) => `${n} deal${n === 1 ? '' : 's'}`;
   const decisionCell = (it) => {
     const d = programmeDecision(it);
     const opt = (v, label) => `<option value="${v}"${d === v ? ' selected' : ''}>${label}</option>`;
+    const select = (options, undecided) => `<select class="pf-prog-select${undecided ? ' pf-prog-select--undecided' : ''}" aria-label="What to do with ${esc(it.name)}" onchange="setProgrammeDecision('${esc(it.key)}', this.value, this)">${options}</select>`;
+    // Already in the list, but an older entry under a shorthand name sits beside it
     if (it.status === 'linked') {
-      const r = it.row || {};
-      const od = it.out_of_date;
-      const fmtD = (x) => fmtEventDate({ event_date: x.date, date_tbc: x.tbc, programme_year: data.year || 2027 }, { long: true });
-      const pending = od ? [
-        od.date ? `date ${esc(fmtD(od.date.from))} \u2192 ${esc(fmtD(od.date.to))}` : '',
-        od.name ? 'name updates to the calendar' : '',
-      ].filter(Boolean).join(' · ') : '';
-      let html = `<span class="pf-prog-linked">${pending ? `Linked · <span class="pf-prog-pending">will update: ${pending}</span>` : 'Linked'}` +
-        ` <button class="pf-prog-unlink" onclick="unlinkProgrammeRow(${parseInt(r.id, 10) || 0}, ${JSON.stringify(String(it.name || ''))})" title="Undo this link. The event, its date and its deals stay exactly as they are; it just stops counting as this programme entry.">Unlink</button></span>`;
-      // An older row under its shorthand name, still sitting beside the
-      // linked one. Merging moves its deals here and removes it.
-      if (it.duplicate) {
-        const dup = it.duplicate;
-        const n = parseInt(dup.deal_count) || 0;
-        const deals = `${n} deal${n === 1 ? '' : 's'}`;
-        html += `<div class="pf-prog-dup">` +
-          `<span class="pf-prog-dup-lbl">Older row <b>#${dup.id} ${esc(dup.name)}</b> (${deals}) looks like the same event.</span>` +
-          `<select class="pf-prog-select${d ? '' : ' pf-prog-select--undecided'}" onchange="setProgrammeDecision('${esc(it.key)}', this.value)">` +
-            opt('', 'Same event? Choose\u2026') +
-            opt('merge', `Yes \u2014 merge it in (moves its ${deals} here, removes "${esc(dup.name)}")`) +
-            opt('leave', 'No \u2014 a different event, leave it') +
-          `</select></div>`;
-      }
-      return html;
+      const dup = it.duplicate, n = parseInt(dup.deal_count) || 0;
+      return `<div class="pf-prog-dup">` +
+        `<span class="pf-prog-dup-lbl">Already in your list. So is <b>${esc(dup.name)}</b> (${deals(n)}), which looks like the same event.</span>` +
+        select(opt('', 'Same event? Choose…') +
+          opt('merge', `Yes: move its ${deals(n)} here and remove "${esc(dup.name)}"`) +
+          opt('leave', 'No: a different event, keep both'), !d) +
+        `</div>`;
     }
     if (it.status === 'suggested' && it.suggestion) {
-      const s = it.suggestion;
-      const n = parseInt(s.deal_count) || 0;
-      return `<select class="pf-prog-select${d ? '' : ' pf-prog-select--undecided'}" onchange="setProgrammeDecision('${esc(it.key)}', this.value)">` +
-        opt('', `Is this "${esc(s.name)}"? Choose\u2026`) +
-        opt('rename', `Yes \u2014 rename it (keeps its ${n} deal${n === 1 ? '' : 's'})`) +
-        opt('create', 'No \u2014 create as a new event') +
-        opt('skip', 'Skip for now') +
-      `</select>`;
+      const s = it.suggestion, n = parseInt(s.deal_count) || 0;
+      const takes = it.takes ? fmtEventDate({ event_date: it.takes.date, date_tbc: it.takes.tbc, programme_year: year }, { long: true }) : '';
+      return select(
+        opt('', `Is this "${esc(s.name)}" in your list? Choose…`) +
+        opt('rename', `Yes, the same event: it takes this name${takes ? `, dated ${esc(takes)},` : ''} and keeps its ${deals(n)}`) +
+        opt('create', 'No: add this as a new event') +
+        opt('skip', 'Leave it out'), !d);
     }
-    return `<select class="pf-prog-select" onchange="setProgrammeDecision('${esc(it.key)}', this.value)">` +
-      opt('create', 'Create') + opt('skip', 'Skip') + `</select>`;
+    return select(opt('create', 'Add to my list') + opt('skip', 'Leave it out'), false);
   };
 
   // By date through the year; month-only (day TBC) after the dated events in that
   // month, and anything with no date at all last.
   const sortKey = (it) => (it.date || '9999-12-31') + (it.tbc === 'day' ? 'z' : it.tbc === 'date' ? 'zz' : '');
-  const sorted = (data.items || []).slice().sort((a, b) => sortKey(a).localeCompare(sortKey(b)) || String(a.name).localeCompare(String(b.name)));
+  const sorted = open.slice().sort((a, b) => sortKey(a).localeCompare(sortKey(b)) || String(a.name).localeCompare(String(b.name)));
+  const where = { linked: 'In your list', suggested: 'May already be in your list', missing: 'Not in your list' };
   const rows = sorted.map(it => {
     const sid = it.series;
     const s = PORT_SERIES_MAP[sid];
     const chip = s
       ? `<span class="pf-series-chip"><span class="pf-chip" style="background:var(--chart-${s.chart})"></span>${esc(seriesShort(sid))}</span>`
       : renderSeriesChip(null);
-    return `<tr>
-      <td class="pf-td-name"><span class="pf-prog-dot pf-prog-dot--${esc(it.status)}" title="${esc(it.status)}"></span>${esc(it.name)}<div class="pf-row-meta">${chip}${it.location ? `<span class="pf-meta-item">${PF_ICON_PIN}${esc(it.location)}</span>` : ''}</div></td>
+    return `<tr${it.left_out ? ' class="is-out"' : ''}>
+      <td class="pf-td-name"><span class="pf-prog-dot pf-prog-dot--${esc(it.status)}" title="${where[it.status] || ''}"></span>${esc(it.name)}<div class="pf-row-meta">${chip}${it.location ? `<span class="pf-meta-item">${PF_ICON_PIN}${esc(it.location)}</span>` : ''}</div></td>
       <td class="pf-td-muted">${esc(it.producer)}</td>
-      <td class="pf-td-muted">${esc(fmtEventDate({ event_date: it.date, date_tbc: it.tbc, programme_year: data.year || 2027 }, { long: true }))}</td>
+      <td class="pf-td-muted">${esc(fmtEventDate({ event_date: it.date, date_tbc: it.tbc, programme_year: year }, { long: true }))}</td>
       <td>${decisionCell(it)}</td>
     </tr>`;
   }).join('');
 
-  const { renames, creates, merges } = programmeTally();
-  const n = renames + creates + merges;
+  const t = programmeTally();
   const undecided = programmeUndecided();
   const matches = (c.suggested || 0) + dups;
   const notRunning = (data.not_running || []);
   return `<section class="pf-panel" id="pfProgramme">
-    ${hd(`<button class="btn btn-ghost btn-sm" onclick="togglePortfolioProgramme()">Hide</button>`)}
+    <div class="pf-panel-hd">
+      <div>
+        <h2 class="pf-panel-title">On the ${year} calendar, not in your list</h2>
+        <p class="pf-panel-desc">Your events list below is the one place events and their dates are kept. This only helps fill it: add the events you want and leave out the rest. After that, change a name or a date in the list itself, like any other event.</p>
+      </div>
+      <div class="pf-panel-aside"><button class="btn btn-ghost btn-sm" onclick="togglePortfolioProgramme()">Hide</button></div>
+    </div>
     ${statusLine}
     <div class="pf-prog-scroll"><table class="pf-prog-table">
-      <thead><tr><th>Event</th><th>Producer</th><th>Date</th><th>Decision</th></tr></thead>
+      <thead><tr><th>Event</th><th>Team</th><th>Date</th><th>What to do</th></tr></thead>
       <tbody>${rows}</tbody>
     </table></div>
     <div class="pf-prog-actions">
-      <span class="pf-prog-status" id="pfApplyStatus">${programmeTallyText(renames, creates, merges)}</span>
-      ${stale ? `<button class="btn btn-ghost btn-sm" onclick="syncProgramme2027(${stale})" title="Sets each linked event's name and date to the calendar. Producer, location, notes and deals are not touched.">Update ${stale} linked event${stale === 1 ? '' : 's'} to the new calendar</button>` : ''}
-      ${matches ? `<button class="btn btn-ghost btn-sm" onclick="acceptAllSuggestedRenames()" title="Sets every matched event to Yes: renames for unlinked events, merges for older rows beside linked ones. You can still change any row before applying.">Accept all ${matches} match${matches === 1 ? '' : 'es'}</button>` : ''}
-      <button class="btn btn-primary btn-sm" id="pfApplyBtn" onclick="applyProgramme2027()"${(n === 0 || undecided > 0) ? ' disabled' : ''}>${undecided ? `Choose for ${undecided} matched event${undecided === 1 ? '' : 's'} first` : `Apply ${n} decision${n === 1 ? '' : 's'}`}</button>
+      <span class="pf-prog-status" id="pfApplyStatus">${programmeTallyText(t)}</span>
+      ${matches > 1 ? `<button class="btn btn-ghost btn-sm" onclick="acceptAllSuggestedRenames()" title="Answers Yes for every possible match. You can still change any of them before saving.">Yes to all ${matches} matches</button>` : ''}
+      <button class="btn btn-primary btn-sm" id="pfApplyBtn" onclick="applyProgramme2027()"${(!t.total || undecided > 0) ? ' disabled' : ''}>${programmeApplyLabel(t, undecided)}</button>
     </div>
-    ${notRunning.length ? `<p class="pf-prog-foot">Not running in 2027: ${notRunning.map(esc).join(', ')}. Listed so nobody re-creates ${notRunning.length === 1 ? 'it' : 'them'} by hand.</p>` : ''}
+    ${notRunning.length ? `<p class="pf-prog-foot">Not running in ${year}: ${notRunning.map(esc).join(', ')}. Listed so nobody adds ${notRunning.length === 1 ? 'it' : 'them'} by hand.</p>` : ''}
   </section>`;
 }
 
-/** Bring linked events' names and dates in line with the current calendar. */
-async function syncProgramme2027(n) {
-  if (!confirm(`Update ${n} linked event${n === 1 ? '' : 's'} to the latest calendar?\n\nOnly the event name and date change. Producer, location, notes and deals stay as they are.`)) return;
-  try {
-    const res = await fetch('/api/programme/2027/sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-    const out = await res.json().catch(() => ({}));
-    if (!res.ok) { showToast(out.error || 'Could not update', 'error'); return; }
-    const k = (out.updated || []).length;
-    showToast(k ? `Updated ${k} event${k === 1 ? '' : 's'} to the calendar` : 'Already up to date', 'success');
-  } catch (e) {
-    showToast('Could not update: ' + e.message, 'error');
-  }
-  await loadPortfolio();
-}
-
-/** Undo a confirmed link. Clears the programme key only; nothing else moves. */
-async function unlinkProgrammeRow(rowId, rowName) {
-  if (!rowId) return;
-  if (!confirm(`Unlink "${rowName}" from the 2027 programme?\n\nThe event keeps its name, date and every deal. It simply stops counting as this programme entry, and the panel can suggest it again.`)) return;
-  try {
-    const res = await fetch('/api/programme/2027/unlink', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ row_id: rowId }),
-    });
-    const out = await res.json().catch(() => ({}));
-    if (!res.ok) { showToast(out.error || 'Could not unlink', 'error'); return; }
-    showToast('Unlinked. The event itself is unchanged.', 'success');
-  } catch (e) {
-    showToast('Could not unlink: ' + e.message, 'error');
-  }
-  await loadPortfolio();
-}
-
 async function applyProgramme2027() {
-  const items = (_programme2027.data && _programme2027.data.items) || [];
   const decisions = [];
-  items.forEach(it => {
+  programmeOpenItems().forEach(it => {
     const d = programmeDecision(it);
     if (it.status === 'linked') {
-      if (d === 'merge' && it.duplicate) decisions.push({ key: it.key, action: 'merge', row_id: it.duplicate.id });
+      if (d === 'merge' || d === 'leave') decisions.push({ key: it.key, action: d, row_id: it.duplicate.id });
       return;
     }
     if (d === 'rename' && it.suggestion) decisions.push({ key: it.key, action: 'rename', row_id: it.suggestion.id });
-    else if (d === 'create') decisions.push({ key: it.key, action: 'create' });
+    else if (d === 'create') decisions.push({ key: it.key, action: 'create', ...(it.suggestion ? { not_row: it.suggestion.id } : {}) });
+    else if (d === 'skip' && !it.left_out) decisions.push({ key: it.key, action: 'skip' });
   });
-  if (!decisions.length) { showToast('Nothing to apply', 'info'); return; }
-  const renames = decisions.filter(d => d.action === 'rename').length;
-  const creates = decisions.filter(d => d.action === 'create').length;
-  const merges  = decisions.filter(d => d.action === 'merge').length;
-  const summary = [
-    renames ? `rename ${renames} existing event${renames === 1 ? '' : 's'} to the confirmed name (their deals stay allocated)` : '',
-    creates ? `create ${creates} new event${creates === 1 ? '' : 's'}` : '',
-    merges ? `merge ${merges} older event${merges === 1 ? '' : 's'} into the confirmed one${merges === 1 ? '' : 's'} (the deals move across and the old row${merges === 1 ? ' is' : 's are'} removed)` : '',
-  ].filter(Boolean).join(', ');
-  if (!confirm(`This will ${summary}. Skipped events are left as they are. Continue?`)) return;
+  if (!decisions.length) { showToast('Nothing to save', 'info'); return; }
+  const t = programmeTally();
+  // Adding and leaving out are easy to undo by hand; changing events already in the list is asked about first
+  if (t.same || t.merges) {
+    const what = [
+      t.same ? `${t.same} event${t.same === 1 ? '' : 's'} already in your list take${t.same === 1 ? 's' : ''} the calendar's name (${t.same === 1 ? 'its' : 'their'} deals stay)` : '',
+      t.merges ? `${t.merges} older entr${t.merges === 1 ? 'y is' : 'ies are'} merged into the event${t.merges === 1 ? '' : 's'} already in your list (the deals move across and the older entr${t.merges === 1 ? 'y is' : 'ies are'} removed)` : '',
+    ].filter(Boolean).join(', and ');
+    if (!await showConfirm(`${what.charAt(0).toUpperCase()}${what.slice(1)}. Continue?`)) return;
+  }
 
   const btn = document.getElementById('pfApplyBtn');
-  if (btn) { btn.disabled = true; btn.textContent = 'Applying…'; }
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
   try {
     const res = await fetch('/api/programme/2027/apply', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ decisions }),
@@ -8244,21 +8196,28 @@ async function applyProgramme2027() {
     const results = Array.isArray(out.results) ? out.results : [];
     const count = (o) => results.filter(r => r.outcome === o).length;
     const movedDeals = results.filter(r => r.outcome === 'merged').reduce((a, r) => a + (Number(r.deals_moved) || 0), 0);
-    const done = [`${count('renamed')} renamed`, `${count('created')} created`]
-      .concat(merges ? [`${count('merged')} merged (${movedDeals} deal${movedDeals === 1 ? '' : 's'} moved)`] : []).join(', ');
+    const done = [
+      count('created') ? `${count('created')} added to your list` : '',
+      count('renamed') ? `${count('renamed')} matched` : '',
+      count('merged') ? `${count('merged')} merged (${movedDeals} deal${movedDeals === 1 ? '' : 's'} moved)` : '',
+      count('skipped') ? `${count('skipped')} left out` : '',
+      count('left') ? `${count('left')} kept separate` : '',
+    ].filter(Boolean).join(', ') || 'nothing changed';
     if (!res.ok || !out.ok) {
-      showToast(`Programme apply stopped: ${out.error || `HTTP ${res.status}`} (${done})`, 'error', 7000);
+      showToast(`Stopped part way: ${out.error || `HTTP ${res.status}`} (${done})`, 'error', 7000);
     } else {
       const held = count('row-wrong-year') + count('row-changed-underneath') + count('row-already-linked') + count('not-linked') + count('row-not-found');
-      const other = results.length - count('renamed') - count('created') - count('merged') - count('skipped') - held;
-      showToast(`2027 programme applied: ${done}${held ? `, ${held} held (row changed underneath, or from another year)` : ''}${other ? `, ${other} left as they were` : ''}`, held ? 'warning' : 'success', 7000);
+      showToast(`${done.charAt(0).toUpperCase()}${done.slice(1)}${held ? `. ${held} could not be done because the event changed in the meantime; check and try again` : ''}`, held ? 'warning' : 'success', 7000);
     }
   } catch (e) {
-    showToast('Could not apply the programme: ' + e.message, 'error');
+    showToast('Could not save: ' + e.message, 'error');
   }
   _programmeDecisions = {};
   await loadPortfolio();
   await loadProgramme2027();
+  // Nothing left to decide: the panel folds away and the events list is what remains
+  const pend = programmePending();
+  if (_portShowProgramme && pend && !pend.total) togglePortfolioProgramme();
 }
 
 // ── Edit form ──

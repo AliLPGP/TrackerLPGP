@@ -4481,9 +4481,7 @@ tbody tr:last-child td { border-bottom: none; }
   padding: 5px 8px; font: 400 12px/1.3 var(--font-sans); color: var(--text);
 }
 .pf-prog-select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-.pf-prog-linked { color: var(--muted); }
-.pf-prog-linked b { font-weight: 500; color: var(--text); }
-.pf-prog-pending { color: var(--warning, #b7791f); }
+.pf-prog-table tr.is-out td.pf-td-name, .pf-prog-table tr.is-out td.pf-td-muted { opacity: .62; }
 .pf-prog-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
 .pf-prog-actions .pf-prog-status { margin-right: auto; }
 .pf-prog-foot { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); font: 400 11px/1.5 var(--font-sans); color: var(--dim); }
@@ -5793,12 +5791,6 @@ tbody tr { transition: background .14s var(--ease); }
   font: 400 14px/1.6 var(--font-sans);
   padding: 14px 16px;
 }
-.pf-prog-unlink {
-  margin-left: 8px; padding: 2px 7px;
-  font: 600 10px/1 var(--font-mono); letter-spacing: .3px; text-transform: uppercase;
-  color: var(--muted); background: transparent; border: 1px solid var(--border); border-radius: 5px; cursor: pointer;
-}
-.pf-prog-unlink:hover { color: var(--negative); border-color: var(--negative); }
 .pf-prog-select--undecided { border-color: var(--warning); }
 /* An older row that looks like an already-linked event: offered under the link. */
 .pf-prog-dup { display: flex; align-items: center; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
@@ -8794,7 +8786,7 @@ div.pay-kpi:hover { border-color: var(--border); box-shadow: var(--shadow-card);
   .cal-sum-section-title, .pb-title, .pb-section-title, .salary-annual-label, .salary-stat-label, .salary-net-remaining-label, .soc-title, .soc-hero-label,
   .sr-section-title, .ri-title, .ri-donut-label, .ri-metric-label, .ri-expiry-title, .ri-evt-section-title, .ri-evt-stat-label, .sc-paye-lbl,
   .sc-breakdown-title, .sub-inactive-tag, .port-sum-label, .psb-lbl, .pec-stat-lbl, .sal-summary-tbl th, .pf-prog-table thead th, .deduction-box h3,
-  .section-title, .stat-label, .sal-ov-chip, .cal-chip, .dss-label, .pf-prog-unlink, .es-last-pay-date),
+  .section-title, .stat-label, .sal-ov-chip, .cal-chip, .dss-label, .es-last-pay-date),
 :root .modal :is(.section-title, .stat-label, .deal-modal-sec-label, .deduction-box h3, .ri-title, .pb-title, .pb-section-title) {
   text-transform: none; letter-spacing: 0; font-family: var(--font-sans);
 }
