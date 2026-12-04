@@ -88,46 +88,77 @@ function keptDate(target, row) {
 // calendar event ("2027-04-22|"), and the changes that made which nobody has
 // read about yet. A mark is what lets a later edit in the list stand: the
 // same confirmed date is never applied twice.
+// `named` does the same for an event the calendar has renamed (its `was`): the
+// name the list was last given, so a name somebody types afterwards stands too.
 const CONFIRMED_KEY = 'programme_2027_confirmed';
 const dateMark = (e) => `${e.date || ''}|${e.tbc || ''}`;
+const sameName = (a, b) => String(a || '').trim().replace(/\s+/g, ' ').toLowerCase() === String(b || '').trim().replace(/\s+/g, ' ').toLowerCase();
 async function loadConfirmed(q) {
   let saved = {};
   try {
     const { rows } = await q(`SELECT value FROM app_settings WHERE key = ?`, [CONFIRMED_KEY]);
     saved = rows.length ? JSON.parse(rows[0].value || '{}') : {};
   } catch { saved = {}; }
-  const applied = {};
+  const applied = {}, named = {};
   if (saved && saved.applied && typeof saved.applied === 'object') {
     for (const [k, v] of Object.entries(saved.applied)) if (CALENDAR_KEYS.has(k)) applied[k] = String(v);
   }
-  return { applied, updates: Array.isArray(saved && saved.updates) ? saved.updates : [] };
+  if (saved && saved.named && typeof saved.named === 'object') {
+    for (const [k, v] of Object.entries(saved.named)) if (CALENDAR_KEYS.has(k)) named[k] = String(v);
+  }
+  return { applied, named, updates: Array.isArray(saved && saved.updates) ? saved.updates : [] };
 }
 async function saveConfirmed(q, state) {
   await q(
     `INSERT INTO app_settings (key, value) VALUES (?, ?)
      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
-    [CONFIRMED_KEY, JSON.stringify({ applied: state.applied, updates: state.updates.slice(-50) })]);
+    [CONFIRMED_KEY, JSON.stringify({ applied: state.applied, named: state.named || {}, updates: state.updates.slice(-50) })]);
 }
 
 /**
  * Give every event in the list its confirmed date from the calendar, where it
- * has not had that date already. Returns the changes made this time; they are
- * also kept until somebody has read them (GET /2027 hands them out).
+ * has not had that date already, and its confirmed name where the calendar
+ * has renamed it. Returns the changes made this time; they are also kept
+ * until somebody has read them (GET /2027 hands them out).
  *
- * Safe to run on every start: an event whose confirmed date has been applied
- * is skipped without a look at the list, and with nothing to do it costs one
- * read of app_settings.
+ * Safe to run on every start: an event whose confirmed date (and name) has
+ * been applied is skipped without a look at the list, and with nothing to do
+ * it costs one read of app_settings.
  */
 async function applyConfirmedDates(q) {
   const state = await loadConfirmed(q);
   const due = programme.EVENTS.filter((e) => state.applied[e.key] !== dateMark(e));
-  if (!due.length) return [];
+  // Only an event the calendar has renamed is ever given a name: the others keep whatever they are called
+  const dueNames = programme.EVENTS.filter((e) => Array.isArray(e.was) && e.was.length && state.named[e.key] !== e.name);
+  if (!due.length && !dueNames.length) return [];
   const { rows } = await q(
-    `SELECT id, name, to_char(event_date, 'YYYY-MM-DD') AS event_date, date_tbc, programme_key
+    `SELECT id, name, notes, to_char(event_date, 'YYYY-MM-DD') AS event_date, date_tbc, programme_key
        FROM portfolio_events WHERE programme_key IS NOT NULL`);
   const byKey = new Map(rows.map((r) => [r.programme_key, r]));
   const made = [];
   let marked = false;
+
+  // Names first, so a date change reported below carries the event's new name
+  for (const e of dueNames) {
+    const pkey = programme.programmeKey(e);
+    const row = byKey.get(pkey);
+    if (!row) continue;                       // not in the list (yet): it is given the new name when it is added
+    const had = String(row.name || '').trim();
+    if (had !== e.name) {
+      // A name somebody typed themselves is kept in the notes; the calendar's own earlier name is not worth keeping
+      const typed = had && !sameName(had, e.name) && !e.was.some((w) => sameName(w, had));
+      const notes = typed ? [row.notes, `Previously "${had}"`].filter(Boolean).join(' · ') : (row.notes || '');
+      const { rows: done } = await q(
+        `UPDATE portfolio_events SET name = ?, notes = ? WHERE id = ? AND programme_key = ? RETURNING id`,
+        [e.name, notes, row.id, pkey]);
+      if (!done.length) continue;             // the row went or was unlinked meanwhile: nothing to mark
+      if (!sameName(had, e.name)) made.push({ key: e.key, id: row.id, name: e.name, was: had });
+      row.name = e.name; row.notes = notes;
+    }
+    state.named[e.key] = e.name;
+    marked = true;
+  }
+
   for (const e of due) {
     const pkey = programme.programmeKey(e);
     const row = byKey.get(pkey);
@@ -145,9 +176,11 @@ async function applyConfirmedDates(q) {
     marked = true;
   }
   if (marked) {
-    // One note per event: a second change to the same event replaces the first
-    const fresh = new Set(made.map((m) => m.key));
-    state.updates = [...state.updates.filter((u) => !fresh.has(u && u.key)), ...made];
+    // One note per event: a newer change of the same kind replaces the older one,
+    // and a new name and a new date for the same event are told together.
+    const notes = new Map(state.updates.filter((u) => u && u.key).map((u) => [u.key, u]));
+    for (const m of made) notes.set(m.key, { ...(notes.get(m.key) || {}), ...m });
+    state.updates = [...notes.values()];
     await saveConfirmed(q, state);
   }
   return made;
@@ -242,8 +275,10 @@ function createProgrammeRouter({ q, requireAuth, requireAdminOrManager }) {
       // marked, so a date somebody gives it afterwards is not put back at the next start.
       const confirmed = await loadConfirmed(q);
       const markDated = async (canon) => {
-        if (confirmed.applied[canon.key] === dateMark(canon)) return;
+        const renamed = Array.isArray(canon.was) && canon.was.length > 0;
+        if (confirmed.applied[canon.key] === dateMark(canon) && (!renamed || confirmed.named[canon.key] === canon.name)) return;
         confirmed.applied[canon.key] = dateMark(canon);
+        if (renamed) confirmed.named[canon.key] = canon.name;   // it was just given this name: a later edit stands
         await saveConfirmed(q, confirmed);
       };
 

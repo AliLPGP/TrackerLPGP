@@ -6,6 +6,8 @@
  * Source: "Events by Producer", the producer allocation for next year's
  * calendar (28 September 2026), with dates and names from the Event Calendar
  * of 26 October 2026. 25 events across 5 producer teams.
+ * Five names were brought in line with the confirmed 2027 dates list in
+ * December 2026 (edition numbers, and which CFO/COO conference two of them are).
  * This is the list a deal is allocated against and the list the sales CRM
  * reads over the bridge; it is transcribed here once and nowhere else.
  *
@@ -13,7 +15,7 @@
  * a key (see /api/programme/2027), renaming, re-dating or re-running the load
  * finds the same row again rather than guessing from its name -- so a deal
  * allocated to "OPS Miami" in September stays allocated after that row becomes
- * "2nd Annual Operating Partners Miami" in October.
+ * "3rd Annual Operating Partners Miami" in October.
  *
  * Dates: an exact day is stored as given. A month with the day still TBC is
  * stored as the 1st of that month with `tbc: 'day'`, and the UI says so
@@ -54,12 +56,14 @@ function normaliseSeries(id) {
 }
 
 // key, name, producer, series, location, date (YYYY-MM-DD or null), tbc ('' | 'day' | 'date')
+// `was`: the names the calendar gave this event before. An event already in the list under
+// one of them takes the new name once, by itself (applyConfirmedDates in programme-routes.js).
 const EVENTS = [
   // Gio & Karam -- 6
-  { key: 'ops-miami',           name: '2nd Annual Operating Partners Miami',                                  producer: 'Gio & Karam',   series: 'operating-partners',  location: 'Miami, USA',          date: '2027-02-25', tbc: '' },
-  { key: 'dt-new-york',         name: '3rd Annual AI, Data & Technology in Private Markets New York',         producer: 'Gio & Karam',   series: 'data-tech',           location: 'New York, USA',       date: '2027-05-20', tbc: '' },
+  { key: 'ops-miami',           name: '3rd Annual Operating Partners Miami',                                  producer: 'Gio & Karam',   series: 'operating-partners',  location: 'Miami, USA',          date: '2027-02-25', tbc: '', was: ['2nd Annual Operating Partners Miami'] },
+  { key: 'dt-new-york',         name: '2nd Annual AI, Data & Technology in Private Markets New York',         producer: 'Gio & Karam',   series: 'data-tech',           location: 'New York, USA',       date: '2027-05-20', tbc: '', was: ['3rd Annual AI, Data & Technology in Private Markets New York'] },
   { key: 'ops-west-coast',      name: '3rd Annual Operating Partners West Coast - Los Angeles',               producer: 'Gio & Karam',   series: 'operating-partners',  location: 'Los Angeles, USA',    date: '2027-09-23', tbc: '' },
-  { key: 'dt-london',           name: '3rd Annual AI, Data & Technology in Private Markets London',           producer: 'Gio & Karam',   series: 'data-tech',           location: 'London, UK',          date: '2027-10-07', tbc: '' },
+  { key: 'dt-london',           name: '2nd Annual AI, Data & Technology in Private Markets London',           producer: 'Gio & Karam',   series: 'data-tech',           location: 'London, UK',          date: '2027-10-07', tbc: '', was: ['3rd Annual AI, Data & Technology in Private Markets London'] },
   { key: 'sports-london',       name: '2nd Annual Sports Investing Forum London',                             producer: 'Gio & Karam',   series: 'sports-investing',    location: 'London, UK',          date: '2027-09-22',         tbc: '' },
   { key: 'sports-new-york',     name: 'Sports Investing Forum New York',                                      producer: 'Gio & Karam',   series: 'sports-investing',    location: 'New York, USA',       date: '2027-04-14',         tbc: '' },
 
@@ -74,12 +78,12 @@ const EVENTS = [
   { key: 'cfo-pm-miami',        name: '4th Annual CFO/COO Private Markets Miami',                             producer: 'Fidak',         series: 'cfo-coo', location: 'Miami, USA',          date: '2027-05-06', tbc: '' },
   { key: 'cfo-pd-london',       name: '9th Annual CFO/COO Private Debt London',                               producer: 'Fidak',         series: 'cfo-coo',                location: 'London, UK',          date: '2027-07-01', tbc: '' },
   { key: 'cfo-pm-los-angeles',  name: '4th Annual CFO/COO Private Markets Los Angeles',                       producer: 'Fidak',         series: 'cfo-coo', location: 'Los Angeles, USA',    date: '2027-10-27', tbc: '' },
-  { key: 'cfo-pm-chicago',      name: '9th Annual CFO/COO Private Markets Chicago',                           producer: 'Fidak',         series: 'cfo-coo', location: 'Chicago, USA',        date: '2027-10-14', tbc: '' },
+  { key: 'cfo-pm-chicago',      name: '9th Annual CFO/COO Private Equity & Debt Chicago',                     producer: 'Fidak',         series: 'cfo-coo', location: 'Chicago, USA',        date: '2027-10-14', tbc: '', was: ['9th Annual CFO/COO Private Markets Chicago'] },
   { key: 'cfo-pd-new-york',     name: '8th Annual CFO/COO Private Debt New York',                             producer: 'Fidak',         series: 'cfo-coo',                location: 'New York, USA',       date: '2027-11-09', tbc: '' },
 
   // Santos -- 5
   { key: 'cfo-pm-switzerland',  name: '4th Annual CFO/COO Private Markets Switzerland',                       producer: 'Santos',        series: 'cfo-coo', location: 'Switzerland',         date: '2027-03-18', tbc: '' },
-  { key: 'cfo-pm-san-francisco',name: '5th Annual CFO/COO Private Markets San Francisco',                     producer: 'Santos',        series: 'cfo-coo', location: 'San Francisco, USA',  date: '2027-06-24', tbc: '' },
+  { key: 'cfo-pm-san-francisco',name: '5th Annual CFO/COO Private Equity San Francisco',                      producer: 'Santos',        series: 'cfo-coo', location: 'San Francisco, USA',  date: '2027-06-24', tbc: '', was: ['5th Annual CFO/COO Private Markets San Francisco'] },
   { key: 'cfo-pe-london',       name: '9th Annual CFO/COO Private Equity London',                             producer: 'Santos',        series: 'cfo-coo',                location: 'London, UK',          date: '2027-07-01', tbc: '' },
   { key: 'cfo-pe-new-york',     name: '8th Annual CFO/COO Private Equity New York',                           producer: 'Santos',        series: 'cfo-coo',                location: 'New York, USA',       date: '2027-11-09', tbc: '' },
   { key: 'ofs-luxembourg',      name: '5th Operational Fund Summit Luxembourg',                               producer: 'Santos',        series: 'operational-fund',    location: 'Luxembourg',          date: '2027-11-17', tbc: '' },

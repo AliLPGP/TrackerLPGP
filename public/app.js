@@ -7380,15 +7380,22 @@ function renderProgrammeNotice() {
   return `<div class="pf-prog-notice" id="pfCalStrip"><span class="pf-prog-dot pf-prog-dot--suggested"></span><span><b>2027 calendar</b> · ${parts}</span><button class="btn btn-ghost btn-sm" onclick="togglePortfolioProgramme()">Review</button></div>`;
 }
 
-// Dates the list took from the confirmed calendar since anyone last looked: said once, then put away
+// Dates and names the list took from the confirmed calendar since anyone last looked: said once, then put away
 function renderConfirmedDatesNote() {
   const data = _programme2027.status === 'ready' ? _programme2027.data : null;
-  const ups = (data && data.date_updates) || [];
+  const ups = ((data && data.date_updates) || []).filter(u => u && (u.to || u.was));
   if (!ups.length) return '';
   const when = x => fmtEventDate({ event_date: x && x.date, date_tbc: x && x.tbc, programme_year: data.year }, { long: true });
-  const rows = ups.map(u => `<li><b>${esc(u.name)}</b> is now ${esc(when(u.to))} <span class="pf-dates-was">(was ${esc(when(u.from))})</span></li>`).join('');
+  const rows = ups.map(u => {
+    const renamed = u.was ? ` <span class="pf-dates-was">(was ${esc(u.was)})</span>` : '';
+    const dated = u.to ? ` is now ${esc(when(u.to))} <span class="pf-dates-was">(was ${esc(when(u.from))})</span>` : '';
+    return `<li><b>${esc(u.name)}</b>${renamed}${dated}</li>`;
+  }).join('');
+  const dates = ups.filter(u => u.to).length, names = ups.filter(u => u.was).length;
+  const count = (n, one, many) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
+  const what = dates && names ? count(ups.length, 'event', 'events') : names ? count(names, 'name', 'names') : count(dates, 'date', 'dates');
   return `<div class="pf-prog-notice pf-dates-note" id="pfDatesNote"><span class="pf-prog-dot pf-prog-dot--linked"></span>` +
-    `<div class="pf-dates-body"><b>${ups.length === 1 ? '1 date' : `${ups.length} dates`} updated from your confirmed 2027 calendar</b><ul>${rows}</ul></div>` +
+    `<div class="pf-dates-body"><b>${what} updated from your confirmed 2027 calendar</b><ul>${rows}</ul></div>` +
     `<button class="btn btn-ghost btn-sm" onclick="dismissConfirmedDates()">OK</button></div>`;
 }
 async function dismissConfirmedDates() {
