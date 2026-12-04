@@ -8350,6 +8350,8 @@ async function loadDeals() {
     } else {
       banner.style.display = 'none';
     }
+    renderDealYears();
+    renderDealMonths();
     renderDealsTable();
   } catch { showToast('Failed to load deals', 'error'); }
 }
@@ -8367,8 +8369,27 @@ function scrollToLastInvoice(e) {
 
 function copyNextInvoice() {
   const el = document.getElementById('dealNextInvNum');
-  if (!el) return;
-  navigator.clipboard.writeText(el.textContent).then(() => showToast('Copied!', 'success'));
+  if (!el || !el.textContent) return;
+  const done = () => showToast(`Copied ${el.textContent}`, 'success');
+  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(el.textContent).then(done, () => showToast('Could not copy. The number is ' + el.textContent, 'error'));
+  else showToast('The next number is ' + el.textContent, 'info');
+}
+
+// Years added with + are remembered on this device, so the tab is still there next time
+const DEAL_YEARS_KEY = 'lpgp:dealYears';
+function dealExtraYears() {
+  try { return (JSON.parse(localStorage.getItem(DEAL_YEARS_KEY)) || []).map(String).filter(y => /^\d{4}$/.test(y)); } catch { return []; }
+}
+// The year tabs: every year a deal is filed under, any year added with +, and 2027
+function renderDealYears() {
+  const box = document.getElementById('dealYearFilters');
+  if (!box) return;
+  const years = new Set(['2027', ...dealExtraYears()]);
+  dealsData.forEach(d => { const y = dealYearOf(d); if (y) years.add(y); });
+  if (_dealYearFilter !== 'all') years.add(_dealYearFilter);
+  const tab = (yr, label) => `<button class="deal-q-btn${_dealYearFilter === yr ? ' active' : ''}" data-yr="${yr}" onclick="setDealYear(this,'${yr}')">${label}</button>`;
+  box.innerHTML = tab('all', 'All') + [...years].sort((a, b) => b.localeCompare(a)).map(y => tab(y, y)).join('') +
+    '<button class="deal-q-btn deal-q-add" onclick="addDealYear()" title="Add a year" aria-label="Add a year">+</button>';
 }
 
 function setDealYear(btn, yr) {
@@ -8377,53 +8398,162 @@ function setDealYear(btn, yr) {
   renderDealsTable();
 }
 
+// + turns into a small box to type the year in; Enter adds it, Esc leaves it
 function addDealYear() {
-  const yr = prompt('Enter year (e.g. 2028):');
-  if (!yr || !/^\d{4}$/.test(yr.trim())) return;
-  const container = document.getElementById('dealYearFilters');
-  const addBtn = container.querySelector('.deal-q-add');
-  const btn = document.createElement('button');
-  btn.className = 'deal-q-btn';
-  btn.dataset.yr = yr.trim();
-  btn.textContent = yr.trim();
-  btn.onclick = () => setDealYear(btn, yr.trim());
-  container.insertBefore(btn, addBtn);
+  const box = document.getElementById('dealYearFilters');
+  const add = box?.querySelector('.deal-q-add');
+  if (!add || box.querySelector('.deal-q-yearin')) return;
+  const input = document.createElement('input');
+  input.className = 'deal-q-yearin'; input.type = 'text'; input.inputMode = 'numeric'; input.maxLength = 4;
+  input.placeholder = 'Year'; input.setAttribute('aria-label', 'Year to add');
+  let done = false;
+  const finish = keep => {
+    if (done) return;
+    done = true;
+    const yr = input.value.trim();
+    if (keep && /^20\d{2}$/.test(yr)) {
+      try { localStorage.setItem(DEAL_YEARS_KEY, JSON.stringify([...new Set([...dealExtraYears(), yr])])); } catch { /* the tab still shows until the page is reloaded */ }
+      _dealYearFilter = yr;
+      renderDealYears();
+      renderDealsTable();
+      document.querySelector(`#dealYearFilters [data-yr="${yr}"]`)?.focus();
+      return;
+    }
+    if (keep && yr) showToast('Type the year as four digits, like 2028', 'error');
+    renderDealYears();
+    document.querySelector('#dealYearFilters .deal-q-add')?.focus();
+  };
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
+  });
+  input.addEventListener('blur', () => finish(!!input.value.trim()));
+  add.replaceWith(input);
+  input.focus();
 }
 
 function setDealQ(btn, q) {
   _dealQFilter = q;
-  document.querySelectorAll('[data-q]').forEach(b => b.classList.toggle('active', b.dataset.q === q));
+  document.querySelectorAll('#page-deals [data-q]').forEach(b => b.classList.toggle('active', b.dataset.q === q));
   renderDealsTable();
+}
+
+// The two month lists run from the first month any deal belongs to, to the last
+function renderDealMonths() {
+  const from = document.getElementById('dealRangeFrom'), to = document.getElementById('dealRangeTo');
+  if (!from || !to) return;
+  const keys = dealsData.map(dealMonthKey).filter(Boolean).concat([_dealRangeFrom, _dealRangeTo].filter(Boolean)).sort();
+  const months = [];
+  if (keys.length) {
+    let [y, m] = keys[0].split('-').map(Number);
+    const [ly, lm] = keys[keys.length - 1].split('-').map(Number);
+    for (let i = 0; i < 240 && (y < ly || (y === ly && m <= lm)); i++) {
+      months.push(`${y}-${String(m).padStart(2, '0')}`);
+      if (++m > 12) { m = 1; y++; }
+    }
+  }
+  const label = k => `${DEAL_MONTHS[+k.slice(5) - 1]} ${k.slice(0, 4)}`;
+  const fill = (sel, any, cur, list) => {
+    sel.innerHTML = `<option value="">${any}</option>` + list.map(k => `<option value="${k}"${k === cur ? ' selected' : ''}>${label(k)}</option>`).join('');
+    sel.classList.toggle('is-set', !!cur);
+  };
+  fill(from, 'From any month', _dealRangeFrom, months);
+  fill(to, 'any month', _dealRangeTo, [...months].reverse());
 }
 
 function setDealRange() {
   _dealRangeFrom = document.getElementById('dealRangeFrom')?.value || '';
   _dealRangeTo   = document.getElementById('dealRangeTo')?.value   || '';
+  // Chosen the wrong way round: read it as the same two months in order
+  if (_dealRangeFrom && _dealRangeTo && _dealRangeFrom > _dealRangeTo) [_dealRangeFrom, _dealRangeTo] = [_dealRangeTo, _dealRangeFrom];
   const active = _dealRangeFrom || _dealRangeTo;
   document.getElementById('dealRangeClear')?.classList.toggle('hidden', !active);
   // When a range is active, clear Q/year filters so they don't conflict
   if (active) {
     _dealQFilter = 'all';
     _dealYearFilter = 'all';
-    document.querySelectorAll('[data-q]').forEach(b => b.classList.toggle('active', b.dataset.q === 'all'));
-    document.querySelectorAll('[data-yr]').forEach(b => b.classList.toggle('active', b.dataset.yr === 'all'));
+    document.querySelectorAll('#page-deals [data-q]').forEach(b => b.classList.toggle('active', b.dataset.q === 'all'));
+    document.querySelectorAll('#page-deals [data-yr]').forEach(b => b.classList.toggle('active', b.dataset.yr === 'all'));
   }
+  renderDealMonths();
   renderDealsTable();
 }
 
 function clearDealRange() {
   _dealRangeFrom = ''; _dealRangeTo = '';
-  const from = document.getElementById('dealRangeFrom');
-  const to   = document.getElementById('dealRangeTo');
-  if (from) from.value = '';
-  if (to)   to.value   = '';
   document.getElementById('dealRangeClear')?.classList.add('hidden');
+  renderDealMonths();
   renderDealsTable();
+}
+
+// Back to every deal: the search, the rep, the event, the year, the quarter and the months
+function clearDealFilters() {
+  const search = document.getElementById('dealSearch'), by = document.getElementById('dealByFilter'), ev = document.getElementById('dealEventFilter');
+  if (search) search.value = '';
+  if (by) by.value = '';
+  if (ev) ev.value = '';
+  _dealEventFilter = ''; _dealQFilter = 'all'; _dealYearFilter = 'all'; _dealRangeFrom = ''; _dealRangeTo = '';
+  document.getElementById('dealRangeClear')?.classList.add('hidden');
+  document.querySelectorAll('#page-deals [data-q]').forEach(b => b.classList.toggle('active', b.dataset.q === 'all'));
+  renderDealYears();
+  renderDealMonths();
+  renderDealsTable();
+}
+
+// Under the figures: how many deals are listed and what narrowed them, with one way back
+function renderDealShown(filtered) {
+  const el = document.getElementById('dealShown');
+  if (!el) return;
+  const total = dealsData.length, n = filtered.length;
+  const search = (document.getElementById('dealSearch')?.value || '').trim();
+  const by = document.getElementById('dealByFilter')?.value || '';
+  const evSel = document.getElementById('dealEventFilter');
+  const evName = _dealEventFilter ? [...(evSel?.options || [])].find(o => o.value === String(_dealEventFilter))?.textContent || 'one event' : '';
+  const mLabel = k => `${DEAL_MONTHS[+k.slice(5) - 1]} ${k.slice(0, 4)}`;
+  const Q_WORDS = { Q1: 'Nov to Jan', Q2: 'Feb to Apr', Q3: 'May to Jul', Q4: 'Aug to Oct' };
+  const chips = [];
+  if (_dealRangeFrom || _dealRangeTo) chips.push(_dealRangeFrom && _dealRangeTo ? (_dealRangeFrom === _dealRangeTo ? mLabel(_dealRangeFrom) : `${mLabel(_dealRangeFrom)} to ${mLabel(_dealRangeTo)}`) : _dealRangeFrom ? `From ${mLabel(_dealRangeFrom)}` : `Up to ${mLabel(_dealRangeTo)}`);
+  if (_dealYearFilter !== 'all') chips.push(_dealYearFilter);
+  if (_dealQFilter !== 'all') chips.push(`${_dealQFilter} (${Q_WORDS[_dealQFilter]})`);
+  if (by) chips.push(`Rep ${by}`);
+  if (evName) chips.push(evName);
+  if (search) chips.push(`\u201c${search}\u201d`);
+  const count = !chips.length || n === total ? `${n} deal${n === 1 ? '' : 's'}` : `${n} of ${total} deal${total === 1 ? '' : 's'}`;
+  el.innerHTML = `<b>${count}</b>` + chips.map(c => `<span class="dl-chip">${esc(c)}</span>`).join('') +
+    (chips.length ? '<button type="button" class="dl-link" onclick="clearDealFilters()">Clear filters</button>' : '');
+  const all = document.getElementById('dealSelectAll');
+  if (all) {
+    const every = n > 0 && filtered.every(d => _selectedDealIds.has(d.id));
+    all.hidden = !n;
+    all.classList.toggle('is-on', every);
+    all.setAttribute('aria-pressed', every ? 'true' : 'false');
+    all.querySelector('span').textContent = every ? 'Clear selection' : 'Select all';
+  }
 }
 
 function setDealEvent(eventId) {
   _dealEventFilter = eventId;
   renderDealsTable();
+}
+
+// The month a deal belongs to as YYYY-MM: its business month ("26 - Sep"), or
+// failing that the month of its invoice. null when neither is known.
+function dealMonthKey(d) {
+  const raw = (d.deal_month || '').trim();
+  if (!raw) return d.invoice_date ? String(d.invoice_date).slice(0, 7) : null;
+  const m = raw.match(/^(\d{2})\s*[-–]\s*([A-Za-z]{3})/);
+  if (!m) return null;
+  const yr2 = parseInt(m[1], 10);
+  const mo = DEAL_MONTHS.findIndex(mn => mn.toLowerCase() === m[2].toLowerCase()) + 1;
+  return mo ? `${yr2 >= 50 ? 1900 + yr2 : 2000 + yr2}-${String(mo).padStart(2, '0')}` : null;
+}
+// The year tab a deal sits under: the year it is filed for, else its invoice's
+// year, else the year of its business month.
+function dealYearOf(d) {
+  if (d.fiscal_year) return String(d.fiscal_year);
+  if (d.invoice_date) return String(d.invoice_date).slice(0, 4);
+  const mk = dealMonthKey(d);
+  return mk ? mk.slice(0, 4) : null;
 }
 
 function dealPassesFilter(d) {
@@ -8439,27 +8569,9 @@ function dealPassesFilter(d) {
   }
   // Q1/Q2/Q3/Q4 and Year tabs → invoice_date (tax purposes)
   const invDateStr   = d.invoice_date ? String(d.invoice_date).slice(0, 10) : null;
-  const invYear      = invDateStr ? parseInt(invDateStr.slice(0, 4), 10) : null;
   const invMonthNum  = invDateStr ? parseInt(invDateStr.slice(5, 7), 10) : null;
   // Range filter → deal_month field (business month, independent of invoice date)
-  // deal_month stored as "YY - Mon" text; convert to YYYY-MM for comparison
-  const MONTHS_SHORT_F = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-  const dealMonthStr = (() => {
-    const raw = (d.deal_month || '').trim();
-    if (!raw) {
-      // fall back to invoice_date
-      if (!invDateStr) return null;
-      return invDateStr.slice(0, 7); // YYYY-MM
-    }
-    // parse "YY - Mon" → YYYY-MM
-    const m = raw.match(/^(\d{2})\s*[-–]\s*([A-Za-z]{3})/);
-    if (!m) return null;
-    const yr2 = parseInt(m[1], 10);
-    const fullYr = yr2 >= 0 && yr2 <= 99 ? (yr2 >= 50 ? 1900 + yr2 : 2000 + yr2) : yr2;
-    const mo = MONTHS_SHORT_F.findIndex(mn => mn.toLowerCase() === m[2].toLowerCase()) + 1;
-    if (!mo) return null;
-    return `${fullYr}-${String(mo).padStart(2,'0')}`;
-  })();
+  const dealMonthStr = dealMonthKey(d);
   if (_dealRangeFrom || _dealRangeTo) {
     if (!dealMonthStr) return false;
     if (_dealRangeFrom && dealMonthStr < _dealRangeFrom) return false;
@@ -8471,10 +8583,7 @@ function dealPassesFilter(d) {
     // year encoded in the business month ("26 - Sep"), so a deal entered with
     // neither an explicit year nor an invoice date still lands on a year tab
     // instead of only showing under All Years.
-    const dealYear = d.fiscal_year ? String(d.fiscal_year)
-                   : invYear       ? String(invYear)
-                   : dealMonthStr  ? dealMonthStr.slice(0, 4)
-                   : null;
+    const dealYear = dealYearOf(d);
     if (!dealYear || dealYear !== yr) return false;
   }
   if (q !== 'all') {
@@ -8508,8 +8617,16 @@ function renderDealsTable() {
 
   if (!filtered.length) {
     tbody.innerHTML = ''; tfoot.innerHTML = '';
+    window._dealCurrentFiltered = [];
+    // Nothing matches the filters is not the same as no deals at all
+    const narrowed = dealsData.length > 0;
+    empty.querySelector('.empty-title').textContent = narrowed ? 'No deals match' : 'No deals here yet';
+    empty.querySelector('.empty-hint').textContent = narrowed ? 'Nothing fits the search and filters above. Clear them to see every deal.' : 'Add a deal, or bring them in from a spreadsheet with Import CSV.';
+    empty.querySelector('[data-empty="add"]').hidden = narrowed;
+    empty.querySelector('[data-empty="clear"]').hidden = !narrowed;
     empty.classList.remove('hidden');
     renderDealTotals([], tfoot);
+    renderDealShown([]);
     return;
   }
   empty.classList.add('hidden');
@@ -8606,6 +8723,7 @@ function renderDealsTable() {
   // Totals for one event count only its share of split deals
   renderDealTotals(filtered.map(d => { const sh = dealEventShare(d); return sh ? { ...d, amount: sh.amount, paid_inc_vat: sh.paid_inc_vat, tax_vat: sh.tax_vat } : d; }), tfoot);
   renderDealsByInitials(filtered);
+  renderDealShown(filtered);
   updateDealSelectionUI();
 }
 
@@ -9003,20 +9121,27 @@ function renderDealTotals(filtered, tfoot) {
   window._dealTotalsFiltered = filtered;
 
   const paidCount = filtered.filter(d => (parseFloat(d.paid_inc_vat) || 0) > 0).length;
-  const card = (label, value, sub, extra = '', attrs = '') => `
-      <div class="deal-stat-card ${extra}" ${attrs}>
-        <div class="deal-stat-label">${label}</div>
-        <div class="deal-stat-value">${value}</div>
-        <div class="deal-stat-sub">${sub}</div>
-      </div>`;
+  const n = filtered.length;
+  const ICON = d => `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const cell = (cls, icon, label, value, sub, tag = 'div', attrs = '') => `
+      <${tag} class="dl-sum-cell ${cls}" ${attrs}>
+        <span class="dl-sum-k">${ICON(icon)}${label}</span>
+        <span class="dl-sum-v">${value}</span>
+        <span class="dl-sum-s">${sub}</span>
+      </${tag}>`;
+  const share = n ? Math.round((paidCount / n) * 100) : 0;
   document.getElementById('dealTotals').innerHTML = `
-    <div class="deal-stat-cards">
-      ${card('Deal value', `£${fmt(totalDeal)}`, `${filtered.length} deal${filtered.length === 1 ? '' : 's'}`)}
-      ${card('Paid inc VAT', `£${fmt(totalPaid)}`, `${paidCount} of ${filtered.length} deals have paid`)}
-      ${card(`Tax / VAT${_dealQFilter !== 'all' ? ` · ${_dealQFilter}` : ''}`, `£${fmt(totalTax)}`,
-             '<span class="deal-stat-link">By company ›</span>', 'ds--vat', 'onclick="openVatBreakdown()" title="VAT by company"')}
-      ${card('Remaining', `£${fmt(Math.max(0, remaining))}`, remaining > 0 ? 'Still to collect' : 'Nothing outstanding',
-             remaining > 0 ? 'ds--remaining' : 'ds--remaining is-clear')}
+    <div class="dl-sum">
+      ${cell('dl-sum--value', '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/>',
+             'Deal value', `£${fmt(totalDeal)}`, `${n} deal${n === 1 ? '' : 's'}`)}
+      ${cell('dl-sum--paid', '<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/>',
+             'Paid inc VAT', `£${fmt(totalPaid)}`,
+             `<span class="dl-meter" role="img" aria-label="${paidCount} of ${n} deals have paid"><i style="width:${share}%"></i></span><span>${paidCount} of ${n} deal${n === 1 ? ' has' : 's have'} paid</span>`)}
+      ${cell('dl-sum--vat', '<line x1="19" y1="5" x2="5" y2="19"/><circle cx="6.5" cy="6.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/>',
+             `Tax / VAT${_dealQFilter !== 'all' ? ` · ${_dealQFilter}` : ''}`, `£${fmt(totalTax)}`,
+             '<span class="deal-stat-link">By company ›</span>', 'button', 'type="button" onclick="openVatBreakdown()" title="See the VAT company by company"')}
+      ${cell(remaining > 0 ? 'dl-sum--left' : 'dl-sum--left is-clear', '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+             'Remaining', `£${fmt(Math.max(0, remaining))}`, remaining > 0 ? 'Still to collect' : 'Nothing outstanding')}
     </div>`;
 }
 
