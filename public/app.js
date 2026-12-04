@@ -6645,15 +6645,13 @@ async function htDeleteInvoice(id) {
 
 async function refreshNotifBadge() {
   try {
-    const [hrRes, agRes, pdRes] = await Promise.all([
+    const [hrRes, pdRes] = await Promise.all([
       fetch('/api/holiday-requests/count'),
-      fetch('/api/agenda-notifications'),
       fetch('/api/deals/portal-new')
     ]);
     const { count: hrCount } = hrRes.ok ? await hrRes.json() : { count: 0 };
-    const agItems = agRes.ok ? await agRes.json() : [];
     const pdItems = pdRes.ok ? await pdRes.json() : [];
-    const total = hrCount + agItems.length + pdItems.length;
+    const total = hrCount + pdItems.length;
     const badge = document.getElementById('notifBadge');
     badge.textContent = total;
     badge.classList.toggle('hidden', total === 0);
@@ -6678,15 +6676,13 @@ async function loadNotifPanel() {
   const list = document.getElementById('notifList');
   list.innerHTML = '<div class="notif-empty">Loading…</div>';
   try {
-    const [hrRes, agRes, pdRes] = await Promise.all([
+    const [hrRes, pdRes] = await Promise.all([
       fetch('/api/holiday-requests?status=pending'),
-      fetch('/api/agenda-notifications'),
       fetch('/api/deals/portal-new')
     ]);
     const hrItems = hrRes.ok ? await hrRes.json() : [];
-    const agItems = agRes.ok ? await agRes.json() : [];
     const pdItems = pdRes.ok ? await pdRes.json() : [];
-    if (!hrItems.length && !agItems.length && !pdItems.length) { list.innerHTML = '<div class="notif-empty">No pending notifications</div>'; return; }
+    if (!hrItems.length && !pdItems.length) { list.innerHTML = '<div class="notif-empty">No pending notifications</div>'; return; }
     const dealHtml = pdItems.map(d => {
       const since = new Date(d.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
       return `<div class="notif-item" id="pd-notif-${d.id}">
@@ -6695,16 +6691,6 @@ async function loadNotifPanel() {
         <div class="notif-item-actions">
           <button class="notif-approve-btn" onclick="openPortalDeal(${d.id})">Open</button>
           <button class="notif-deny-btn" onclick="dismissPortalDeal(${d.id})">Dismiss</button>
-        </div>
-      </div>`;
-    }).join('');
-    const agendaHtml = agItems.map(a => {
-      const since = new Date(a.uploaded_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-      return `<div class="notif-item" id="ag-notif-${a.id}">
-        <div class="notif-item-name">📋 Agenda uploaded</div>
-        <div class="notif-item-meta">${esc(a.employee_name)} · ${esc(a.event_name)} · ${since}</div>
-        <div class="notif-item-actions">
-          <button class="notif-approve-btn" onclick="dismissAgendaNotif(${a.id})">✓ Dismiss</button>
         </div>
       </div>`;
     }).join('');
@@ -6727,7 +6713,7 @@ async function loadNotifPanel() {
         </div>
       </div>`;
     }).join('');
-    list.innerHTML = dealHtml + agendaHtml + hrHtml;
+    list.innerHTML = dealHtml + hrHtml;
   } catch { list.innerHTML = '<div class="notif-empty">Failed to load</div>'; }
 }
 
@@ -6754,14 +6740,6 @@ async function openPortalDeal(id) {
   for (let i = 0; i < 40 && !(dealsData || []).some(x => x.id === id); i++) await new Promise(r => setTimeout(r, 100));
   if ((dealsData || []).some(x => x.id === id)) openDealModal(id);
   else markPortalDealSeen(id);
-}
-
-async function dismissAgendaNotif(id) {
-  await fetch(`/api/agenda-notifications/${id}/read`, { method: 'PUT' });
-  document.getElementById(`ag-notif-${id}`)?.remove();
-  const remaining = document.querySelectorAll('#notifList .notif-item').length;
-  if (!remaining) document.getElementById('notifList').innerHTML = '<div class="notif-empty">No pending notifications</div>';
-  refreshNotifBadge();
 }
 
 async function reviewHolidayRequest(id, action) {

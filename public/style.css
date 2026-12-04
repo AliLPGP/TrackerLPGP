@@ -9345,7 +9345,7 @@ button.dl-sum-cell:focus-visible { outline: 2px solid var(--accent); outline-off
 .emp-boxes { columns: 3 400px; column-gap: 16px; }
 .emp-boxes.is-one { columns: auto; max-width: 760px; }
 .emp-box {
-  --tone: var(--lpgp-electric); --tone-ink: var(--lpgp-electric); --tone-soft: rgb(var(--accent-rgb) / .10);
+  --tone: var(--lpgp-electric); --tone-ink: #1a5fd0; --tone-soft: rgb(var(--accent-rgb) / .10);
   break-inside: avoid; margin: 0 0 16px; overflow: hidden; border-radius: 6px;
   background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-card);
 }
@@ -9519,10 +9519,13 @@ body:not(.login-body)::before { background: none; }
   .sidebar .nav-pill { background: rgb(255 255 255 / 0.10); border: 0; border-bottom: 2px solid var(--accent); box-shadow: none; }
   :root:not([data-theme="dark"]) .sidebar .nav-pill { border-bottom-color: #5b78ff; }
 }
-/* Employees, by department: every box in black and white (the blue stays for what can be pressed) */
-:root .emp-box, :root .emp-box[class*="is-t"], :root .emp-box.is-none { --tone: var(--text); --tone-ink: var(--text); --tone-soft: transparent; }
+/* Employees, by department: black and white, with a little of each department's own blue — on the
+   square with its initials, down the edge of its box, and lightly behind its people's initials.
+   Names and figures stay black, and there is no wash of colour behind the heading. */
 :root .emp-box-head { background: none; }
-:root .emp-box-ico { color: var(--surface); box-shadow: none; }
+:root .emp-box-ico { box-shadow: none; }
+/* On black, three of the blues are too pale for white initials: those squares go a shade deeper */
+[data-theme="dark"] .emp-box:is(.is-t0, .is-t2, .is-t4) .emp-box-ico { background: color-mix(in srgb, var(--tone) 82%, #000); }
 /* No glow behind the Salary summary or the first Deals figure; progress in one flat colour */
 .pay-run::before { display: none; }
 .pay-run-bar span { background: var(--positive); }
