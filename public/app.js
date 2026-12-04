@@ -4345,8 +4345,10 @@ function paySelfRowHtml(row, m, year, month) {
     btns = `<button class="btn btn-primary btn-sm" onclick="openPayModal({ id: ${id}, year: ${year}, month: ${month} })">Mark paid</button>`
       + (m.status === 'later' ? `<button class="btn btn-ghost btn-sm" onclick="payUnskip(${m.skip_id})">Undo</button>` : `<button class="btn btn-ghost btn-sm" onclick="openPaySkip(${id}, ${year}, ${month})">Skip</button>`) + change;
   } else if (m.logged > 0.005) { fig = payMoney(m.logged, cur); chip = '<span class="co-chip is-ok">Paid</span>'; btns = change; }
-  else if (m.status === 'rolled') { fig = '—'; chip = '<span class="co-chip">Nothing paid</span>'; }
-  else { fig = '—'; chip = '<span class="co-chip is-ok">Already paid</span>'; }
+  else {
+    fig = '—'; chip = m.status === 'rolled' ? '<span class="co-chip">Nothing paid</span>' : '<span class="co-chip is-ok">Already paid</span>';
+    btns = `<button class="btn btn-ghost btn-sm" onclick="openPayModal({ id: ${id}, year: ${year}, month: ${month}, log: true })">Log payment</button>`;
+  }
   return `<div class="pay-row is-${owing ? 'due' : m.status === 'none' ? 'none' : 'paid'}">
       <span class="pay-av" aria-hidden="true">${esc(payInitials(row.name))}</span>
       <div class="pay-who"><button class="emp-link" onclick="openPayPerson(${id}, ${year})">${esc(row.name || '')}</button>${notes.length ? `<small>${notes.map(n => esc(n)).join(' · ')}</small>` : ''}</div>
@@ -4650,11 +4652,12 @@ function openPayModal(opts) {
   const row = opts.id ? payPerson(opts.id, year) : null;
   const pay = opts.editId && row ? (row.payments || []).find(p => Number(p.id) === Number(opts.editId)) : null;
   const anyMonth = !!row && !opts.month && !pay && !opts.topUp;
-  const title = pay ? 'Change a payment' : opts.topUp ? 'Pay the rest' : row && !anyMonth ? `Mark ${esc(row.name || '')} as paid` : 'Log a payment';
+  const logOnly = !!opts.log && !pay && !opts.topUp;   // a month that is not waiting to be paid
+  const title = pay ? 'Change a payment' : opts.topUp ? 'Pay the rest' : row && !anyMonth && !logOnly ? `Mark ${esc(row.name || '')} as paid` : 'Log a payment';
   const monthBox = change => `<div class="form-group"><label>Month</label><input id="payOneMonth" class="form-control" type="month" placeholder="e.g. ${now.year}-${String(now.month).padStart(2, '0')}" value="${year}-${String(month).padStart(2, '0')}"${change ? ' onchange="payOneChanged()"' : ''}></div>`;
   payDialog('payOneModal', `
     <div class="modal-header"><h2>${title}</h2><button class="modal-close" onclick="closeModal('payOneModal')">✕</button></div>
-    ${row && _payOne.fixed ? (anyMonth ? `<p class="pay-lead">${esc(row.name || '')}</p>${monthBox(true)}` : `<p class="pay-lead">${pay || opts.topUp ? esc(row.name || '') + ' · ' : ''}${MONTHS[month]} ${year}</p>`) : `
+    ${row && _payOne.fixed ? (anyMonth ? `<p class="pay-lead">${esc(row.name || '')}</p>${monthBox(true)}` : `<p class="pay-lead">${pay || opts.topUp || logOnly ? esc(row.name || '') + ' · ' : ''}${MONTHS[month]} ${year}</p>`) : `
     <div class="form-row">
       <div class="form-group"><label>Person</label><select id="payOneWho" class="form-control" data-search="person" onchange="payOneChanged()"><option value="">Choose…</option>${payPeopleOptions(year)}</select></div>
       ${monthBox(true)}
@@ -4664,7 +4667,7 @@ function openPayModal(opts) {
     <p class="pay-hint" id="payOneHint"></p>
     ${pay ? '' : `<div class="pay-attach" id="payOneAttach"></div>`}
     <div class="form-group"><label>Note <span class="dm-opt">optional</span></label><input id="payOneNote" class="form-control" type="text" maxlength="200" value="${pay ? esc(pay.notes || '') : ''}" placeholder="e.g. Bank transfer"></div>
-    <div><button class="btn btn-ghost" onclick="closeModal('payOneModal')">Cancel</button><button class="btn btn-primary" id="payOneGo" onclick="submitPayOne()">${pay ? 'Save' : row && !opts.topUp && !anyMonth ? 'Mark as paid' : 'Log payment'}</button></div>`);
+    <div><button class="btn btn-ghost" onclick="closeModal('payOneModal')">Cancel</button><button class="btn btn-primary" id="payOneGo" onclick="submitPayOne()">${pay ? 'Save' : row && !opts.topUp && !anyMonth && !logOnly ? 'Mark as paid' : 'Log payment'}</button></div>`);
   if (!pay) payOneChanged(true);
   setTimeout(() => document.getElementById(row || pay ? 'payOneAmount' : 'payOneWho')?.focus(), 60);
 }
@@ -4711,6 +4714,7 @@ function payOneChanged(first) {
     else if (m.status === 'none') text = `${MONTHS[o.month]} is marked as nothing owed. Logging a payment undoes that.`;
     // (a payslip's figure knows nothing of the tracker's deductions, so they are offered to
     // take off; a self-employed month's figure already has them, and any advance, taken off)
+    else if (!payIsPayroll(row) && m.status === 'rolled') text = `Nothing is logged for ${MONTHS[o.month]}. Their pay is ${payMoney(m.due, cur)} a month; a payment logged here counts towards what they are owed.`;
     else if (payIsPayroll(row)) text = [paySourceNote(row, m), m.deduction > 0.005 ? `${payMoney(m.deduction, cur)} to take off for days off or deductions: <button type="button" class="dm-link" onclick="payOneTakeOff(${m.deduction})">take it off</button>` : ''].filter(Boolean).join('. ') + '.';
     else text = Math.abs(m.left - m.due) > 0.005 ? esc([`${payMoney(m.due, cur)} a month`, ...payMonthStory(row, m, cur)].join(' · ')) + '.' : 'Their monthly pay.';
   } else if (row) text = `${esc(row.name || '')} is not on the books for ${MONTHS[o.month]} ${o.year}. You can still log a payment.`;
@@ -5231,7 +5235,9 @@ function renderPayPerson() {
     if (met && met.other > 0.005) anyOther = true;
     const mini = met ? `<span class="pay-mini" aria-hidden="true">${met.own > 0.005 ? `<i class="is-paid" style="width:${w(met.own)}%"></i>` : ''}${met.other > 0.005 ? `<i class="is-ahead" style="width:${w(met.other)}%"></i>` : ''}${met.left > 0.005 && come ? `<i class="is-owed${late || partLate ? ' is-late' : ''}" style="width:${w(met.left)}%"></i>` : ''}</span>` : '<span class="pay-mini is-off" aria-hidden="true"></span>';
     const act = m.status === 'none' ? (m.skip_id ? `<button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();payUnskip(${m.skip_id})">Undo</button>` : '')
-      : !payroll ? (owingSelf ? `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();openPayModal({ id: ${id}, year: ${year}, month: ${m.month} })">Mark paid</button>` : '')
+      : !payroll ? (owingSelf ? `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();openPayModal({ id: ${id}, year: ${year}, month: ${m.month} })">Mark paid</button>`
+        // (nothing was logged in the month: it can still take a payment)
+        : m.logged > 0.005 ? '' : `<button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();openPayModal({ id: ${id}, year: ${year}, month: ${m.month}, log: true })">Log payment</button>`)
       : part ? `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();openPayModal({ id: ${id}, year: ${year}, month: ${m.month}, topUp: true })">Pay the rest</button>`
       : !m.paid ? `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();openPayModal({ id: ${id}, year: ${year}, month: ${m.month} })">Mark paid</button>` : '';
     const f = m.figures;
