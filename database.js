@@ -466,7 +466,10 @@ async function runMigrations() {
   // Full-time or part-time: stated in their employment contract
   await sql(`ALTER TABLE employees ADD COLUMN IF NOT EXISTS working_pattern TEXT NOT NULL DEFAULT 'full-time'`);
   // Also on the contract's cover page: where they work, the country, and their schedule
-  await sql(`ALTER TABLE employees ADD COLUMN IF NOT EXISTS work_arrangement TEXT NOT NULL DEFAULT 'remote'`);
+  // In the office unless the admin says otherwise. People already on the system keep what
+  // their record says (the column used to default to remote).
+  await sql(`ALTER TABLE employees ADD COLUMN IF NOT EXISTS work_arrangement TEXT NOT NULL DEFAULT 'office'`);
+  await sql(`ALTER TABLE employees ALTER COLUMN work_arrangement SET DEFAULT 'office'`);
   await sql(`ALTER TABLE employees ADD COLUMN IF NOT EXISTS country TEXT NOT NULL DEFAULT ''`);
   await sql(`ALTER TABLE employees ADD COLUMN IF NOT EXISTS work_schedule TEXT NOT NULL DEFAULT ''`);
   // Payroll staff added from now on complete the new starter form at onboarding; the
@@ -537,6 +540,11 @@ async function runMigrations() {
   await sql(`ALTER TABLE employee_contracts ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'upload'`);
   await sql(`ALTER TABLE employee_contracts ADD COLUMN IF NOT EXISTS fields JSONB`);
   await sql(`ALTER TABLE employee_contracts ALTER COLUMN file_data DROP NOT NULL`);
+  // When their signed copy was emailed to them (and to which address), and when they were
+  // last emailed that it is ready to sign
+  await sql(`ALTER TABLE employee_contracts ADD COLUMN IF NOT EXISTS emailed_at TIMESTAMPTZ`);
+  await sql(`ALTER TABLE employee_contracts ADD COLUMN IF NOT EXISTS emailed_to TEXT`);
+  await sql(`ALTER TABLE employee_contracts ADD COLUMN IF NOT EXISTS invited_at TIMESTAMPTZ`);
 
   // Formal warnings given to a member of staff; they see them in their portal
   await sql(`

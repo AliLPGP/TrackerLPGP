@@ -78,10 +78,10 @@ function _updateThemeBtn(theme) {
   if (!icon || !label) return;
   if (theme === 'dark') {
     icon.textContent  = '☀️';
-    label.textContent = 'Light Mode';
+    label.textContent = 'Light mode';
   } else {
     icon.textContent  = '🌙';
-    label.textContent = 'Dark Mode';
+    label.textContent = 'Dark mode';
   }
 }
 
@@ -158,7 +158,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Deep-link / PWA shortcut support: /?page=salary opens that page directly
   try {
     const startPage = new URLSearchParams(window.location.search).get('page');
-    const validPages = ['dashboard','tracking','salary','employees','reports','calendar','admins','hotels','expenses','subscriptions','portfolio','deals','eventkit','spending','companies'];
+    const validPages = ['dashboard','salary','employees','reports','calendar','admins','hotels','expenses','subscriptions','portfolio','deals','eventkit','spending','companies'];
     if (startPage && validPages.includes(startPage)) {
       navigate(startPage);
       // tidy the URL so a manual refresh doesn't re-trigger
@@ -254,6 +254,7 @@ function initSidebarCollapse() {
 const ACCOUNTS_PAGES = ['dashboard', 'calendar', 'deals', 'portfolio', 'expenses', 'subscriptions', 'hotels'];
 
 function navigate(page) {
+  if (page === 'tracking') page = 'dashboard'; // daily tracking was retired; old links land on the dashboard
   // Salary and Employees sections are admin-only
   if (['salary', 'employees', 'spending', 'companies'].includes(page) && currentUser?.role !== 'admin') return;
   if (currentUser?.role === 'accounts' && !ACCOUNTS_PAGES.includes(page)) return;
@@ -266,7 +267,25 @@ function navigate(page) {
   if (page !== 'employee' && _profileMode === 'page') { _profileEmpId = null; const pb = document.getElementById('empPageBody'); if (pb) pb.innerHTML = ''; }
   document.querySelector(`.nav-item[data-page="${navPage}"]`)?.classList.add('active');
   document.querySelector(`.bottom-nav-item[data-page="${navPage}"]`)?.classList.add('active');
-  const titles = { dashboard:'Dashboard', tracking:'Daily Tracking', salary:'Salary Tracker', employees:'Employees', reports:'Reports', calendar:'Calendar', admins:'Admin Users', hotels:'Hotel Expenses', expenses:'Expenses', subscriptions:'Subscriptions', portfolio:'Portfolio', deals:'Deal Tracker', eventkit:'Event Kit', employee:'Employee', spending:'Spending', companies:'Companies' };
+  const titles = { dashboard:'Dashboard', salary:'Salary', employees:'Employees', reports:'Reports', calendar:'Calendar', admins:'Admin', hotels:'Hotels', expenses:'Expenses', subscriptions:'Subscriptions', portfolio:'Portfolio', deals:'Deals', eventkit:'Event kit', employee:'Employee', spending:'Spending', companies:'Companies', mydeals:'My deals', profile:'My profile', payslips:'Payslips', directory:'Team' };
+  // One plain line under the page name saying what the page is for (the dashboard keeps its own look)
+  const subs = {
+    salary: 'Who to pay this month, and what has been paid',
+    employees: 'Everyone who works here, and their details',
+    reports: 'Pay and deductions for any dates, ready to download',
+    calendar: 'Days off, bank holidays and reminders',
+    admins: 'Who can sign in, and what they can do',
+    hotels: 'What each event costs, and what has been paid',
+    expenses: 'Company costs, receipts and invoices waiting to be paid',
+    subscriptions: 'What the company pays for regularly',
+    portfolio: 'The events programme, team by team',
+    deals: 'Sponsorship deals, invoices and what has been paid',
+    eventkit: 'What to pack and send for each event',
+    spending: 'The year\u2019s costs in one place',
+    companies: 'Filing deadlines for each company',
+  };
+  const subEl = document.getElementById('pageSub');
+  if (subEl) subEl.textContent = subs[page] || '';
   document.getElementById('pageTitle').textContent = titles[page] || page;
   // Opening a page always fetches it fresh, so what colleagues changed shows up
   if (page !== 'employee' && PAGE_LOADERS[page]) PAGE_LOADERS[page]();
@@ -645,8 +664,8 @@ async function loadEmployees() {
   ['trackEmp', 'repEmp', 'calEmpFilter'].forEach(id => {
     const sel = document.getElementById(id);
     const prev = sel.value;
-    if (id === 'trackEmp') sel.innerHTML = '<option value="">-- Select Employee --</option>';
-    else sel.innerHTML = '<option value="">All Employees</option>';
+    if (id === 'trackEmp') sel.innerHTML = '<option value="">Choose a person</option>';
+    else sel.innerHTML = '<option value="">Everyone</option>';
     employees.forEach(e => {
       const opt = document.createElement('option');
       opt.value = e.id; opt.textContent = e.name; sel.appendChild(opt);
@@ -794,6 +813,16 @@ function empProbationInit(emp) {
   document.getElementById('empProbationEndWrap').style.display = sel ? '' : 'none';
 }
 
+// People paid in pesos are based in the Philippines: an "In the office" contract would name
+// the UK office as their place of work, so point it out (it is still the admin's choice)
+function empArrangementHint() {
+  const hint = document.getElementById('empArrangementHint');
+  if (!hint) return;
+  const away = document.getElementById('empType').value === 'self_employed_php' && document.getElementById('empArrangement').value === 'office';
+  hint.hidden = !away;
+  hint.innerHTML = away ? 'Based in the Philippines? <button type="button" class="field-hint-link" onclick="document.getElementById(\'empArrangement\').value=\'remote\';empArrangementHint()">Choose Remote</button> so their contract does not name the UK office as their place of work.' : '';
+}
+
 // Department: pick one already in use, or add a new one (the text box then appears)
 function empDeptFill(current) {
   const depts = [...new Set([...(employees || []), ...(allEmployeesData || [])].map(e => String(e.department || '').trim()).concat(current ? [current] : []).filter(Boolean))]
@@ -822,7 +851,8 @@ function openEmpModal(emp = null) {
   document.getElementById('empType').value = !emp || emp.employment_type !== 'self_employed' ? 'payroll'
     : emp.currency === 'PHP' ? 'self_employed_php' : 'self_employed_uk';
   document.getElementById('empHours').value = emp && emp.working_pattern === 'part-time' ? 'part-time' : 'full-time';
-  document.getElementById('empArrangement').value = emp && ['office', 'hybrid'].includes(emp.work_arrangement) ? emp.work_arrangement : 'remote';
+  // New people work in the office unless you say otherwise; someone already saved keeps their own
+  document.getElementById('empArrangement').value = emp && ['remote', 'hybrid', 'office'].includes(emp.work_arrangement) ? emp.work_arrangement : 'office';
   document.getElementById('empCurrency').value = emp ? (emp.currency || 'GBP') : 'GBP';
   document.getElementById('empAnnualSalary').value = emp ? emp.annual_salary : 0;
   document.getElementById('empPensionRate').value = emp && emp.pension_rate != null ? emp.pension_rate : '';
@@ -839,7 +869,7 @@ function openEmpModal(emp = null) {
   const kindChange = document.querySelector('input[name="empSalaryKind"][value="change"]');
   if (kindChange) { kindChange.checked = true; empSalaryKindChanged(); }
   empProbationInit(emp);
-  document.getElementById('empModalTitle').textContent = emp ? 'Edit Employee' : 'Add Employee';
+  document.getElementById('empModalTitle').textContent = emp ? 'Edit employee' : 'Add employee';
   const prWrap = document.getElementById('empPortfolioWrap');
   if (prWrap) {
     const canSee = emp && ['admin', 'manager'].includes(currentUser && currentUser.role);
@@ -857,8 +887,11 @@ function openEmpModal(emp = null) {
     if (t === 'self_employed_php') cur.value = 'PHP';
     else if (cur.value === 'PHP') cur.value = 'GBP';
     togglePensionField();
+    empArrangementHint();
   };
+  document.getElementById('empArrangement').onchange = empArrangementHint;
   togglePensionField();
+  empArrangementHint();
 
   // Show raise fields when salary value changes
   const salaryInput = document.getElementById('empAnnualSalary');
@@ -1379,7 +1412,7 @@ function renderDashOverview(o) {
   const owing = deals.map(d => ({ d, m: dashDealMoney(d), status: dashDealStatus(d) }))
     .filter(x => x.m.out > 0.5).sort((a, b) => b.m.out - a.m.out);
   const collectedPct = Math.min(100, pctCollected);
-  const collectCard = dashCard('Collections', { page: 'deals', label: 'Deal Tracker' }, deals.length ? `
+  const collectCard = dashCard('Collections', { page: 'deals', label: 'Deals' }, deals.length ? `
     <div class="db-coll-figs">
       <div><span>Received</span><strong>£${fmtK(totals.paid)}</strong><small>inc VAT</small></div>
       <div><span>Still to collect</span><strong class="db-coll-out">£${fmtK(totals.out)}</strong><small>ex VAT</small></div>
@@ -1397,7 +1430,7 @@ function renderDashOverview(o) {
 
   // ── Hotels still to pay, and contracts ending
   const hotelsOpen = (o.hotelData || []).filter(h => h.status !== 'paid');
-  const hotelsCard = dashCard('Hotels to pay', { page: 'hotels', label: 'Hotel Expenses' }, hotelsOpen.length ? `
+  const hotelsCard = dashCard('Hotels to pay', { page: 'hotels', label: 'Hotels' }, hotelsOpen.length ? `
     <ul class="db-list">
       ${hotelsOpen.slice(0, 5).map(h => `<li class="db-row">
         <span class="db-list-name">${esc(h.event_name || '')}<small>${esc(h.hotel || '')}</small></span>
@@ -1588,7 +1621,6 @@ async function openEmployeeProfile(empId, opts = {}) {
     </header>`;
   const actions = canManage ? `<div class="ep-actions">
       ${isAdmin ? `<button class="btn btn-sm" onclick="epEdit(${emp.id})">Edit details</button>` : ''}
-      ${asPage ? `<button class="btn btn-sm" onclick="goToTracking(${emp.id})">Daily tracking</button>` : ''}
       ${isAdmin ? `<button class="btn btn-sm" onclick="closeEmployeeProfile();openAddPinModal(${emp.id}, ${esc(JSON.stringify(emp.name))})">${emp.portal_pin ? 'Change PIN' : 'Add portal PIN'}</button>` : ''}
       ${isAdmin ? (emp.active
         ? `<button class="btn btn-sm ep-danger" onclick="closeEmployeeProfile();openTerminateModal(${emp.id}, ${esc(JSON.stringify(emp.name))})">Terminate</button>`
@@ -1647,7 +1679,7 @@ async function openEmployeeProfile(empId, opts = {}) {
     </section>` : '';
   const secContract = isAdmin ? `<section class="ep-sec ep-sec--sign">
       <div class="ep-sec-head">
-        <div><h3>Contract</h3><p class="ep-sec-note">Their employment contract is made from your template and their details, and they sign it in onboarding. The signed copy is filed below automatically.</p></div>
+        <div><h3>Contract</h3><p class="ep-sec-note">Their employment contract is made from your template and their details. They read and sign it in their portal; the signed copy is filed below and emailed to them.</p></div>
       </div>
       <div id="epContract"><div class="ep-loading">Loading…</div></div>
     </section>` : '';
@@ -1690,7 +1722,7 @@ async function openEmployeeProfile(empId, opts = {}) {
     </section>` : '';
 
   body.innerHTML = asPage
-    ? `<button type="button" class="ep-back" onclick="closeEmployeePage()">← Back to ${esc(({ salary: 'Salary', employees: 'Employees', dashboard: 'Dashboard', deals: 'Deal Tracker', portfolio: 'Portfolio', eventkit: 'Event Kit', tracking: 'Daily Tracking', calendar: 'Calendar' })[_empPageReturn] || 'Employees')}</button>
+    ? `<button type="button" class="ep-back" onclick="closeEmployeePage()">← Back to ${esc(({ salary: 'Salary', employees: 'Employees', dashboard: 'Dashboard', deals: 'Deals', portfolio: 'Portfolio', eventkit: 'Event Kit', tracking: 'Daily Tracking', calendar: 'Calendar' })[_empPageReturn] || 'Employees')}</button>
       <div class="card ep-card ep-card--head">${head}${actions}</div>
       <div class="ep-cols">
         <div class="ep-col">
@@ -1892,6 +1924,7 @@ async function epDeleteDoc(empId, docId, boxId = 'epDocs') {
 // they read and sign it during onboarding, after entering their details. A PDF can be
 // uploaded instead for anyone who needs a different contract. Once signed, the signed copy
 // is filed under Documents on file.
+let _epContract = {};
 async function loadEmpContract(empId) {
   const box = document.getElementById('epContract');
   if (!box) return;
@@ -1901,43 +1934,97 @@ async function loadEmpContract(empId) {
     const list = await res.json(), st = await stRes.json();
     if (_profileEmpId !== empId) return;
     const cur = list[0];
+    const emp = (allEmployeesData || []).find(e => e.id === empId) || {};
+    _epContract = { empId, name: emp.name || '', email: st.email || '', url: st.sign_in_url || (location.origin + '/login.html?staff') };
     const day = d => fmtDateShort(String(d).slice(0, 10));
     const upload = label => `<label class="btn btn-ghost btn-sm">${label}<input type="file" accept=".pdf,application/pdf" hidden onchange="epUploadContract(${empId},this)"></label>`;
     const preview = `<a class="btn btn-ghost btn-sm" href="/api/employees/${empId}/contracts/preview" target="_blank" rel="noopener">Preview</a>`;
     const f = st.fields;
-    const terms = `<small>${esc(f.job_title || '—')} · ${f.working_pattern === 'part-time' ? 'Part-time' : 'Full-time'} ${({ remote: 'remote', office: 'in the office', hybrid: 'hybrid' })[f.work_arrangement] || 'remote'} · ${esc(f.country)} · ${f.employment_type === 'self_employed' ? `${f.holiday_days} paid leave days` : `${f.holiday_days} days paid holiday`} · ${f.probation === 'on' ? `probation until ${fmtDateShort(f.probation_end_date)}` : f.probation === 'passed' ? 'probation passed' : 'no probation'} · from their employee record</small>`;
+    const terms = `<small>${esc(f.job_title || '—')} · ${f.working_pattern === 'part-time' ? 'Part-time' : 'Full-time'} ${({ remote: 'remote', office: 'in the office', hybrid: 'hybrid' })[f.work_arrangement] || 'in the office'} · ${esc(f.country)} · ${f.employment_type === 'self_employed' ? `${f.holiday_days} paid leave days` : `${f.holiday_days} days paid holiday`} · ${f.probation === 'on' ? `probation until ${fmtDateShort(f.probation_end_date)}` : f.probation === 'passed' ? 'probation passed' : 'no probation'}</small>`;
     const missing = st.missing.length ? `<div class="ep-empty">Add their ${esc(st.missing.join(', '))} (Edit details) so their contract can be made.</div>` : '';
     const row = (title, sub, badge) => `<div class="ep-row${badge ? ' ep-contract-wait' : ''}"><span>${title}<small>${sub}</small></span>${badge || ''}</div>`;
     const actions = html => `<div class="ep-actions" style="padding:10px 0 0;border:none">${html}</div>`;
+    // Where it has got to: ready, signed, their copy emailed
+    const step = (label, sub, state) => `<li class="is-${state}"><span class="ep-step-dot">${state === 'done' ? '✓' : ''}</span><span class="ep-step-text"><b>${label}</b>${sub ? `<small>${sub}</small>` : ''}</span></li>`;
+    const steps = (...items) => `<ol class="ep-steps">${items.join('')}</ol>`;
+    const told = cur && cur.invited_at ? `They were emailed the link ${day(cur.invited_at)}` : 'They have not been emailed about it';
+    const copyBtn = `<button class="btn btn-ghost btn-sm" onclick="epCopyInvite()">Copy a message to send them</button>`;
+    const inviteBtn = again => st.has_pin
+      ? `<button class="btn btn-sm${again ? ' btn-ghost' : ' btn-primary'}" onclick="epInviteContract(${empId})">${again ? 'Email a reminder' : 'Email them the link'}</button>` : '';
+    const noPin = st.has_pin ? '' : '<div class="ep-note">They have no portal PIN yet, so they cannot sign in. Set one under Edit details.</div>';
+    const noMail = st.email_on ? '' : '<div class="ep-note">Email is not set up yet, so nothing is emailed for you. Copy the message and send it yourself. Their signed copy is always in their portal to download.</div>';
     let html;
     if (!cur) {
       html = missing || (st.onboarding_completed
         ? row('Employment contract', 'Not part of their onboarding (they finished it before contracts were added)') + `<div style="margin-top:6px">${terms}</div>` +
           actions(`<button class="btn btn-sm btn-primary" onclick="epSendTemplateContract(${empId})">Ask them to sign it</button>${preview}`)
-        : row('Employment contract', 'Ready. They read and sign it in onboarding, straight after entering their details.') + `<div style="margin-top:6px">${terms}</div>` + actions(preview));
+        : row('Employment contract', 'Made from their record. They read and sign it the first time they sign in.', '<span class="ep-status ep-status--wait">Awaiting signature</span>') +
+          `<div style="margin-top:6px">${terms}</div>` +
+          steps(step('Ready in their portal', 'They have not been emailed about it', 'done'), step('Signed', '', 'todo'), step('Their copy emailed', '', 'todo')) +
+          actions(`${inviteBtn(false)}${copyBtn}${preview}`) + noPin + noMail);
       html += actions(upload('Upload a different contract (PDF)'));
     } else if (!cur.signed_at) {
       const auto = cur.source === 'template';
       html = row(`<a class="ep-doc-link" href="/api/contracts/${cur.id}/file" target="_blank" rel="noopener">${esc(cur.file_name)}</a>`,
-          `${auto ? 'Made from the contract template' : 'Uploaded ' + day(cur.created_at)} · waiting for them to sign in onboarding`, '<span class="ep-status ep-status--wait">Awaiting signature</span>') +
+          `${auto ? 'Made from their record' : 'Uploaded ' + day(cur.created_at)} · waiting for them to sign in their portal`, '<span class="ep-status ep-status--wait">Awaiting signature</span>') +
         (auto ? `<div style="margin-top:6px">${terms}</div>` : '') +
-        actions(`${upload(auto ? 'Upload a different contract (PDF)' : 'Replace with a new PDF')}${auto ? '' : `<button class="btn btn-ghost btn-sm ep-danger" onclick="epWithdrawContract(${empId},${cur.id})">Withdraw</button>`}`);
+        steps(step('Ready in their portal', told, 'done'), step('Signed', '', 'todo'), step('Their copy emailed', '', 'todo')) +
+        actions(`${inviteBtn(!!cur.invited_at)}${copyBtn}${upload(auto ? 'Upload a different contract (PDF)' : 'Replace with a new PDF')}${auto ? '' : `<button class="btn btn-ghost btn-sm ep-danger" onclick="epWithdrawContract(${empId},${cur.id})">Withdraw</button>`}`) +
+        noPin + noMail;
     } else {
-      html = row(`<a class="ep-doc-link" href="/api/contracts/${cur.id}/file" target="_blank" rel="noopener">${esc(cur.file_name)}</a>`,
-          `Signed by ${esc(cur.signed_name || '')} · ${day(cur.signed_at)} · the signed copy is under Documents on file`) +
-        actions(`${st.missing.length ? '' : `<button class="btn btn-ghost btn-sm" onclick="epSendTemplateContract(${empId})">Ask them to sign a new one</button>`}${upload('Send a different contract (PDF)')}`);
+      const signedCopy = cur.signed_doc_id ? `/api/employee-documents/${cur.signed_doc_id}` : `/api/contracts/${cur.id}/file`;
+      html = row(`<a class="ep-doc-link" href="${signedCopy}" target="_blank" rel="noopener">${esc(cur.file_name)}</a>`,
+          `Signed by ${esc(cur.signed_name || '')} · the signed copy is also under Documents on file`, '<span class="ep-status ep-status--on">Signed</span>') +
+        steps(step('Ready in their portal', '', 'done'), step('Signed', day(cur.signed_at), 'done'),
+          cur.emailed_at ? step('Their copy emailed', `${day(cur.emailed_at)} to ${esc(cur.emailed_to || '')}`, 'done') : step('Their copy emailed', 'Not sent', 'todo')) +
+        actions(`<a class="btn btn-ghost btn-sm" href="${signedCopy}" target="_blank" rel="noopener">Open the signed copy</a>` +
+          (cur.signed_doc_id ? `<button class="btn btn-sm${cur.emailed_at ? ' btn-ghost' : ' btn-primary'}" onclick="epEmailSigned(${empId},${cur.id})">${cur.emailed_at ? 'Email it to them again' : 'Email it to them'}</button>` : '') +
+          `${st.missing.length ? '' : `<button class="btn btn-ghost btn-sm" onclick="epSendTemplateContract(${empId})">Ask them to sign a new one</button>`}${upload('Send a different contract (PDF)')}`) +
+        (cur.emailed_at || st.email_on ? '' : '<div class="ep-note">Email is not set up yet, so their copy was not emailed. They can download it from My Profile in their portal.</div>');
     }
     box.innerHTML = html;
   } catch { box.innerHTML = '<div class="ep-empty">Could not load the contract.</div>'; }
 }
 
+// What happened to the email, as a message for the admin
+function epMailToast(data, sentText) {
+  if (data.emailed) showToast(`${sentText} ${data.emailed_to}`, 'success');
+  else showToast(`${data.email_problem || 'The email could not be sent'}.`, 'info', 6000);
+}
+
+// Emails them that their contract is waiting (or reminds them)
+async function epInviteContract(empId) {
+  const res = await fetch(`/api/employees/${empId}/contracts/invite`, { method: 'POST' }).catch(() => null);
+  const data = res ? await res.json().catch(() => ({})) : {};
+  if (!res || !res.ok) { showToast(data.error || 'Could not send it', 'error'); return; }
+  epMailToast(data, 'Emailed to');
+  loadEmpContract(empId);
+}
+
+// A ready-made message with the sign-in link, to paste into an email or chat
+async function epCopyInvite() {
+  const c = _epContract, first = String(c.name || '').trim().split(/\s+/)[0] || 'there';
+  const text = `Hi ${first}, your LPGP contract is ready to read and sign.\n\n1. Go to ${c.url}\n2. Choose "Staff Portal" and sign in with ${c.email || 'your email address'} and your 6-digit PIN (I will send that separately).\n3. Add your details, then read and sign your contract. It takes a few minutes.`;
+  try { await navigator.clipboard.writeText(text); showToast('Message copied. Paste it into an email or chat.', 'success'); }
+  catch { showToast('Could not copy it. Their sign-in page is ' + c.url, 'info', 8000); }
+}
+
+// Emails them their signed contract (again)
+async function epEmailSigned(empId, contractId) {
+  const res = await fetch(`/api/employees/${empId}/contracts/${contractId}/email`, { method: 'POST' }).catch(() => null);
+  const data = res ? await res.json().catch(() => ({})) : {};
+  if (!res || !res.ok) { showToast(data.error || 'Could not send it', 'error'); return; }
+  epMailToast(data, 'Signed copy emailed to');
+  loadEmpContract(empId);
+}
+
 // For someone who finished onboarding without one: puts the template contract in their checklist
 async function epSendTemplateContract(empId) {
-  if (!await showConfirm('Ask them to sign their employment contract? It appears in their profile checklist, made from the template and their record.')) return;
+  if (!await showConfirm('Ask them to sign their employment contract? It appears in their profile checklist, made from their record, and they are emailed about it when email is set up.')) return;
   const res = await fetch(`/api/employees/${empId}/contracts/generate`, { method: 'POST' }).catch(() => null);
   const data = res ? await res.json().catch(() => ({})) : {};
   if (!res || !res.ok) { showToast(data.error || 'Could not send it', 'error'); return; }
-  showToast('Sent. It is in their profile checklist to sign.', 'success');
+  showToast(data.emailed ? `Sent. It is in their profile checklist, and they were emailed at ${data.emailed_to}.` : 'Sent. It is in their profile checklist to sign.', 'success');
   loadEmpContract(empId);
   loadEmpOnboarding(empId);
 }
@@ -1950,7 +2037,7 @@ async function epUploadContract(empId, input) {
   const res = await fetch(`/api/employees/${empId}/contracts`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(doc) }).catch(() => null);
   const data = res ? await res.json().catch(() => ({})) : {};
   if (!res || !res.ok) { showToast(data.error || 'Upload failed', 'error'); return; }
-  showToast(data.replaced ? 'Contract replaced. They will sign the new version.' : 'Contract sent. It is now in their onboarding to sign.', 'success');
+  showToast((data.replaced ? 'Contract replaced. They will sign the new version.' : 'Contract sent. It is now in their onboarding to sign.') + (data.emailed ? ` They were emailed at ${data.emailed_to}.` : ''), 'success');
   loadEmpContract(empId);
   loadEmpOnboarding(empId);
 }
@@ -2045,9 +2132,10 @@ const OB_FILES = {
 };
 
 async function openOnboardingFiles() {
-  const res = await fetch('/api/onboarding/templates').catch(() => null);
+  const [res, mailRes] = await Promise.all([fetch('/api/onboarding/templates').catch(() => null), fetch('/api/email/status').catch(() => null)]);
   if (!res || !res.ok) { showToast('Could not load the onboarding files', 'error'); return; }
   const meta = await res.json();
+  const mail = mailRes && mailRes.ok ? await mailRes.json() : { configured: false };
   let m = document.getElementById('obFilesModal');
   if (!m) {
     m = document.createElement('div');
@@ -2079,9 +2167,30 @@ async function openOnboardingFiles() {
     ${slot('nda')}
     <div class="obf-slot"><div class="obf-head"><div><h3>New starter form</h3><small>Payroll staff added from now on</small></div><span class="ep-status ep-status--on">Built in</span></div>
       <p class="obf-empty">New payroll staff answer HMRC's starter checklist questions and give their bank details in onboarding. A PDF for your accountant is saved under Documents on file.</p></div>
+    <div class="obf-slot"><div class="obf-head"><div><h3>Emails to staff</h3><small>Their signed contract and agreement, sent to them the moment they sign</small></div>
+        ${mail.configured ? '<span class="ep-status ep-status--on">On</span>' : '<span class="ep-status ep-status--wait">Not set up</span>'}</div>
+      <p class="obf-empty">${mail.configured
+        ? `Sent from ${esc(mail.from || 'the site mailbox')}. ${mail.office ? `Notes for the office (someone signed, someone finished onboarding) go to ${esc(mail.office)}.` : 'No office address is set, so the office is not emailed when someone signs.'}`
+        : 'No mailbox is connected to the site yet, so nothing is emailed. Staff can still download their signed copies in their portal, and you can copy a ready-made message from their profile. To turn emails on, a mailbox to send from has to be added to the site settings.'}</p>
+      ${mail.configured ? '<div class="obf-actions"><button class="btn btn-sm" onclick="sendTestEmail(this)">Send a test email</button></div>' : ''}
+      <div class="obf-note" id="obfNote-email"></div></div>
     <div class="obf-foot">A new version applies to everyone who signs from now on. Copies people already signed stay on their files unchanged; to have someone sign the new version, open their profile and choose "Make them onboard again".</div>
   </div>`;
   openModal('obFilesModal');
+}
+
+// Proves the mailbox works: a test message to the office address
+async function sendTestEmail(btn) {
+  const note = document.getElementById('obfNote-email');
+  btn.disabled = true;
+  const res = await fetch('/api/email/test', { method: 'POST' }).catch(() => null);
+  const data = res ? await res.json().catch(() => ({})) : {};
+  btn.disabled = false;
+  if (!note) return;
+  const ok = !!(res && res.ok && data.sent);
+  note.className = 'obf-note ' + (ok ? 'is-ok' : 'is-bad');
+  note.textContent = ok ? `Test email sent to ${data.to}. Check that inbox (and the junk folder).`
+    : `${data.problem || data.error || 'The test email could not be sent'}${data.detail ? ': ' + data.detail : ''}.`;
 }
 
 async function uploadOnboardingFile(key, input) {
@@ -2283,12 +2392,16 @@ async function addBankHoliday() {
   const res = await fetch('/api/bank-holidays', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ date, name, region }) }).catch(() => null);
   if (!res || !res.ok) { showToast('Could not add', 'error'); return; }
   showToast('Bank holiday added', 'success');
+  _calHolidays = {};
+  if (document.getElementById('page-calendar')?.classList.contains('active')) loadCalendar();
   openBankHolidaysModal(Number(date.slice(0, 4)));
 }
 
 async function deleteBankHoliday(id) {
   const res = await fetch(`/api/bank-holidays/${id}`, { method: 'DELETE' }).catch(() => null);
   if (!res || !res.ok) { showToast('Could not remove', 'error'); return; }
+  _calHolidays = {};
+  if (document.getElementById('page-calendar')?.classList.contains('active')) loadCalendar();
   openBankHolidaysModal();
 }
 
@@ -2435,8 +2548,8 @@ async function loadEmployeeRecords() {
       if (r.is_day_off > 0) tr.classList.add('day-off-row');
       const excessBreak = Math.max(0, r.break_minutes - ALLOWED_BREAK);
       const adjSign = r.manual_adj_minutes > 0 ? '+' : '';
-      const dayOffLabel = r.is_day_off === 1 ? '<span class="badge badge-red">Full Day</span>'
-                        : r.is_day_off === 0.5 ? '<span class="badge badge-yellow">Half Day</span>'
+      const dayOffLabel = r.is_day_off === 1 ? '<span class="badge badge-red">Full day</span>'
+                        : r.is_day_off === 0.5 ? '<span class="badge badge-yellow">Half day</span>'
                         : '—';
       const noDeductBadge = r.is_day_off > 0 && r.no_deduction
         ? ' <span class="badge badge-green" title="Logged as a day off, but never deducted from salary">No deduct</span>'
@@ -2484,7 +2597,7 @@ function openRecordModal() {
   document.getElementById('recNotes').value = '';
   document.getElementById('recFields').style.display = '';
   document.getElementById('recNoDeductRow').style.display = 'none';
-  document.getElementById('recordModalTitle').textContent = 'Add Daily Record';
+  document.getElementById('recordModalTitle').textContent = 'Add record';
   document.getElementById('recPreview').classList.add('hidden');
   updatePreview();
   openModal('recordModal');
@@ -2504,7 +2617,7 @@ function openEditRecord(id, empId, date, brk, phone, wasted, late, dayOff, notes
   document.getElementById('recNotes').value = notes;
   document.getElementById('recFields').style.display = dayOff > 0 ? 'none' : '';
   document.getElementById('recNoDeductRow').style.display = dayOff > 0 ? '' : 'none';
-  document.getElementById('recordModalTitle').textContent = 'Edit Record';
+  document.getElementById('recordModalTitle').textContent = 'Edit record';
   updatePreview();
   openModal('recordModal');
 }
@@ -2535,7 +2648,7 @@ function updatePreview() {
       ? ' (check year allowance — self-employed: 5 days a year, pro-rated in the year they start or leave)'
       : ' (check year allowance — payroll: 20 days a year, pro-rated in the year they start or leave)';
     const noDeduct = document.getElementById('recNoDeduction')?.checked;
-    html = `<h3>Day Off Note</h3>
+    html = `<h3>Day off note</h3>
       <div class="deduction-row"><span>${label}${typeNote}</span></div>
       <div class="deduction-row" style="font-size:0.8rem;color:var(--muted)">Day-off deductions are calculated at year level based on your allowance.</div>
       ${noDeduct ? `<div class="deduction-row" style="font-size:0.8rem;color:var(--positive);font-weight:600">✓ Not deducted: this day is logged and counts in the days-used total, but will never be deducted from salary.</div>` : ''}`;
@@ -2548,7 +2661,7 @@ function updatePreview() {
     const total = excessBreak + phone + wasted + late;
     if (total === 0) { box.classList.add('hidden'); return; }
 
-    html = `<h3>Reference Preview <span style="font-size:0.72rem;font-weight:500;opacity:0.7">(for your records — not deducted from salary)</span></h3>`;
+    html = `<h3>Reference preview <span style="font-size:0.72rem;font-weight:500;opacity:0.7">(for your records — not deducted from salary)</span></h3>`;
     if (excessBreak > 0) html += `<div class="deduction-row"><span>Excess break (${brk}m – ${ALLOWED_BREAK}m)</span><span>${excessBreak}m / £${(excessBreak*ratePerMin).toFixed(2)}</span></div>`;
     if (phone > 0)  html += `<div class="deduction-row"><span>Phone time</span><span>${phone}m / £${(phone*ratePerMin).toFixed(2)}</span></div>`;
     if (wasted > 0) html += `<div class="deduction-row"><span>Wasted time</span><span>${wasted}m / £${(wasted*ratePerMin).toFixed(2)}</span></div>`;
@@ -2686,7 +2799,7 @@ async function loadPaymentsSection(empId, emp) {
         if (pr) {
           proRatedHtml = `
           <div style="margin-top:14px;background:var(--positive-soft);border:1px solid rgba(22,163,74,0.30);border-radius:10px;padding:14px 16px">
-            <div style="font-size:0.72rem;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:var(--positive);margin-bottom:8px">Pro-Rated Reference · Started ${pr.start_date}</div>
+            <div style="font-size:0.72rem;font-weight:700;color:var(--positive);margin-bottom:8px">Pro-Rated Reference · Started ${pr.start_date}</div>
             <div style="font-size:0.85rem;display:flex;justify-content:space-between;font-weight:600">
               <span style="color:var(--muted)">Expected to date</span>
               <span style="color:#059669;font-weight:800">${sym}${pr.total_expected.toLocaleString('en-GB',{minimumFractionDigits:2})}</span>
@@ -2700,13 +2813,13 @@ async function loadPaymentsSection(empId, emp) {
   const remaining = salaryTargetForYear - totalPaid - dayOffDeduct - officeDeduct;
 
   document.getElementById('salaryInfo').innerHTML = `
-    <div class="stat-card blue"><div class="stat-label">Annual Salary</div><div class="stat-value">${sym}${annual.toLocaleString('en-GB',{minimumFractionDigits:2})}</div></div>
+    <div class="stat-card blue"><div class="stat-label">Annual salary</div><div class="stat-value">${sym}${annual.toLocaleString('en-GB',{minimumFractionDigits:2})}</div></div>
     ${startedThisYear ? `<div class="stat-card yellow"><div class="stat-label">Target for ${year}</div><div class="stat-value">${sym}${salaryTargetForYear.toLocaleString('en-GB',{minimumFractionDigits:2})}</div></div>` : ''}
-    ${startDate ? `<div class="stat-card blue"><div class="stat-label">Start Date</div><div class="stat-value" style="font-size:1.1rem">${startDate}</div></div>` : ''}
-    <div class="stat-card green"><div class="stat-label">Paid This Year</div><div class="stat-value">${sym}${totalPaid.toLocaleString('en-GB',{minimumFractionDigits:2})}</div></div>
-    ${dayOffDeduct > 0 ? `<div class="stat-card red"><div class="stat-label">Day-Off Deductions</div><div class="stat-value">−${sym}${dayOffDeduct.toLocaleString('en-GB',{minimumFractionDigits:2})}</div></div>` : ''}
-    ${officeDeduct > 0 ? `<div class="stat-card red"><div class="stat-label">Office Items</div><div class="stat-value">−${sym}${officeDeduct.toLocaleString('en-GB',{minimumFractionDigits:2})}</div></div>` : ''}
-    <div class="stat-card ${remaining < 0 ? 'green' : 'red'}"><div class="stat-label">Remaining to Pay</div><div class="stat-value">${remaining < 0 ? '+' : ''}${sym}${Math.abs(remaining).toLocaleString('en-GB',{minimumFractionDigits:2})}</div></div>
+    ${startDate ? `<div class="stat-card blue"><div class="stat-label">Start date</div><div class="stat-value" style="font-size:1.1rem">${startDate}</div></div>` : ''}
+    <div class="stat-card green"><div class="stat-label">Paid this year</div><div class="stat-value">${sym}${totalPaid.toLocaleString('en-GB',{minimumFractionDigits:2})}</div></div>
+    ${dayOffDeduct > 0 ? `<div class="stat-card red"><div class="stat-label">Day off deductions</div><div class="stat-value">−${sym}${dayOffDeduct.toLocaleString('en-GB',{minimumFractionDigits:2})}</div></div>` : ''}
+    ${officeDeduct > 0 ? `<div class="stat-card red"><div class="stat-label">Office items</div><div class="stat-value">−${sym}${officeDeduct.toLocaleString('en-GB',{minimumFractionDigits:2})}</div></div>` : ''}
+    <div class="stat-card ${remaining < 0 ? 'green' : 'red'}"><div class="stat-label">Remaining to pay</div><div class="stat-value">${remaining < 0 ? '+' : ''}${sym}${Math.abs(remaining).toLocaleString('en-GB',{minimumFractionDigits:2})}</div></div>
   `;
 
   // Append pro-rated block below stats
@@ -2768,7 +2881,7 @@ async function deletePayment(id) {
 // ─── REPORTS ─────────────────────────────────────────────────────────────────
 function _repTile(label, value, sub, color) {
   return '<div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px 22px;display:flex;flex-direction:column;gap:8px">' +
-    '<div style="font:600 10px/1 var(--font-mono);text-transform:uppercase;letter-spacing:1.2px;color:var(--muted)">' + label + '</div>' +
+    '<div style="font:600 10px/1 var(--font-mono);color:var(--muted)">' + label + '</div>' +
     '<div style="font:700 30px/1 var(--font-mono);color:' + color + ';letter-spacing:-1px">' + value + '</div>' +
     '<div style="font:500 11px/1 var(--font-mono);color:var(--muted)">' + sub + '</div>' +
   '</div>';
@@ -2782,7 +2895,7 @@ async function loadReport() {
 
   if (!from || !to) return showToast('Please select a date range', 'info');
 
-  container.innerHTML = '<div class="empty-state"><div class="icon">⏳</div><div>Generating report…</div></div>';
+  container.innerHTML = '<div class="empty-state"><div class="empty-title">Building the report…</div></div>';
 
   try {
     const params = new URLSearchParams({ from, to });
@@ -2801,7 +2914,7 @@ async function loadReport() {
     const filtered   = empId ? summary.filter(e => e.employee_id === parseInt(empId)) : summary;
 
     if (!filtered.length) {
-      container.innerHTML = '<div class="empty-state"><div class="icon">📋</div><div>No records found for the selected range.</div></div>';
+      container.innerHTML = '<div class="empty-state"><div class="empty-title">Nothing in those dates</div><div class="empty-hint">Try a wider range, or a different person.</div></div>';
       return;
     }
 
@@ -2864,7 +2977,7 @@ async function loadReport() {
 
     // Payroll trend chart
     html += '<div class="card">';
-    html += '<div class="card-header"><span class="card-title">Payroll Trend</span>' +
+    html += '<div class="card-header"><span class="card-title">Payroll trend</span>' +
             '<span style="font:500 11px/1 var(--font-mono);color:var(--muted)">' + year + ' · monthly</span></div>';
     html += '<div style="display:flex;align-items:flex-end;gap:6px;height:150px;padding:4px 4px 0">';
     chartLabels.forEach(function(m, i) {
@@ -2883,7 +2996,7 @@ async function loadReport() {
 
     // Deductions breakdown
     html += '<div class="card">';
-    html += '<div class="card-header"><span class="card-title">Deductions Breakdown</span></div>';
+    html += '<div class="card-header"><span class="card-title">Deductions breakdown</span></div>';
     var deductBase = timeDeduct + dayDeduct || 1;
     var cats = [
       { label: 'Time deductions', val: timeDeduct, color: 'var(--primary)' },
@@ -2903,12 +3016,12 @@ async function loadReport() {
 
     // Payroll ledger table
     html += '<div class="card">';
-    html += '<div class="card-header"><span class="card-title">Payroll Ledger YTD</span>' +
+    html += '<div class="card-header"><span class="card-title">Payroll so far this year</span>' +
             '<span style="font:500 11px/1 var(--font-mono);color:var(--muted)">' + year + '</span></div>';
     html += '<div class="table-wrap"><table><thead><tr>';
     html += '<th>Employee</th><th>Type</th>';
     chartLabels.forEach(function(m) { html += '<th style="text-align:right">' + m + '</th>'; });
-    html += '<th style="text-align:right;color:var(--primary)">YTD Total</th>';
+    html += '<th style="text-align:right;color:var(--primary)">Total so far</th>';
     html += '</tr></thead><tbody>';
 
     relSalary.forEach(function(emp) {
@@ -2960,7 +3073,7 @@ async function loadAdmins() {
   const managerCount = admins.filter(a => a.role === 'manager').length;
   const accountsCount = admins.filter(a => a.role === 'accounts').length;
   const adminSub = document.getElementById('adminSub');
-  if (adminSub) adminSub.textContent = `// ${adminCount} account${adminCount !== 1 ? 's' : ''} · ${adminRoleCount} admin · ${managerCount} manager` + (accountsCount ? ` · ${accountsCount} accounts` : '');
+  if (adminSub) adminSub.textContent = `${adminCount} account${adminCount !== 1 ? 's' : ''} · ${adminRoleCount} admin · ${managerCount} manager` + (accountsCount ? ` · ${accountsCount} accounts` : '');
 
   const tbody = document.getElementById('adminTable');
   tbody.innerHTML = '';
@@ -2974,64 +3087,32 @@ async function loadAdmins() {
           <strong>${esc(a.username)}</strong>
         </div>
       </td>
-      <td><span class="badge ${a.role==='admin'?'badge-green':a.role==='accounts'?'badge-teal':'badge-blue'}">${a.role.toUpperCase()}</span></td>
-      <td>${a.created_at.slice(0,10)}</td>
+      <td><span class="badge ${a.role==='admin'?'badge-green':a.role==='accounts'?'badge-teal':'badge-blue'}">${a.role.charAt(0).toUpperCase() + a.role.slice(1)}</span></td>
+      <td>${fmtDateShort(a.created_at)}</td>
       <td style="text-align:right">
-        <button class="btn btn-ghost btn-sm" onclick="resetPw(${a.id})">Reset PW</button>
+        <button class="btn btn-ghost btn-sm" onclick="resetPw(${a.id})">Reset password</button>
         <button class="btn btn-danger btn-sm" onclick="deleteAdmin(${a.id})">Remove</button>
       </td>`;
     tbody.appendChild(tr);
   });
 
-  // Append roles + recent sign-ins section (remove old one if present)
+  // What each kind of account can do (redrawn each time the list loads)
   const oldExtra = document.getElementById('adminExtraSection');
   if (oldExtra) oldExtra.remove();
-
-  const signinRows = admins.map(a => {
-    const initials = (a.username || '?').slice(0, 2).toUpperCase();
-    return `
-      <div style="display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--border)">
-        <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--positive);flex-shrink:0"></span>
-        <div style="width:28px;height:28px;border-radius:7px;background:var(--accent-soft);border:1px solid var(--accent-line);color:var(--accent);font:700 10px/1 var(--font-mono);display:grid;place-items:center;flex-shrink:0">${initials}</div>
-        <div style="flex:1;min-width:0">
-          <div style="font:600 12.5px/1 var(--font-mono);color:var(--text)">${esc(a.username)}</div>
-          <div style="font:400 10.5px/1 var(--font-mono);color:var(--muted);margin-top:3px">${a.created_at.slice(0,10)}</div>
-        </div>
-        <span class="badge ${a.role==='admin'?'badge-green':'badge-blue'}" style="font-size:0.65rem">${a.role.toUpperCase()}</span>
-      </div>`;
-  }).join('');
-
+  const role = (cls, name, line, detail) => `
+    <div class="role-item">
+      <span class="badge ${cls}">${name}</span>
+      <div><strong>${line}</strong><span>${detail}</span></div>
+    </div>`;
   const extraSection = document.createElement('div');
   extraSection.id = 'adminExtraSection';
   extraSection.innerHTML = `
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px">
-      <div class="card" style="margin-bottom:0">
-        <div class="card-header">
-          <span class="card-title">Roles</span>
-        </div>
-        <div style="padding:16px">
-          <div style="margin-bottom:14px">
-            <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
-              <span class="badge badge-green">ADMIN</span>
-              <span style="font:600 12.5px/1 var(--font-sans);color:var(--text)">Full access</span>
-            </div>
-            <div style="font:400 11.5px/1.5 var(--font-mono);color:var(--muted)">Manage admins, delete records, terminate employees, all exports.</div>
-          </div>
-          <div>
-            <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
-              <span class="badge badge-blue">MANAGER</span>
-              <span style="font:600 12.5px/1 var(--font-sans);color:var(--text)">Day-to-day</span>
-            </div>
-            <div style="font:400 11.5px/1.5 var(--font-mono);color:var(--muted)">Add records, log payments, edit employees · no admin or termination.</div>
-          </div>
-        </div>
-      </div>
-      <div class="card" style="margin-bottom:0">
-        <div class="card-header">
-          <span class="card-title">Recent sign-ins</span>
-          <span style="font:600 10px/1 var(--font-mono);color:var(--muted);text-transform:uppercase;letter-spacing:0.6px">Last 7 days</span>
-        </div>
-        <div id="adminSignins">${signinRows || '<div style="padding:16px;color:var(--muted);font-size:0.85rem">No accounts yet.</div>'}</div>
+    <div class="card role-card">
+      <div class="card-header"><span class="card-title">What each role can do</span></div>
+      <div class="role-list">
+        ${role('badge-green', 'Admin', 'Everything', 'Salaries, staff records, spending, companies and who can sign in.')}
+        ${role('badge-blue', 'Manager', 'Day-to-day', 'Calendar, events, hotels, deals and expenses. No salaries or sign-ins.')}
+        ${role('badge-teal', 'Accounts', 'The money pages', 'Deals, portfolio, expenses, subscriptions and hotels. No staff records.')}
       </div>
     </div>`;
 
@@ -3216,8 +3297,7 @@ function payBarHtml(p, cur, year, { staff = false } = {}) {
   const done = p.rem <= 0.005, to = payMonthNames(p.towards, 'the months to come');
   const flag = p.over > 0.005 ? (staff ? ['is-ahead', `${year} fully paid`] : p.overpaid ? ['is-over', `${payMoneyShort(p.over, cur)} overpaid`] : ['is-ahead', `${payMoneyShort(p.over, cur)} ahead for the year`])
     : p.ahead > 0.005 ? ['is-ahead', `${payMoneyShort(p.ahead, cur)} of ${to} already paid`]
-      : p.late > 0.005 ? ['is-late', `+ ${payMoneyShort(p.late, cur)} from ${payMonthNames(p.lateIn, 'earlier months')}`]
-        : p.pending > 0.005 ? ['is-over', `${payMoneyShort(p.pending, cur)} of deductions to take off`] : null;
+      : p.pending > 0.005 ? ['is-over', `${payMoneyShort(p.pending, cur)} of deductions to take off`] : null;
   const words = p.over > 0.005 && staff ? `${year} fully paid: ${payMoneyShort(p.paid, cur)} received` : p.over > 0.005 ? (p.overpaid ? `Paid ${payMoneyShort(p.paid, cur)}, ${payMoneyShort(p.over, cur)} more than the ${payMoneyShort(p.worth, cur)} that ${year} comes to`
       : `${payMoneyShort(p.paid, cur)} paid: with deductions, ${payMoneyShort(p.over, cur)} more than ${year} comes to`)
     : `${p.pct}% of ${year} paid: ${payMoneyShort(p.paid, cur)} of ${payMoneyShort(p.worth, cur)}${p.owed > 0.005 ? `, ${payMoneyShort(p.owed, cur)} owed now` : ''}${p.late > 0.005 ? `, ${payMoneyShort(p.late, cur)} of it from ${payMonthNames(p.lateIn, 'earlier months')}` : ''}${p.ahead > 0.005 ? `, ${payMoneyShort(p.ahead, cur)} of ${to} already paid` : ''}`;
@@ -3237,9 +3317,10 @@ function payStaffMonthsHtml(s) {
     const got = m.logged > 0.005 ? payMoney(m.logged, cur) : '—';
     let chip, note = '';
     if (m.status === 'none') chip = '<span class="co-chip">Nothing due</span>';
+    else if (m.status === 'rolled') chip = '<span class="co-chip">Nothing paid</span>';
     else if (m.short > 0.005) { chip = `<span class="co-chip ${gone ? 'is-late' : 'is-soon'}">Part paid</span>`; note = `${payMoney(m.left, cur)} still to come`; }
     else if (m.paid) { chip = '<span class="co-chip is-ok">Paid</span>'; if (!(m.logged > 0.005)) note = 'covered by your other payments'; }
-    else { chip = `<span class="co-chip ${gone ? 'is-late' : 'is-soon'}">${gone ? 'Not paid yet' : 'To come'}</span>`; note = `${payMoney(m.left, cur)} due${m.left + 0.005 < m.due ? ' (the rest is already covered)' : ''}`; }
+    else { chip = `<span class="co-chip ${gone ? 'is-late' : 'is-soon'}">${gone ? 'Not paid yet' : 'To come'}</span>`; note = `${payMoney(m.left, cur)} due${m.arrears > 0.005 ? `, including ${payMoney(m.arrears, cur)} from earlier months` : ''}`; }
     return `<div class="emp-pay-month"><b>${MONTHS[m.month]}</b><span>${esc(note)}</span><strong>${got}</strong>${chip}</div>`;
   }).join('');
   return rows ? `<details class="emp-pay-months"><summary>Month by month</summary><div class="emp-pay-month emp-pay-month--head"><b>Month</b><span></span><strong>Received</strong><span>Pay for the month</span></div>${rows}</details>` : '';
@@ -3260,7 +3341,7 @@ function payMonthStory(row, m, cur, full) {
   // Pounds or pence still owed from earlier months: said where they are asked for or picked
   // up, not on every month they merely pass through
   const brought = m.brought || 0, passed = m.passed || 0;
-  if (brought > 0.005 && (open || (full && brought - passed > 0.005))) out.push(`includes ${payMoney(brought, cur)} still owed from ${payMonthNames(m.brought_from, 'earlier months')}`);
+  if (brought > 0.005 && (open || (full && brought - passed > 0.005))) out.push(`includes ${payMoney(brought, cur)} rolled over from ${payMonthNames(m.brought_from, 'earlier months')}`);
   // What the month did not need: part of a deduction, money paid over, or both. It goes to
   // older months still owing, then to later months; after their last month there are none,
   // and it is simply more than the year needed.
@@ -3281,8 +3362,8 @@ function payMonthStory(row, m, cur, full) {
   // Pounds or pence under: the month's own are asked for with a later month. After the last
   // month there is none, and they are let go, whether its own or brought to it from earlier.
   const own = Math.max(0, p2(passed - brought)), theirs = p2(passed - own);
-  if (full && last && theirs > 0.005) out.push(`${payMoney(theirs, cur)} still owed from ${payMonthNames(m.brought_from, 'earlier months')}, let go as a rounding difference`);
-  if (full && own > 0.005) out.push(`${payMoney(own, cur)} under, ${last ? 'let go as a rounding difference' : 'asked for with a later month'}`);
+  if (full && last && theirs > 0.005) out.push(`${payMoney(theirs, cur)} rolled over from ${payMonthNames(m.brought_from, 'earlier months')}, let go as a rounding difference`);
+  if (full && own > 0.005) out.push(last ? `${payMoney(own, cur)} under, let go as a rounding difference` : `${payMoney(own, cur)} rolled over to the next month`);
   return out;
 }
 
@@ -3313,10 +3394,9 @@ function payFilter(rows, tab = _pay.tab || 'all') {
 const paySince = () => (/^\d{4}-\d{2}$/.test(_pay.since || '') ? Number(_pay.since.slice(0, 4)) * 12 + Number(_pay.since.slice(5, 7)) : 0);
 // What someone who has left is still owed for `year`: months gone by (or this one) that the
 // page was keeping watch over, not paid and not marked nothing owed
-function payLeaverOwed(row, year) {
-  const now = payNow(), since = paySince();
-  return (row.months || []).filter(m => (year < now.year || m.month <= now.month) && year * 12 + m.month >= since && m.status !== 'none' && m.left > 0.005).reduce((a, m) => a + m.left, 0);
-}
+// (Everyone who has left has been paid what they were owed: the owner settles final pay when
+// they go. So nobody who has left is shown as owed anything, nor chased.)
+function payLeaverOwed() { return 0; }
 
 // What still needs dealing with as of today: months that have gone by unpaid, months set
 // aside to pay later, and months paid short or only in part. Newest first. Unpaid and short months are
@@ -3331,6 +3411,12 @@ function payAttention(overviews) {
     if (year > now.year) return;
     const recent = year === now.year || (year === now.year - 1 && now.month <= 3);
     (overviews[year] || []).filter(row => !payHasLeft(row)).forEach(row => (row.months || []).forEach(m => {
+      // (self-employed: one item, for what rolled over from months gone by onto the month in hand)
+      if (!payIsPayroll(row)) {
+        if (year === now.year && m.month === now.month && m.arrears > 0.005 && m.left > 0.005) items.push({ kind: 'behind', row, m, year, amount: m.arrears });
+        else if (year < now.year && recent && m.left > 0.005 && m.status !== 'none') items.push({ kind: 'missed', row, m, year, amount: m.left });
+        return;
+      }
       const past = year < now.year || m.month < now.month, unpaid = past && !m.paid && m.status !== 'none' && m.left > 0.005;
       const watched = recent && year * 12 + m.month >= since;
       // (someone self-employed is often paid a month in parts, so this month's is not chased
@@ -3505,7 +3591,7 @@ function renderSalaryPage() {
       </div>
       <div class="pay-acts">
         <label class="btn btn-primary" ${PAY_PICK_KEYS}>Upload payslips<input type="file" accept=".pdf,application/pdf" multiple hidden onchange="payTakeFiles(this.files);this.value=''"></label>
-        ${Object.keys(bulk).sort().filter(c => bulk[c] > 1).map(c => `<button class="btn btn-ghost" onclick="openPayAll('cur:${c}')" title="Mark everyone paid in ${c} as paid for ${MONTHS[month]} in one go">Pay all ${c} <span class="pay-count">${bulk[c]}</span></button>`).join('')}
+        ${_pay.view === 'year' ? Object.keys(bulk).sort().filter(c => bulk[c] > 1).map(c => `<button class="btn btn-ghost" onclick="openPayAll('cur:${c}')">Pay all ${c} <span class="pay-count">${bulk[c]}</span></button>`).join('') : ''}
         <button class="btn btn-ghost" onclick="openPayModal({})">Log a payment</button>
         <button class="btn btn-ghost" onclick="exportPayrollCSV()" title="Download ${year} as a spreadsheet">Export</button>
       </div>
@@ -3514,7 +3600,7 @@ function renderSalaryPage() {
       <div class="pay-tabs" role="tablist" aria-label="Who to show">
         ${tabs.map(([key, label]) => `<button type="button" role="tab" class="pay-tab${(_pay.tab || 'all') === key ? ' active' : ''}" aria-selected="${(_pay.tab || 'all') === key}" data-tab="${key}" onclick="paySetTab('${key}')">${label} <span class="pay-count" id="payCount_${key}"></span></button>`).join('')}
       </div>
-      <select id="payEmp" class="form-control pay-pick" aria-label="Employee" onchange="_pay.emp=this.value;payDrawBody()">
+      <select id="payEmp" class="form-control pay-pick" data-search="person" aria-label="Employee" onchange="_pay.emp=this.value;payDrawBody()">
         <option value="">All employees</option>${people.map(r => `<option value="${Number(r.employee_id)}"${Number(_pay.emp) === Number(r.employee_id) ? ' selected' : ''}>${esc(r.name || '')}${payHasLeft(r) ? ' (left)' : ''}</option>`).join('')}
       </select>
       <input id="payQ" class="form-control pay-search" type="search" placeholder="Search by name…" autocomplete="off" aria-label="Search by name" value="${esc(_pay.q || '')}" oninput="_pay.q=this.value;payDrawBody()">
@@ -3591,41 +3677,50 @@ function payMonthHtml(year, month, attention, isNow) {
   const owed = totals(due, m => m.left), paidBy = totals(everyone.filter(x => x.m.logged > 0), m => m.logged);
   const gbp = Object.keys(owed).reduce((a, c) => a + salFxToGBP(owed[c], c), 0);
   const hero = !everyone.length ? 'Nobody to pay' : due.length ? money(owed).join('<i> + </i>') : later ? `All paid except ${later} set aside` : 'All paid';
-  // (what is owed from other months is not in the month's figure: say so beside it)
-  const older = isNow ? attention.filter(it => it.year !== year || it.m.month !== month) : [];
-  const olderSum = older.reduce((a, it) => a + salFxToGBP(it.amount, payCur(it.row)), 0), olderMixed = older.some(it => payCur(it.row) !== 'GBP');
   const sub = !everyone.length ? `Nobody is on the books for ${label}.`
     : [`${paidUp.length} of ${everyone.length} ${everyone.length === 1 ? 'person' : 'people'} paid`, part ? `${part} paid in part` : '', none ? `${none} with nothing owed` : '',
-      Object.keys(owed).length > 1 ? `about ${poundsWhole(gbp)} in all` : '',
-      older.length ? `plus ${olderMixed ? 'about ' : ''}${olderMixed ? poundsWhole(olderSum) : payMoney(olderSum, 'GBP')} from earlier months` : ''].filter(Boolean).join(' · ');
+      Object.keys(owed).length > 1 ? `about ${poundsWhole(gbp)} in all` : ''].filter(Boolean).join(' · ');
   const done = everyone.length ? Math.round(paidUp.length / everyone.length * 100) : 0;
-  // People who have left and are still owed something are not in the list: say so
-  const leavers = payRows(year).filter(payHasLeft).map(r => ({ r, owed: payLeaverOwed(r, year) })).filter(x => x.owed > 0.005);
-  const kpis = `<div class="db-kpis pay-kpis">
-      ${payKpi(`${due.length ? 'Still to pay for' : 'Pay for'} ${esc(label)}`, `<span class="pay-hero${due.length || later ? '' : ' is-done'}">${hero}</span>`, sub, { wide: true, bar: everyone.length ? done : null })}
-      ${payKpi('To pay', due.length, due.length ? 'Show only them' : 'Nobody waiting', { filter: "paySetStatus('due')", on: status === 'due', tone: due.length ? '' : 'is-good' })}
-      ${payKpi('Paid', paidUp.length, paidUp.length ? money(paidBy).join(' + ') : 'Nothing logged yet', { filter: "paySetStatus('paid')", on: status === 'paid' })}
-      ${payKpi('Set aside', later + none, later ? `${later} to pay later${none ? ` · ${none} nothing owed` : ''}` : none ? `${none} with nothing owed` : 'Nobody skipped', { filter: "paySetStatus('aside')", on: status === 'aside', tone: later ? 'is-alert' : '' })}
-    </div>`;
+  // The pay run: what is still to pay, and the steps to get there
+  const groupOf = key => everyone.filter(x => payGroupOf(x.row).key === key);
+  const isDone = x => x.m.status === 'none' || (x.m.paid && x.m.status !== 'short');
+  const keys = [...new Set(everyone.map(x => payGroupOf(x.row).key))].sort((a, b) => (payGroupOf(groupOf(a)[0].row).order - payGroupOf(groupOf(b)[0].row).order) || a.localeCompare(b));
+  const step = (n, done, title, sub, action = '') => `<li class="pay-step${done ? ' is-done' : ''}">
+      <span class="pay-step-n" aria-hidden="true">${done ? '✓' : n}</span>
+      <div class="pay-step-text"><b>${title}</b><small>${sub}</small></div>${action}
+    </li>`;
+  const steps = [];
+  if (isNow) steps.push(step(steps.length + 1, !attention.length, 'Earlier months', attention.length ? `${attention.length} ${attention.length === 1 ? 'thing' : 'things'} to sort out` : 'Nothing outstanding',
+    attention.length ? `<button class="btn btn-ghost btn-sm" onclick="document.getElementById('payAttention')?.scrollIntoView({ behavior: 'smooth', block: 'start' })">Review</button>` : ''));
+  keys.forEach(key => {
+    const items = groupOf(key), g = payGroupOf(items[0].row), left = items.filter(x => !isDone(x)), payroll = key.startsWith('payroll');
+    const toPay = items.filter(x => x.m.status === 'due' && x.m.left > 0.005 && !(x.m.logged > 0));
+    const title = `${g.label}${g.tag ? ' ' + esc(g.tag) : ''}`, sub = `${items.length - left.length} of ${items.length} paid`;
+    const action = !left.length ? '' : payroll
+      ? `<label class="btn btn-primary btn-sm" ${PAY_PICK_KEYS}>Upload payslips<input type="file" accept=".pdf,application/pdf" multiple hidden onchange="payTakeFiles(this.files);this.value=''"></label>`
+      : toPay.length > 1 ? `<button class="btn btn-primary btn-sm" onclick="openPayAll('${key}')">Pay ${toPay.length}</button>` : '';
+    steps.push(step(steps.length + 1, !left.length, title, sub + (payroll && left.length ? ' · or drop the PDFs anywhere' : ''), action));
+  });
+  const kpis = `<section class="card pay-run" id="payDrop">
+      <div class="pay-run-total">
+        <span class="pay-run-label">${due.length ? 'Still to pay for' : 'Pay for'} ${esc(label)}</span>
+        <div class="pay-run-amount${due.length || later ? '' : ' is-done'}">${hero}</div>
+        <span class="pay-run-meta">${sub}</span>
+        ${everyone.length ? `<span class="pay-run-bar" role="img" aria-label="${done}% of people paid"><span style="width:${done}%"></span></span>` : ''}
+      </div>
+      ${steps.length ? `<ol class="pay-steps">${steps.join('')}</ol>` : ''}
+    </section>`;
   const list = tab === 'left' ? [] : everyone.filter(x => payFilter([x.row], tab).length && payStatusOk(x.m));
   const main = tab === 'left' ? payLeftHtml(year, month)
     : list.length ? payGroupsHtml(list, year, month, status !== 'any' || !!_pay.emp || !!(_pay.q || '').trim())
       : `<div class="card pay-card ep-empty pay-empty">${!everyone.length ? `Nobody is on the books for ${esc(label)}.` : status === 'due' && !due.length ? `Everyone is paid for ${esc(label)}.` : 'Nobody here matches. Clear the search or choose another filter.'}</div>`;
-  const drop = `<section class="card pay-card pay-drop" id="payDrop">
-      <strong>Got payslips?</strong>
-      <span>Drop the PDFs anywhere on this page, or <label class="co-link" ${PAY_PICK_KEYS}>choose them<input type="file" accept=".pdf,application/pdf" multiple hidden onchange="payTakeFiles(this.files);this.value=''"></label>. Each one is matched to the right person and month, and logged as paid.</span>
-    </section>`;
-  const nudges = (leavers.length ? `<p class="pay-nudge"><b>${leavers.length}</b> ${leavers.length === 1 ? 'person who has left is' : 'people who have left are'} still owed final pay. <button class="co-link" onclick="paySetTab('left')">Show them</button></p>` : '')
-    + (!isNow && attention.length ? `<p class="pay-nudge"><b>${attention.length}</b> ${attention.length === 1 ? 'thing needs' : 'things need'} attention from other months. <button class="co-link" onclick="payGoNow()">Show ${attention.length === 1 ? 'it' : 'them'}</button></p>` : '');
-  const side = (isNow ? payAttentionHtml(attention) : '') + (nudges ? `<section class="card pay-card pay-nudges">${nudges}</section>` : '');
+  const nudge = !isNow && attention.length ? `<p class="pay-nudge"><b>${attention.length}</b> ${attention.length === 1 ? 'thing needs' : 'things need'} attention from other months. <button class="co-link" onclick="payGoNow()">Show ${attention.length === 1 ? 'it' : 'them'}</button></p>` : '';
   const feet = tab === 'left' ? '' : payNoSalaryHtml(year) + payDiffersHtml(year);
-  const body = `<div class="pay-layout${side ? '' : ' is-single'}">
-      <div class="pay-main">
-        ${main}
-        ${tab !== 'left' && list.length ? `<div class="pay-key">${PAY_BAR_KEY}<span class="pay-key-note">The bar is how much of each person’s ${year} pay has gone out.</span></div>` : ''}
-        ${feet ? `<div class="pay-feet">${feet}</div>` : ''}
-      </div>
-      <aside class="pay-side">${side}${drop}</aside>
+  const body = `<div class="pay-main">
+      ${isNow && tab !== 'left' ? payAttentionHtml(attention) : ''}${nudge}
+      ${main}
+      ${tab !== 'left' && list.length ? `<div class="pay-key">${PAY_BAR_KEY}<span class="pay-key-note">The bar is how much of each person’s ${year} pay has gone out.</span></div>` : ''}
+      ${feet ? `<div class="pay-feet">${feet}</div>` : ''}
     </div>`;
   return { kpis, body };
 }
@@ -3645,9 +3740,9 @@ function payAttentionHtml(all) {
         <button class="btn btn-ghost btn-sm" onclick="payNothingMore(${id}, ${year}, ${m.month})" title="What was paid is right and nothing more is owed for this month">Nothing more owed</button>`;
     } else {
       // (a payment logged in the month may have gone to older months first)
-      text = it.kind === 'later' ? `${when}: set aside to pay later` : m.logged > 0.005 ? `${when}: the ${payMoney(m.logged, cur)} logged went to ${payMonthNames(m.back_to, 'earlier months')} first` : `${when}: no payment logged`;
-      btns = `<button class="btn btn-primary btn-sm" onclick="openPayModal({ id: ${id}, year: ${year}, month: ${m.month} })">Mark paid</button>
-        <button class="btn btn-ghost btn-sm" onclick="paySkip(${id}, ${year}, ${m.month}, 'none')">Nothing owed</button>`;
+      text = it.kind === 'behind' ? 'Owed from earlier months' : it.kind === 'later' ? `${when}: set aside to pay later` : !payIsPayroll(row) ? `Still owed for ${year}` : `${when}: no payment logged`;
+      btns = `<button class="btn btn-primary btn-sm" onclick="openPayModal({ id: ${id}, year: ${year}, month: ${m.month} })">${it.kind === 'behind' ? 'Pay now' : 'Mark paid'}</button>`
+        + (it.kind === 'behind' ? '' : `<button class="btn btn-ghost btn-sm" onclick="paySkip(${id}, ${year}, ${m.month}, 'none')">Nothing owed</button>`);
     }
     return `<div class="pay-att is-${it.kind}">
         <div class="pay-who"><button class="emp-link" onclick="openPayPerson(${id}, ${year})">${esc(row.name || '')}</button><small>${esc(text)}</small></div>
@@ -3655,10 +3750,10 @@ function payAttentionHtml(all) {
         <div class="pay-btns">${btns}</div>
       </div>`;
   }).join('');
-  return `<section class="card pay-card pay-attention">
+  return `<section class="card pay-card pay-attention" id="payAttention">
       <h3>Needs attention <span class="ep-count">${all.length}</span></h3>
       ${_pay.undo ? `<p class="pay-undo">${esc(_pay.undo.text)} <button class="co-link" onclick="payUndoLast()">Undo</button></p>` : ''}
-      ${rows}
+      <div class="pay-att-grid">${rows}</div>
       ${items.length < all.length ? `<button class="co-refs-add" onclick="_pay.attAll=true;payDrawBody()">Show all ${all.length}</button>` : ''}
     </section>`;
 }
@@ -3725,7 +3820,39 @@ function payOverLastYear(row, year) {
 
 // One person's row for the month: who, how far through the year's pay they are, what is
 // still to send (or what was paid), and what can be done about it
+// Someone self-employed in the month list. Their pay is not a fixed amount a month, so a
+// month is not judged on its own: a month gone by shows what was paid in it, and the month in
+// hand shows everything owed now, including what rolled over from earlier months.
+function paySelfRowHtml(row, m, year, month) {
+  const cur = payCur(row), id = Number(row.employee_id), notes = [];
+  const mine = (row.payments || []).filter(p => Number(p.payment_month) === month);
+  const change = mine.length ? `<button class="btn btn-ghost btn-sm" onclick="${mine.length === 1 ? `openPayModal({ id: ${id}, year: ${year}, month: ${month}, editId: ${Number(mine[0].id)} })` : `_pay.open={m${month}:true};openPayPerson(${id}, ${year}, true)`}" title="Change or delete what was logged">Change</button>` : '';
+  const owing = m.status !== 'none' && m.left > 0.005;
+  let fig, chip, btns = '';
+  if (m.status === 'none') { fig = '—'; chip = '<span class="co-chip">Nothing owed</span>'; if (m.skip_note) notes.push(m.skip_note); btns = m.skip_id ? `<button class="btn btn-ghost btn-sm" onclick="payUnskip(${m.skip_id})">Undo</button>` : ''; }
+  else if (owing) {
+    fig = payMoney(m.left, cur);
+    chip = m.status === 'later' ? '<span class="co-chip is-soon">Pay later</span>' : '<span class="co-chip is-soon">To pay</span>';
+    if (m.arrears > 0.005) notes.push(`includes ${payMoney(m.arrears, cur)} from earlier months`);
+    if (m.logged > 0.005) notes.push(`${payMoney(m.logged, cur)} paid so far this month`);
+    if (m.skip_note && m.status === 'later') notes.push(m.skip_note);
+    btns = `<button class="btn btn-primary btn-sm" onclick="openPayModal({ id: ${id}, year: ${year}, month: ${month} })">Mark paid</button>`
+      + (m.status === 'later' ? `<button class="btn btn-ghost btn-sm" onclick="payUnskip(${m.skip_id})">Undo</button>` : `<button class="btn btn-ghost btn-sm" onclick="openPaySkip(${id}, ${year}, ${month})">Skip</button>`) + change;
+  } else if (m.logged > 0.005) { fig = payMoney(m.logged, cur); chip = '<span class="co-chip is-ok">Paid</span>'; btns = change; }
+  else if (m.status === 'rolled') { fig = '—'; chip = '<span class="co-chip">Nothing paid</span>'; }
+  else { fig = '—'; chip = '<span class="co-chip is-ok">Already paid</span>'; }
+  return `<div class="pay-row is-${owing ? 'due' : m.status === 'none' ? 'none' : 'paid'}">
+      <span class="pay-av" aria-hidden="true">${esc(payInitials(row.name))}</span>
+      <div class="pay-who"><button class="emp-link" onclick="openPayPerson(${id}, ${year})">${esc(row.name || '')}</button>${notes.length ? `<small>${notes.map(n => esc(n)).join(' · ')}</small>` : ''}</div>
+      <div class="pay-prog">${payBarHtml(payProgress(row, payAsOf(year)), cur, year)}</div>
+      <div class="pay-amt">${owing ? `<button class="pay-fig pay-copy" onclick="payCopy(${m.left})" title="Copy the amount">${fig}</button>` : `<strong class="pay-fig">${fig}</strong>`}
+        <div class="pay-state">${chip}</div></div>
+      <div class="pay-btns">${btns}</div>
+    </div>`;
+}
+
 function payRowHtml(row, m, year, month) {
+  if (!payIsPayroll(row)) return paySelfRowHtml(row, m, year, month);
   const cur = payCur(row), id = Number(row.employee_id), payroll = payIsPayroll(row);
   const ym = `${year}-${String(month).padStart(2, '0')}`, now = payNow(), gone = year < now.year || (year === now.year && month < now.month);
   const notes = [];
@@ -3832,8 +3959,9 @@ function payYearHtml(year) {
     const m = payMonthOf(r, i + 1), cur = payCur(r);
     const late = m && !m.paid && m.status !== 'none' && (year < now.year || (year === now.year && m.month < now.month));
     const part = m && m.short > 0.005;
-    const state = !m ? 'off' : m.status === 'none' ? 'off' : part ? 'late' : m.paid ? 'paid' : late ? 'late' : 'due';
-    const tip = !m ? `${name}: not on the books` : m.status === 'none' ? `${name}: nothing owed`
+    const state = !m ? 'off' : m.status === 'none' ? 'off' : m.status === 'rolled' ? 'due' : part ? 'late' : m.paid ? 'paid' : late ? 'late' : 'due';
+    const tip = !m ? `${name}: not on the books` : m.status === 'none' ? `${name}: nothing owed` : m.status === 'rolled' ? `${name}: nothing paid`
+      : !payIsPayroll(r) && m.paid ? `${name}: ${m.logged > 0.005 ? payMoney(m.logged, cur) + ' paid' : 'already paid'}`
       : part ? `${name}: ${payMoney(payIsPayroll(r) ? m.logged : m.applied ?? m.logged, cur)} paid, ${payMoney(m.short, cur)} ${payIsPayroll(r) ? 'short' : 'still to pay'}`
       : m.covered ? `${name}: nothing to pay, ${m.advance > 0.005 ? `covered from ${payMonthNames(m.from, 'earlier months')}` : m.made_up > 0.005 ? `made up in ${payMonthNames(m.made_up_in, 'later months')}` : 'covered by a deduction'}` : m.paid ? `${name}: ${payMoney(m.logged, cur)} paid`
       : `${name}: ${payMoney(m.left, cur)} to pay${m.status === 'later' ? ', set aside to pay later' : late ? ', no payment logged' : ''}`;
@@ -3884,7 +4012,7 @@ function payYearHtml(year) {
 }
 
 // ── Setting a month aside, and undoing it ──
-const PAY_KEEP_OPEN = ['paySlipsModal', 'payOneModal', 'payAllModal'];
+const PAY_KEEP_OPEN = ['paySlipsModal', 'payOneModal', 'payAllModal', 'timeOffModal'];
 function payDialog(id, html, width = 540) {
   let m = document.getElementById(id);
   if (!m) {
@@ -4008,7 +4136,7 @@ function openPayModal(opts) {
     <div class="modal-header"><h2>${title}</h2><button class="modal-close" onclick="closeModal('payOneModal')">✕</button></div>
     ${row && _payOne.fixed ? (anyMonth ? `<p class="pay-lead">${esc(row.name || '')}</p>${monthBox(true)}` : `<p class="pay-lead">${pay || opts.topUp ? esc(row.name || '') + ' · ' : ''}${MONTHS[month]} ${year}</p>`) : `
     <div class="form-row">
-      <div class="form-group"><label>Person</label><select id="payOneWho" class="form-control" onchange="payOneChanged()"><option value="">Choose…</option>${payPeopleOptions(year)}</select></div>
+      <div class="form-group"><label>Person</label><select id="payOneWho" class="form-control" data-search="person" onchange="payOneChanged()"><option value="">Choose…</option>${payPeopleOptions(year)}</select></div>
       ${monthBox(true)}
     </div>`}
     ${pay ? monthBox(false) : ''}
@@ -4179,7 +4307,7 @@ function openPayAll(groupKey) {
     <p class="pay-lead">These are logged as paid. Change any amount that was different this month, and untick anyone you have not paid.</p>
     <div><div class="bp-list">${items.map((x, i) => `<label class="bp-row"><input type="checkbox" class="bp-check" data-i="${i}" checked onchange="payAllTotal()">
         <div class="bp-who"><b>${esc(x.row.name || '')}</b><small>${payIsPayroll(x.row) && x.m.deduction > 0.005 ? `<span class="bp-ded">${payMoney(x.m.deduction, cur)} to take off <button type="button" class="dm-link" onclick="event.preventDefault();payAllTakeOff(${i})">take it off</button></span>`
-          : esc(payMoney(x.m.due, cur) + ' a month' + (payIsPayroll(x.row) ? '' : x.m.left + 0.005 < x.m.due ? `, ${payMoney(x.m.due - x.m.left, cur)} already covered or taken off` : x.m.left > x.m.due + 0.005 ? `, and ${payMoney(x.m.left - x.m.due, cur)} still owed from before` : ''))}</small></div>
+          : esc(payMoney(x.m.due, cur) + ' a month' + (payIsPayroll(x.row) ? '' : x.m.left + 0.005 < x.m.due ? `, ${payMoney(x.m.due - x.m.left, cur)} already covered or taken off` : x.m.left > x.m.due + 0.005 ? `, and ${payMoney(x.m.left - x.m.due, cur)} rolled over from before` : ''))}</small></div>
         <span class="bp-amt">${esc(currencySymbol(cur).trim())}<input type="number" min="0" step="0.01" inputmode="decimal" id="payAllAmt${i}" value="${x.m.left.toFixed(2)}" oninput="payAllTotal()"></span>
       </label>`).join('')}</div></div>
     <div class="form-group pay-note"><label>Note <span class="dm-opt">optional</span></label><input id="payAllNote" class="form-control" type="text" maxlength="200" placeholder="e.g. Paid via Wise"></div>
@@ -4328,7 +4456,7 @@ function renderPaySlips(open, leaving) {
   let toLog = 0, sum = 0, ready = 0, blocked = 0;
   const rows = items.map((item, i) => {
     const plan = paySlipPlan(item), cur = plan.cur || 'GBP';
-    const who = `<select class="form-control pay-slip-who" data-i="${i}" onchange="paySlipWho(${i}, this.value)"><option value="">Whose is it?</option>${people.map(r => `<option value="${Number(r.employee_id)}"${Number(r.employee_id) === Number(item.id) ? ' selected' : ''}>${esc(r.name || '')}</option>`).join('')}</select>`;
+    const who = `<select class="form-control pay-slip-who" data-search="person" aria-label="Whose payslip" data-i="${i}" onchange="paySlipWho(${i}, this.value)"><option value="">Whose is it?</option>${people.map(r => `<option value="${Number(r.employee_id)}"${Number(r.employee_id) === Number(item.id) ? ' selected' : ''}>${esc(r.name || '')}</option>`).join('')}</select>`;
     const when = `<input class="form-control pay-slip-when" data-i="${i}" type="month" placeholder="e.g. 2026-11" value="${item.year && item.month ? `${item.year}-${String(item.month).padStart(2, '0')}` : ''}" onchange="paySlipMonth(${i}, this.value)">`;
     const amt = `<input class="form-control pay-slip-amt" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Amount paid" value="${item.amount > 0 ? Number(item.amount).toFixed(2) : ''}" onchange="paySlipAmount(${i}, this.value)" onblur="paySlipLeft()">`;
     const remove = _pay.slipsBusy ? '' : `<button class="pay-x" onclick="_pay.slips.splice(${i},1);renderPaySlips()" aria-label="Remove this file" title="Remove">×</button>`;
@@ -4558,24 +4686,32 @@ function renderPayPerson() {
         : [`Left in ${year}`, payMoney(Math.max(0, rem), cur), rem > 0.005 ? '' : 'is-none', ded > 0.005 ? `after ${payMoney(ded, cur)} of deductions` : rem > 0.005 ? 'still to pay' : 'nothing left'];
   const letGo = Math.abs(parseFloat(row.pay_rounding) || 0);
   const months = (row.months || []).map(m => {
-    const mine = pays.filter(p => Number(p.payment_month) === m.month), late = !m.paid && m.status !== 'none' && (year < now.year || (year === now.year && m.month < now.month));
+    const mine = pays.filter(p => Number(p.payment_month) === m.month), late = payroll && !m.paid && m.status !== 'none' && (year < now.year || (year === now.year && m.month < now.month));
     // (someone self-employed is often paid a month in parts: this month's part payment is not late)
     const part = m.short > 0.005, partLate = part && (payroll || year < now.year || (year === now.year && m.month < now.month));
-    const chip = m.status === 'none' ? '<span class="co-chip">Nothing owed</span>'
+    let chip = m.status === 'none' ? '<span class="co-chip">Nothing owed</span>'
       : part ? `<span class="co-chip ${partLate ? 'is-late' : 'is-soon'}">${payMoney(m.short, cur)} ${payroll ? 'short' : 'to pay'}</span>`
       : m.covered ? '<span class="co-chip is-ok">Covered</span>' : m.paid ? '<span class="co-chip is-ok">Paid</span>'
       : m.status === 'later' ? '<span class="co-chip is-soon">Pay later</span>' : late ? '<span class="co-chip is-late">Not paid</span>' : '<span class="co-chip is-soon">To pay</span>';
-    const fig = m.status === 'none' ? '—' : payMoney(m.covered ? 0 : m.paid ? m.logged : m.left, cur);
+    let fig = m.status === 'none' ? '—' : payMoney(m.covered ? 0 : m.paid ? m.logged : m.left, cur);
+    // Self-employed: what was paid each month, and on the month in hand what is owed now
+    const owingSelf = !payroll && m.status !== 'none' && m.left > 0.005;
+    if (!payroll) {
+      fig = m.status === 'none' ? '—' : owingSelf ? payMoney(m.left, cur) : m.logged > 0.005 ? payMoney(m.logged, cur) : '—';
+      chip = m.status === 'none' ? '<span class="co-chip">Nothing owed</span>' : owingSelf ? (m.status === 'later' ? '<span class="co-chip is-soon">Pay later</span>' : '<span class="co-chip is-soon">To pay</span>')
+        : m.logged > 0.005 ? '<span class="co-chip is-ok">Paid</span>' : m.status === 'rolled' ? '<span class="co-chip">Nothing paid</span>' : '<span class="co-chip is-ok">Already paid</span>';
+    }
     // Self-employed: how the month's pay was met, and where the account stood at the end of it
-    const story = payroll ? [] : [!m.paid && m.status !== 'none' && Math.abs(m.left - m.due) > 0.005 ? `${payMoney(m.due, cur)} a month` : '', part ? `${payMoney(payroll ? m.logged : m.applied ?? m.logged, cur)} of ${payMoney(m.due, cur)} paid` : '', ...payMonthStory(row, m, cur, true)].filter(Boolean);
+    const story = payroll ? [] : [m.arrears > 0.005 && owingSelf ? `includes ${payMoney(m.arrears, cur)} from earlier months` : '', owingSelf && m.logged > 0.005 ? `${payMoney(m.logged, cur)} paid so far this month` : ''].filter(Boolean);
     const come = year < now.year || (year === now.year && m.month <= now.month);
     const account = story.length ? `<div class="pay-how">${esc(story.join(' · '))}</div>` : '';
     // The month's pay as a small bar: paid in the month, met another way, still to pay
-    const met = m.due > 0.005 && m.status !== 'none' ? { own: Math.min((payroll ? m.logged : m.applied ?? m.logged) || 0, m.due), other: payroll ? (m.taken || 0) : (m.taken || 0) + (m.advance || 0) + (m.made_up || 0), left: m.left > 0.005 ? m.left : 0 } : null;
+    const met = payroll && m.due > 0.005 && m.status !== 'none' ? { own: Math.min((payroll ? m.logged : m.applied ?? m.logged) || 0, m.due), other: payroll ? (m.taken || 0) : (m.taken || 0) + (m.advance || 0) + (m.made_up || 0), left: m.left > 0.005 ? m.left : 0 } : null;
     const w = v => Math.max(0, Math.min(100, v / m.due * 100)).toFixed(1);
     if (met && met.other > 0.005) anyOther = true;
     const mini = met ? `<span class="pay-mini" aria-hidden="true">${met.own > 0.005 ? `<i class="is-paid" style="width:${w(met.own)}%"></i>` : ''}${met.other > 0.005 ? `<i class="is-ahead" style="width:${w(met.other)}%"></i>` : ''}${met.left > 0.005 && come ? `<i class="is-owed${late || partLate ? ' is-late' : ''}" style="width:${w(met.left)}%"></i>` : ''}</span>` : '<span class="pay-mini is-off" aria-hidden="true"></span>';
     const act = m.status === 'none' ? (m.skip_id ? `<button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();payUnskip(${m.skip_id})">Undo</button>` : '')
+      : !payroll ? (owingSelf ? `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();openPayModal({ id: ${id}, year: ${year}, month: ${m.month} })">Mark paid</button>` : '')
       : part ? `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();openPayModal({ id: ${id}, year: ${year}, month: ${m.month}, topUp: true })">Pay the rest</button>`
       : !m.paid ? `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();openPayModal({ id: ${id}, year: ${year}, month: ${m.month} })">Mark paid</button>` : '';
     const f = m.figures;
@@ -4822,10 +4958,11 @@ async function loadCalendar() {
 
   const empFilter = document.getElementById('calEmpFilter').value;
 
-  const [calRes, remRes, pendingRes] = await Promise.all([
+  const [calRes, remRes, pendingRes, holidays] = await Promise.all([
     fetch(`/api/calendar?year=${calYear}&month=${calMonth}`),
     fetch(`/api/calendar-reminders?year=${calYear}&month=${calMonth}`),
     currentUser.role === 'admin' ? fetch(`/api/day-off-requests`) : null, // admins approve requests
+    calLoadHolidays(calYear),
   ]);
   calData = await calRes.json();
   calReminders = remRes.ok ? await remRes.json() : [];
@@ -4847,8 +4984,13 @@ async function loadCalendar() {
   const remindersByDate = {};
   calReminders.forEach(r => { if (!remindersByDate[r.virtual_date]) remindersByDate[r.virtual_date] = []; remindersByDate[r.virtual_date].push(r); });
 
+  const holidaysByDate = {};
+  holidays.forEach(h => { (holidaysByDate[h.date] = holidaysByDate[h.date] || []).push(h); });
+
   const grid = document.getElementById('calGrid');
   grid.innerHTML = '';
+  calInitGrid();
+  _calDays = {};
 
   const firstDow = (new Date(calYear, calMonth - 1, 1).getDay() + 6) % 7;
   const daysInMonth = new Date(calYear, calMonth, 0).getDate();
@@ -4867,6 +5009,8 @@ async function loadCalendar() {
     const dow = (new Date(calYear, calMonth - 1, d).getDay() + 6) % 7;
     const entries = (byDate[dateStr] || []).filter(r => !empFilter || String(r.employee_id) === empFilter);
     const remindersToday = remindersByDate[dateStr] || [];
+    const holidaysToday = holidaysByDate[dateStr] || [];
+    _calDays[dateStr] = { entries, reminders: remindersToday, holidays: holidaysToday };
 
     const cell = document.createElement('div');
     const classes = ['cal-cell'];
@@ -4874,7 +5018,13 @@ async function loadCalendar() {
     if (dow >= 5) classes.push('weekend');
     if (entries.length) classes.push('has-offs');
     if (remindersToday.length) classes.push('has-reminders');
+    if (holidaysToday.length) classes.push('has-holiday');
     cell.className = classes.join(' ');
+    // One day is in the tab order; the arrow keys move between the rest
+    cell.dataset.date = dateStr;
+    cell.tabIndex = (dateStr === todayStr || (d === 1 && !todayStr.startsWith(dateStr.slice(0, 7)))) ? 0 : -1;
+    cell.setAttribute('role', 'button');
+    cell.setAttribute('aria-label', `${formatDate(dateStr)}${holidaysToday.length ? `, ${holidaysToday.map(h => h.name).join(', ')}` : ''}${entries.length ? `, ${entries.length} off` : ''}${remindersToday.length ? `, ${remindersToday.length} reminder${remindersToday.length === 1 ? '' : 's'}` : ''}`);
 
     const maxShow = 2;
     const chips = entries.slice(0, maxShow).map(r => {
@@ -4886,8 +5036,10 @@ async function loadCalendar() {
       ? `<div class="cal-reminder-dots">${remindersToday.map(r => `<span class="cal-reminder-dot cat-${r.category}" title="${esc(r.title)}"></span>`).join('')}</div>`
       : '';
 
-    cell.innerHTML = `<div class="cal-date">${d}</div><div class="cal-chips">${chips}${more}</div>${dots}`;
-    cell.addEventListener('click', () => openDayModal(dateStr, entries, remindersToday));
+    const bank = holidaysToday.length
+      ? `<div class="cal-bh" title="${esc(holidaysToday.map(calHolidayLabel).join(', '))}">${esc(holidaysToday[0].name)}${holidaysToday.length > 1 ? ` +${holidaysToday.length - 1}` : ''}</div>`
+      : '';
+    cell.innerHTML = `<div class="cal-date">${d}</div>${bank}<div class="cal-chips">${chips}${more}</div>${dots}`;
     grid.appendChild(cell);
   }
 
@@ -5003,11 +5155,11 @@ async function renderCalSummary(byDate, empFilter) {
 
   upcoming.innerHTML = `
     <div class="cal-upcoming-section">
-      <div class="cal-upcoming-head"><span class="cal-upcoming-icon">🏖</span> Upcoming Days Off</div>
+      <div class="cal-upcoming-head"><span class="cal-upcoming-icon">🏖</span> Upcoming days off</div>
       ${dayOffItems}
     </div>
     <div class="cal-upcoming-section">
-      <div class="cal-upcoming-head"><span class="cal-upcoming-icon">🔔</span> Upcoming Expenses</div>
+      <div class="cal-upcoming-head"><span class="cal-upcoming-icon">🔔</span> Upcoming expenses</div>
       ${remItems}
     </div>`;
 }
@@ -5056,7 +5208,7 @@ function renderDayOffRequestsBanner(pending) {
   banner.innerHTML =
     '<div class="card" style="margin-bottom:16px;border:1px solid var(--warning)">' +
       '<div class="card-header" style="background:var(--warning)22">' +
-        '<span class="card-title">Pending Day-Off Requests</span>' +
+        '<span class="card-title">Day off requests waiting</span>' +
         '<span style="font:700 11px/1 var(--font-mono);color:var(--muted)">' + pending.length + ' pending</span>' +
       '</div>' +
       '<div>' + rows + '</div>' +
@@ -5089,9 +5241,14 @@ function openDayModal(dateStr, entries, remindersToday = []) {
 
   let content = '';
 
+  const holidaysToday = (_calDays[dateStr] && _calDays[dateStr].holidays) || [];
+  if (holidaysToday.length) {
+    content += `<div class="day-bh">${holidaysToday.map(h => `<div><b>${esc(h.name)}</b><span>Bank holiday${h.region && h.region !== 'ALL' ? ` · ${esc(CAL_REGIONS[h.region] || h.region)}` : ''}</span></div>`).join('')}</div>`;
+  }
+
   if (remindersToday.length) {
     content += `<div style="margin-bottom:14px">
-      <div style="font-size:0.72rem;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:var(--warning);margin-bottom:8px">Expense Reminders</div>
+      <div style="font-size:0.72rem;font-weight:700;color:var(--warning);margin-bottom:8px">Expense reminders</div>
       ${remindersToday.map(r => `
         <div class="cal-reminder-entry">
           <span style="font-size:1.1rem;flex-shrink:0">${CAT_ICONS[r.category] || '📌'}</span>
@@ -5107,7 +5264,7 @@ function openDayModal(dateStr, entries, remindersToday = []) {
   _dayModalEntries = entries;
   const canEdit = ['admin', 'manager'].includes(currentUser.role);   // "Not deducted" itself only reaches an admin
   if (entries.length) {
-    content += `<div style="font-size:0.72rem;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:var(--muted);margin-bottom:8px">Days Off</div>`;
+    content += `<div style="font-size:0.72rem;font-weight:700;color:var(--muted);margin-bottom:8px">Days off</div>`;
     content += entries.map((r, i) => {
       const label = parseFloat(r.is_day_off) === 1 ? 'Full Day' : 'Half Day';
       const cls   = parseFloat(r.is_day_off) === 1 ? 'chip-full' : 'chip-half';
@@ -5131,7 +5288,10 @@ function openDayModal(dateStr, entries, remindersToday = []) {
   }
 
   document.getElementById('dayModalContent').innerHTML = content;
-  document.getElementById('dayModalBookBtn').onclick = () => { closeModal('dayModal'); openRecordModalForDate(dateStr); };
+  document.getElementById('dayModalBookBtn').onclick = () => {
+    closeModal('dayModal');
+    openTimeOff({ start: dateStr, end: dateStr, employeeId: document.getElementById('calEmpFilter')?.value || '' });
+  };
   openModal('dayModal');
 }
 
@@ -5159,12 +5319,12 @@ function openRecordModalForDate(dateStr) {
   document.getElementById('recNotes').value = '';
   document.getElementById('recFields').style.display = 'none';
   document.getElementById('recNoDeductRow').style.display = '';
-  document.getElementById('recordModalTitle').textContent = 'Book Day Off – ' + dateStr;
+  document.getElementById('recordModalTitle').textContent = 'Book a day off – ' + dateStr;
 
   // Show employee selector and populate it
   const empRow = document.getElementById('recEmpRow');
   const empSel = document.getElementById('recEmpSelect');
-  empSel.innerHTML = '<option value="">-- Select Employee --</option>';
+  empSel.innerHTML = '<option value="">Choose a person</option>';
   employees.forEach(e => {
     const opt = document.createElement('option');
     opt.value = e.id; opt.textContent = e.name;
@@ -5228,7 +5388,7 @@ function esc(str) {
 }
 
 // ─── TOAST NOTIFICATIONS ─────────────────────────────────────────────────────
-function showToast(msg, type = 'info', duration = 4000) {
+function showToast(msg, type = 'info', duration = 4000, action = null) {
   const container = document.getElementById('toastContainer');
   if (!container) return;
   const toast = document.createElement('div');
@@ -5237,9 +5397,12 @@ function showToast(msg, type = 'info', duration = 4000) {
   toast.innerHTML = `
     <div class="toast-body">
       <span class="toast-msg">${esc(String(msg))}</span>
+      ${action ? `<button type="button" class="toast-action">${esc(action.label)}</button>` : ''}
       <button class="toast-close" onclick="dismissToast(this.parentElement.parentElement)">✕</button>
     </div>
     <div class="toast-progress"></div>`;
+  // One thing to do about it, e.g. Undo
+  if (action) toast.querySelector('.toast-action').addEventListener('click', () => { dismissToast(toast); action.run(); });
   container.appendChild(toast);
   requestAnimationFrame(() => toast.classList.add('visible'));
   const timer = setTimeout(() => dismissToast(toast), duration);
@@ -5387,7 +5550,7 @@ function renderUpcomingWidget(upcoming) {
   widget.id = 'upcomingWidget';
   widget.className = 'dashboard-widget';
   widget.innerHTML = `
-    <div class="dashboard-widget-header">Upcoming Reminders (next 7 days)</div>
+    <div class="dashboard-widget-header">Reminders in the next 7 days</div>
     <div class="dashboard-widget-body">
       ${upcoming.map(r => `
         <div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--border)">
@@ -5682,7 +5845,7 @@ async function saveHotelNotes(id) {
 
 function openHotelModal(id) {
   const r = id ? hotelData.find(x => x.id === id) : null;
-  document.getElementById('hotelModalTitle').textContent = r ? 'Edit Hotel Expense' : 'Add Hotel Expense';
+  document.getElementById('hotelModalTitle').textContent = r ? 'Edit hotel event' : 'Add hotel event';
   document.getElementById('hotelEditId').value = r ? r.id : '';
   document.getElementById('hotelEventName').value  = r ? r.event_name : '';
   document.getElementById('hotelHotelName').value  = r ? (r.hotel || '') : '';
@@ -6108,20 +6271,20 @@ function renderExpSummary() {
   const cards = Object.entries(byCur).map(([cur, s]) => `
     <div class="hotel-fin-card">
       <div class="hotel-fin-currency">${cur}</div>
-      <div class="hotel-fin-row"><span class="hotel-fin-lbl">Vatable Expenses</span><span class="hotel-fin-val">${expCurSymbol(cur)}${fmtN(s.vat)}</span></div>
-      <div class="hotel-fin-row"><span class="hotel-fin-lbl">of which VAT</span><span class="hotel-fin-val hotel-fin-green">${expCurSymbol(cur)}${fmtN(s.vatPortion)}</span></div>
-      <div class="hotel-fin-row hotel-fin-total-row"><span class="hotel-fin-lbl">Total Expenses</span><span class="hotel-fin-val hotel-fin-blue">${expCurSymbol(cur)}${fmtN(s.total)}</span></div>
+      <div class="hotel-fin-row"><span class="hotel-fin-lbl">Vatable expenses</span><span class="hotel-fin-val">${expCurSymbol(cur)}${fmtN(s.vat)}</span></div>
+      <div class="hotel-fin-row"><span class="hotel-fin-lbl">Of which VAT</span><span class="hotel-fin-val hotel-fin-green">${expCurSymbol(cur)}${fmtN(s.vatPortion)}</span></div>
+      <div class="hotel-fin-row hotel-fin-total-row"><span class="hotel-fin-lbl">Total expenses</span><span class="hotel-fin-val hotel-fin-blue">${expCurSymbol(cur)}${fmtN(s.total)}</span></div>
     </div>`).join('');
   const qLabel = _expQuarter !== 'all' ? ` · ${_expQuarter}` : '';
   const vLabel = _expVat !== 'all' ? ` · ${_expVat === 'vat' ? 'VAT' : 'Non-VAT'}` : '';
   document.getElementById('expSummary').innerHTML = `
     <div class="hotel-fin-strip">
-      ${cards || '<div class="hotel-fin-card"><div class="hotel-fin-currency">TOTALS${qLabel}${vLabel}</div><div class="hotel-fin-row"><span class="hotel-fin-lbl">No expenses in this filter</span></div></div>'}
+      ${cards || `<div class="hotel-fin-card"><div class="hotel-fin-currency">Totals${qLabel}${vLabel}</div><div class="hotel-fin-row"><span class="hotel-fin-lbl">Nothing logged for this filter yet</span></div></div>`}
       <div class="hotel-fin-card hotel-fin-card--status">
-        <div class="hotel-fin-currency">STATUS${qLabel}${vLabel}</div>
-        <div class="hotel-fin-row"><span class="hotel-fin-lbl">Line Items</span><span class="hotel-fin-val">${rows.length}</span></div>
-        <div class="hotel-fin-row"><span class="hotel-fin-lbl">With Receipt</span><span class="hotel-fin-val hotel-fin-green">${rows.filter(r=>r.has_receipt).length}</span></div>
-        <div class="hotel-fin-row hotel-fin-total-row"><span class="hotel-fin-lbl">Missing Receipt</span><span class="hotel-fin-val hotel-fin-red">${rows.filter(r=>!r.has_receipt).length}</span></div>
+        <div class="hotel-fin-currency">Receipts${qLabel}${vLabel}</div>
+        <div class="hotel-fin-row"><span class="hotel-fin-lbl">Line items</span><span class="hotel-fin-val">${rows.length}</span></div>
+        <div class="hotel-fin-row"><span class="hotel-fin-lbl">With receipt</span><span class="hotel-fin-val hotel-fin-green">${rows.filter(r=>r.has_receipt).length}</span></div>
+        <div class="hotel-fin-row hotel-fin-total-row"><span class="hotel-fin-lbl">Missing receipt</span><span class="hotel-fin-val hotel-fin-red">${rows.filter(r=>!r.has_receipt).length}</span></div>
       </div>
     </div>`;
 }
@@ -6155,7 +6318,7 @@ function renderExpTable() {
 function expVatToggle() {
   const isVat = document.getElementById('expVatStatus').value === 'vat';
   document.getElementById('expVatAmountRow').classList.toggle('hidden', !isVat);
-  document.getElementById('expAmountLbl').textContent = isVat ? 'Total Amount (inc VAT)' : 'Amount';
+  document.getElementById('expAmountLbl').textContent = isVat ? 'Total amount (inc VAT)' : 'Amount';
   if (!isVat) document.getElementById('expVatAmount').value = '';
 }
 
@@ -6168,8 +6331,8 @@ function openExpModal(id, mode) {
   document.getElementById('expModalTitle').textContent = isPending
     ? (r ? 'Edit Invoice to Pay' : 'Add Invoice to Pay')
     : (r ? 'Edit Expense' : 'Add Expense');
-  document.getElementById('expDateLbl').textContent = isPending ? 'Due Date *' : 'Date *';
-  document.getElementById('expReceiptLbl').textContent = isPending ? 'Invoice File' : 'Receipt';
+  document.getElementById('expDateLbl').textContent = isPending ? 'Due date *' : 'Date *';
+  document.getElementById('expReceiptLbl').textContent = isPending ? 'Invoice file' : 'Receipt';
   document.getElementById('expEditId').value = r ? r.id : '';
   document.getElementById('expDate').value = r
     ? ((isPending ? r.due_date : r.expense_date) || r.expense_date || '').slice(0,10)
@@ -6311,20 +6474,12 @@ function renderSubTotals() {
   const active = activeOnly ? filtered.filter(s => s.active) : filtered;
   const perMonth = active.reduce((a, s) => a + subToGBPPerMonth(s), 0);
   const perYear = active.reduce((a, s) => a + subToGBPPerYear(s), 0);
+  const tile = (label, value, sub) => `<div class="deal-stat-card"><div class="deal-stat-label">${label}</div><div class="deal-stat-value">${value}</div><div class="deal-stat-sub">${sub}</div></div>`;
   document.getElementById('subTotals').innerHTML = `
-    <div style="display:flex;gap:14px;flex-wrap:wrap">
-      <div class="dash-mini-card dash-mini--indigo" style="flex:1;min-width:160px">
-        <div class="dash-mini-label">Total / Month (GBP)</div>
-        <div class="dash-mini-value">£${fmt(perMonth)}</div>
-      </div>
-      <div class="dash-mini-card dash-mini--green" style="flex:1;min-width:160px">
-        <div class="dash-mini-label">Total / Year (GBP)</div>
-        <div class="dash-mini-value">£${fmt(perYear)}</div>
-      </div>
-      <div class="dash-mini-card" style="flex:1;min-width:160px">
-        <div class="dash-mini-label">Active Subscriptions</div>
-        <div class="dash-mini-value">${active.length}</div>
-      </div>
+    <div class="deal-stat-cards hotel-stat-cards">
+      ${tile('Cost a month', '£' + fmt(perMonth), 'In pounds, all currencies added up')}
+      ${tile('Cost a year', '£' + fmt(perYear), 'If nothing changes')}
+      ${tile(activeOnly ? 'Active subscriptions' : 'Subscriptions', active.length, _subCycleFilter === 'all' ? 'All billing cycles' : 'In this filter')}
     </div>`;
 }
 
@@ -6397,7 +6552,7 @@ function renderSubTable() {
 
 function openSubModal(id) {
   document.getElementById('subEditId').value = id || '';
-  document.getElementById('subModalTitle').textContent = id ? 'Edit Subscription' : 'Add Subscription';
+  document.getElementById('subModalTitle').textContent = id ? 'Edit subscription' : 'Add subscription';
   if (id) {
     const s = subsData.find(x => x.id === id);
     if (!s) return;
@@ -6692,7 +6847,7 @@ function renderPortfolioGrid() {
       `<span style="flex:1"></span>` +
       `<button class="btn btn-ghost btn-sm" onclick="togglePortfolioProgramme()">${_portShowProgramme ? 'Hide' : 'Show'} 2027 programme</button>` +
       `<button class="btn btn-ghost btn-sm" onclick="openPortTeamModal(null)">+ New team</button>` +
-      `<button class="btn btn-primary btn-sm" onclick="openPortfolioModal()">+ Add Event</button>` +
+      `<button class="btn btn-primary btn-sm" onclick="openPortfolioModal()">+ Add event</button>` +
     `</div>`;
 
   const programmeHtml = _portShowProgramme ? renderProgrammePanel() : renderProgrammeNotice();
@@ -7031,7 +7186,7 @@ async function savePortTeam() {
   _portTeams = _portTeams.filter(t => t.key !== saved.key && t.key !== portGroupKey(oldName)).concat(saved);
   closeModal('portTeamModal');
   if (body.create) {
-    showToast(`Team ${saved.name} created. Add events to it from Add Event.`, 'success');
+    showToast(`Team ${saved.name} created. Add events to it from Add event.`, 'success');
   } else if (saved.renamed_from) {
     portfolioData.forEach(e => { if (portGroupKey(e.producer) === portGroupKey(oldName)) e.producer = saved.name; });
     showToast(`Team saved · events moved to ${saved.name}`, 'success');
@@ -7293,7 +7448,7 @@ async function pfToggleEventDeals(btn, eventId) {
         <span class="pf-st-prog pf-st-status" data-l="Status"><span class="db-tag ${paid >= amt && amt > 0 ? 'is-ok' : paid > 0 ? 'is-warn' : ''}">${paid >= amt && amt > 0 ? 'Paid' : paid > 0 ? 'Part paid' : 'Awaiting payment'}</span></span>
       </div>`;
     }).join('') : '<div class="pf-st-dmsg">No deals on this event yet.</div>') +
-      `<div class="pf-st-dmsg"><button type="button" class="pf-st-link" onclick="viewEventDeals(${eventId}, ${esc(JSON.stringify(ev.name || ''))})">Open in Deal Tracker →</button></div>`;
+      `<div class="pf-st-dmsg"><button type="button" class="pf-st-link" onclick="viewEventDeals(${eventId}, ${esc(JSON.stringify(ev.name || ''))})">Open in Deals →</button></div>`;
   } catch { box.innerHTML = '<div class="pf-st-dmsg">Could not load the deals.</div>'; }
 }
 
@@ -7685,7 +7840,7 @@ function portDateChanged() {
 
 function openPortfolioModal(id, presetProducer) {
   document.getElementById('portEditId').value = id || '';
-  document.getElementById('portfolioModalTitle').textContent = id ? 'Edit Event' : 'Add Event';
+  document.getElementById('portfolioModalTitle').textContent = id ? 'Edit event' : 'Add event';
   const producerSel = document.getElementById('portProducer');
   const ev = id ? portfolioData.find(x => x.id === id) : null;
   if (id && !ev) return;
@@ -7821,7 +7976,7 @@ async function loadDeals() {
       const evtMap = {};
       dealsData.forEach(d => (d.events||[]).forEach(ev => { if (ev.event_id) evtMap[ev.event_id] = ev.event_name; }));
       const current = evtSel.value;
-      evtSel.innerHTML = '<option value="">All Events</option>' +
+      evtSel.innerHTML = '<option value="">All events</option>' +
         Object.entries(evtMap).map(([id,name]) => `<option value="${id}"${String(id)===current?'selected':''}>${esc(name)}</option>`).join('');
     }
     const invData = await invRes.json();
@@ -8013,7 +8168,7 @@ function renderDealsTable() {
   if (byEl) {
     const currentBy = byEl.value;
     const allInitials = [...new Set(dealsData.map(d => (d.initials||'').toUpperCase()).filter(Boolean))].sort();
-    byEl.innerHTML = '<option value="">All Reps</option>' +
+    byEl.innerHTML = '<option value="">All reps</option>' +
       allInitials.map(i => `<option value="${esc(i)}"${i === currentBy ? ' selected' : ''}>${esc(i)}</option>`).join('');
   }
 
@@ -8319,7 +8474,7 @@ function openDealInvoicePanel(dealId) {
       : "Upload the countersigned copy once it comes back";
     return `<div id="dealInvSlot${n}" style="border:1px solid ${name ? 'rgba(95,211,150,0.35)' : 'var(--border)'};background:${name ? 'var(--positive-soft)' : 'transparent'};border-radius:10px;padding:14px 16px">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
-        <div style="font:700 12px/1 var(--font-mono);text-transform:uppercase;letter-spacing:0.5px;color:var(--muted)">${label}</div>
+        <div style="font:700 12px/1 var(--font-mono);color:var(--muted)">${label}</div>
         ${name ? '<span style="font:700 10px/1.6 var(--font-mono);color:var(--positive);background:rgba(95,211,150,0.18);padding:2px 8px;border-radius:20px">✓ ON FILE</span>' : ''}
       </div>
       ${name
@@ -8595,9 +8750,12 @@ async function initEmployeePortal(user) {
     const pageEl = document.getElementById('page-' + page);
     if (pageEl) pageEl.classList.add('active');
     document.querySelectorAll('[data-page="' + page + '"]').forEach(n => n.classList.add('active'));
-    const empTitles = { dashboard: 'Dashboard', calendar: 'Calendar', portfolio: 'Portfolio', eventkit: 'Event Kit', mydeals: 'My Deals', profile: 'My Profile', payslips: 'Payslips', directory: 'Team' };
+    const empTitles = { dashboard: 'Dashboard', calendar: 'Calendar', portfolio: 'Portfolio', eventkit: 'Event kit', mydeals: 'My deals', profile: 'My profile', payslips: 'Payslips', directory: 'Team' };
+    const empSubs = { calendar: 'Your days off and the team\u2019s', portfolio: 'The events you are working on', eventkit: 'What to pack and send for each event', mydeals: 'Deals you have brought in', profile: 'Your details and pay', payslips: 'Your payslips, month by month', directory: 'Everyone on the team' };
     const titleEl = document.getElementById('pageTitle');
     if (titleEl) titleEl.textContent = empTitles[page] || page;
+    const subEl = document.getElementById('pageSub');
+    if (subEl) subEl.textContent = empSubs[page] || '';
     if (page === 'dashboard')  loadEmployeeDashboard(user);
     if (page === 'calendar')   loadEmployeeCalendar();
     if (page === 'portfolio')  loadEmployeePortfolio();
@@ -8680,7 +8838,7 @@ function openEmpNotificationsModal(notifs) {
           unreadDot +
           '<div style="flex:1">' +
             '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">' +
-              '<span style="font:700 11px/1 var(--font-mono);text-transform:uppercase;color:' + color + '">' + icon + ' ' + n.type + '</span>' +
+              '<span style="font:700 11px/1 var(--font-mono);color:' + color + '">' + icon + ' ' + n.type + '</span>' +
               '<span style="font:500 10px/1 var(--font-mono);color:var(--muted)">' + d + '</span>' +
             '</div>' +
             '<div style="font:500 13px/1.5 var(--font-sans);color:var(--text)">' + esc(n.message) + '</div>' +
@@ -8805,7 +8963,7 @@ async function loadEmployeeDashboard(user) {
       const bonusesHtml = bonuses.length
         ? '<div style="padding:16px 20px;border-top:1px solid var(--border)">' +
             '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">' +
-              '<span style="font:600 10px/1 var(--font-mono);text-transform:uppercase;letter-spacing:1px;color:var(--muted)">🎁 Bonuses (' + bonuses.length + ')</span>' +
+              '<span style="font:600 10px/1 var(--font-mono);color:var(--muted)">🎁 Bonuses (' + bonuses.length + ')</span>' +
               '<span style="font:700 12px/1 var(--font-mono);color:var(--positive)">+' + sSym + totalBonuses.toLocaleString('en-GB',{minimumFractionDigits:2}) + '</span>' +
             '</div>' +
             bonuses.map(b => '<div style="display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--border);font:500 12px/1 var(--font-mono);color:var(--muted)">' +
@@ -8824,7 +8982,7 @@ async function loadEmployeeDashboard(user) {
       const deductionsHtml = totalDeds > 0
         ? '<div style="padding:16px 20px;border-top:1px solid var(--border)">' +
             '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">' +
-              '<span style="font:600 10px/1 var(--font-mono);text-transform:uppercase;letter-spacing:1px;color:var(--muted)">Deductions</span>' +
+              '<span style="font:600 10px/1 var(--font-mono);color:var(--muted)">Deductions</span>' +
               '<span style="font:700 12px/1 var(--font-mono);color:var(--negative)">−' + sSym + totalDeds.toLocaleString('en-GB',{minimumFractionDigits:2}) + '</span>' +
             '</div>' +
             officeDeds.map(d => '<div style="display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--border);font:500 12px/1 var(--font-mono);color:var(--muted)">' +
@@ -8872,13 +9030,13 @@ async function loadEmployeeDashboard(user) {
           // Stat row
           '<div class="emp-pay-stats" style="display:flex;border-bottom:1px solid var(--border)">' +
             '<div style="flex:1;padding:16px 20px;border-right:1px solid var(--border)">' +
-              '<div style="font:600 9px/1 var(--font-mono);text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin-bottom:8px">' + monthlyLbl + '</div>' +
+              '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:8px">' + monthlyLbl + '</div>' +
               '<div style="font:700 22px/1 var(--font-mono);color:var(--text)">' + sSym + monthlyVal.toLocaleString('en-GB',{maximumFractionDigits:0}) + '</div>' +
               '<div style="font:500 10px/1 var(--font-mono);color:var(--muted);margin-top:6px">' + monthlySub + '</div>' +
             '</div>' +
             (showFM
               ? '<div style="flex:1;padding:16px 20px;border-right:1px solid var(--border);background:rgba(251,191,36,0.05)">' +
-                  '<div style="font:600 9px/1 var(--font-mono);text-transform:uppercase;letter-spacing:1px;color:#f59e0b;margin-bottom:8px">1st Month Due</div>' +
+                  '<div style="font:600 9px/1 var(--font-mono);color:#f59e0b;margin-bottom:8px">1st month due</div>' +
                   '<div style="font:700 22px/1 var(--font-mono);color:#f59e0b">' + sSym + Math.round(sugFirstMonthNet).toLocaleString('en-GB') + '</div>' +
                   '<div style="font:500 10px/1 var(--font-mono);color:var(--muted);margin-top:6px">' + fmMeta2.daysWorked + ' of ' + fmMeta2.daysTotal + ' days · ' + fmMeta2.monthName + '</div>' +
                 '</div>'
@@ -8899,12 +9057,12 @@ async function loadEmployeeDashboard(user) {
               const remSub   = done2 ? 'fully settled' : 'left this year';
               const remColor = done2 ? 'var(--positive)' : left2 === 0 ? 'var(--muted)' : outColor;
               return '<div style="flex:1;padding:16px 20px;border-left:1px solid var(--border)">' +
-                  '<div style="font:600 9px/1 var(--font-mono);text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin-bottom:8px">Last Payment</div>' +
+                  '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:8px">Last payment</div>' +
                   '<div style="font:700 22px/1 var(--font-mono);color:' + (lastPay2 ? 'var(--positive)' : 'var(--muted)') + '">' + lp2Amt + '</div>' +
                   '<div style="font:500 10px/1 var(--font-mono);color:var(--muted);margin-top:6px">' + lp2Date + '</div>' +
                 '</div>' +
                 '<div style="flex:1;padding:16px 20px;border-left:1px solid var(--border)">' +
-                  '<div style="font:600 9px/1 var(--font-mono);text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin-bottom:8px">Remaining</div>' +
+                  '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:8px">Remaining</div>' +
                   '<div style="font:700 22px/1 var(--font-mono);color:' + remColor + '">' + remAmt + '</div>' +
                   '<div style="font:500 10px/1 var(--font-mono);color:var(--muted);margin-top:6px">' + remSub + '</div>' +
               '</div>';
@@ -8913,17 +9071,17 @@ async function loadEmployeeDashboard(user) {
           // PAYE breakdown (if applicable)
           (paye ? '<div class="emp-paye-grid" style="padding:16px 20px;border-bottom:1px solid var(--border);display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px">' +
               '<div style="text-align:center">' +
-                '<div style="font:600 9px/1 var(--font-mono);text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin-bottom:6px">Income Tax</div>' +
+                '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">Income tax</div>' +
                 '<div style="font:700 16px/1 var(--font-mono);color:var(--text)">' + sSym + paye.income_tax.toLocaleString('en-GB',{minimumFractionDigits:0}) + '</div>' +
                 '<div style="font:500 10px/1 var(--font-mono);color:var(--muted);margin-top:4px">per year</div>' +
               '</div>' +
               '<div style="text-align:center;border-left:1px solid var(--border);border-right:1px solid var(--border)">' +
-                '<div style="font:600 9px/1 var(--font-mono);text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin-bottom:6px">National Ins.</div>' +
+                '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">National Insurance</div>' +
                 '<div style="font:700 16px/1 var(--font-mono);color:var(--text)">' + sSym + paye.national_insurance.toLocaleString('en-GB',{minimumFractionDigits:0}) + '</div>' +
                 '<div style="font:500 10px/1 var(--font-mono);color:var(--muted);margin-top:4px">per year</div>' +
               '</div>' +
               '<div style="text-align:center">' +
-                '<div style="font:600 9px/1 var(--font-mono);text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin-bottom:6px">Take-home</div>' +
+                '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">Take-home</div>' +
                 '<div style="font:700 16px/1 var(--font-mono);color:var(--positive)">' + sSym + paye.net_annual.toLocaleString('en-GB',{minimumFractionDigits:0}) + '</div>' +
                 '<div style="font:500 10px/1 var(--font-mono);color:var(--muted);margin-top:4px">per year</div>' +
               '</div>' +
@@ -8931,7 +9089,7 @@ async function loadEmployeeDashboard(user) {
           : '') +
           // Payments list
           '<div style="padding:16px 20px">' +
-            '<div style="font:600 10px/1 var(--font-mono);text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin-bottom:12px">Payments (' + payments.length + ')</div>' +
+            '<div style="font:600 10px/1 var(--font-mono);color:var(--muted);margin-bottom:12px">Payments (' + payments.length + ')</div>' +
             paymentsHtml +
           '</div>' +
           bonusesHtml +
@@ -8952,7 +9110,7 @@ async function loadEmployeeDashboard(user) {
               '</div>' +
             '</div>' +
             (profile.start_date ? '<div style="font:500 11px/1 var(--font-mono);color:var(--muted);margin-bottom:16px">Since ' + fmtDateShort(profile.start_date) + '</div>' : '') +
-            '<div style="font:600 10px/1 var(--font-mono);text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin-bottom:8px">Days Off ' + (profile.year||new Date().getFullYear()) + '</div>' +
+            '<div style="font:600 10px/1 var(--font-mono);color:var(--muted);margin-bottom:8px">Days Off ' + (profile.year||new Date().getFullYear()) + '</div>' +
             '<div style="display:flex;justify-content:space-between;gap:10px;font:600 12px/1.4 var(--font-mono);color:var(--muted);margin-bottom:6px">' +
               '<span style="white-space:nowrap">' + daysUsed + ' used</span>' +
               (excessDays > 0
@@ -8973,7 +9131,7 @@ async function loadEmployeeDashboard(user) {
         '</div>' +
         // My Reminders card
         '<div class="card" id="empRemindersCard">' +
-          '<div class="card-header"><span class="card-title">My Reminders</span>' +
+          '<div class="card-header"><span class="card-title">My reminders</span>' +
             '<span style="font:700 11px/1 var(--font-mono);color:var(--muted)">' + ((window._empReminders||[]).filter(r=>!r.is_done).length||'') + (((window._empReminders||[]).filter(r=>!r.is_done).length) ? ' pending' : 'PERSONAL') + '</span>' +
           '</div>' +
           '<div style="padding:4px 18px 14px">' + remindersCardHtml() + '</div>' +
@@ -9019,7 +9177,7 @@ async function loadEmployeeProfile() {
       '</div>';
 
     el.innerHTML =
-      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">' +
+      '<div class="stack-on-phone" style="display:grid;grid-template-columns:1fr 1fr;gap:16px">' +
         // Details card
         '<div class="card" style="padding:24px">' +
           '<div style="display:flex;align-items:center;gap:16px;margin-bottom:20px">' +
@@ -9027,7 +9185,7 @@ async function loadEmployeeProfile() {
             '<div><div style="font:700 18px/1 var(--font-sans);color:var(--text)">' + esc(p.name || '') + '</div>' +
               '<div style="font:500 12px/1 var(--font-mono);color:var(--muted);margin-top:5px">' + esc([p.job_title, p.department].filter(Boolean).join(' · ')) + '</div></div>' +
           '</div>' +
-          '<div style="font:600 10px/1 var(--font-mono);text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin-bottom:6px">My Details</div>' +
+          '<div style="font:600 10px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">My details</div>' +
           detail('Email', p.email) +
           detail('Job title', p.job_title) +
           detail('Department', p.department) +
@@ -9206,6 +9364,7 @@ const obIsDone = k => !!OB.data.steps[k];
 // The ID upload can be skipped for now; it is asked for last
 const obFirstOpen = () => obKeys().find(k => !obIsDone(k) && !(k === 'id' && OB.idSkipped)) || null;
 const obFirstName = () => String(((window.currentUser || {}).name || '').split(' ')[0] || 'there');
+const obInitials = () => String((window.currentUser || {}).name || '').trim().split(/\s+/).filter(Boolean).map(w => w[0]).slice(0, 2).join('').toUpperCase() || '·';
 const obEl = id => document.getElementById(id);
 
 // Used on first sign-in: resolves once everything is done. Cannot be closed.
@@ -9231,7 +9390,7 @@ function obOpen(data, closable) {
   ov.innerHTML =
     '<div class="ob-wrap"><div class="ob-card">' +
       '<div class="ob-top">' +
-        '<div class="ob-hello"><span class="ob-wave" aria-hidden="true">👋</span><div>' +
+        '<div class="ob-hello"><span class="ob-avatar" aria-hidden="true">' + esc(obInitials()) + '</span><div>' +
           '<h1>' + (closable ? 'Complete your profile' : 'Welcome, ' + esc(obFirstName())) + '</h1>' +
           '<p id="obSub"></p></div></div>' +
         '<div class="ob-top-actions">' +
@@ -9278,6 +9437,7 @@ function obChrome() {
   const keys = obKeys(), done = keys.filter(obIsDone).length;
   obEl('obBar').style.width = Math.round(done / keys.length * 100) + '%';
   obEl('obSub').textContent = done === keys.length ? 'Everything is in. Thank you!'
+    : OB.key === 'done' ? 'Thank you. One thing is left for later.'
     : (done ? done + ' of ' + keys.length + ' steps done. ' : '') + 'It takes a few minutes and your progress is saved as you go.';
   const open = obFirstOpen();
   obEl('obSteps').innerHTML = keys.map((k, i) => {
@@ -9297,6 +9457,17 @@ function obGo(key) {
   body.classList.remove('ob-in'); void body.offsetWidth; body.classList.add('ob-in');
   obEl('obOverlay').querySelector('.ob-card').scrollIntoView({ block: 'start' });
   ({ details: obStepDetails, id: obStepId, starter: obStepStarter, nda: obStepDoc, contract: obStepDoc, done: obDone })[key](key);
+  if (OB.flash && OB.flash.key !== key) { body.insertAdjacentHTML('afterbegin', obFlashHtml(OB.flash)); OB.flash = null; }
+}
+
+// "Contract signed. A copy has been emailed to ..." with their copy to download
+function obFlashHtml(f) {
+  const what = { contract: 'Contract signed', nda: 'Agreement signed' }[f.key] || 'Signed';
+  const copy = f.emailed && f.emailed_to ? 'A copy has been emailed to ' + esc(f.emailed_to) + '.'
+    : OB.data.signed[f.key] ? 'Your signed copy is saved on your file and ready to download.' : 'It is saved on your file.';
+  return '<div class="ob-flash" role="status"><span class="ob-flash-tick">' + OB_ICON.check + '</span>' +
+    '<div class="ob-flash-text"><b>' + what + '</b><span>' + copy + '</span></div>' +
+    (OB.data.signed[f.key] ? '<a class="btn btn-ghost btn-sm" href="/api/employee/onboarding/signed/' + f.key + '?download=1">Download</a>' : '') + '</div>';
 }
 
 // Tiny helpers for inline validation
@@ -9488,31 +9659,53 @@ function loadPdfJs() {
 
 const OB_DOC = {
   nda: { url: '/api/onboarding/templates/nda/file', title: 'Team member agreement', icon: 'pen',
-         help: 'Everyone who joins the team signs this: it covers intellectual property, confidentiality and non-compete. Read it to the end to unlock signing.', cta: 'Sign the agreement' },
+         help: 'Everyone who joins the team signs this. It covers intellectual property, confidentiality and non-compete. Read it to the end, then sign.', cta: 'Sign the agreement' },
 };
-let _obPdf = { key: null, doc: null, info: null };
+let _obPdf = { key: null, doc: null, info: null, zoom: 0 };
+let _obPaintSeq = 0;
+const OB_ZOOMS = [1, 1.3, 1.6, 2];
+
+// Where their signed copy goes once they sign
+const obCopyNote = () => {
+  const m = OB.data.email || {};
+  return m.on && m.to ? 'Your signed copy is emailed to ' + esc(m.to) + ' straight away.' : 'You can download your signed copy straight away.';
+};
 
 // The contract is per person, so its address comes from their onboarding state
 function obDocMeta(key) {
-  if (key !== 'contract') return OB_DOC[key];
+  if (key !== 'contract') return { ...OB_DOC[key], help: OB_DOC[key].help + ' ' + obCopyNote() };
   const c = OB.data.documents.contract;
   return { url: '/api/contracts/' + c.id + '/file', title: 'Your contract', icon: 'doc',
-           help: (c.generated ? 'Your employment contract, prepared with your details. Check your name and address are right (you can change them in the previous step), then read it to the end to unlock signing.'
-                              : 'This is the contract prepared for you. Read it to the end to unlock signing.') + ' You can download your signed copy afterwards.', cta: 'Sign my contract' };
+           help: (c.summary ? 'Check the main points, read the contract to the end, then sign.' : 'This is the contract prepared for you. Read it to the end, then sign.') + ' ' + obCopyNote(), cta: 'Sign my contract' };
 }
 
-// Steps 3 and 4: read (and fill in) a company document, then sign it
+// The main points of a contract made from their record, in plain words above the document
+function obTermsCard(c) {
+  if (!c || !c.summary || !c.summary.length) return '';
+  return '<div class="ob-terms"><div class="ob-terms-head"><b>The main points</b><span>The full terms are in the contract below</span></div>' +
+    '<dl class="ob-terms-grid">' + c.summary.map(r => '<div><dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd></div>').join('') + '</dl>' +
+    '<p class="ob-terms-foot">Something not right? Do not sign yet. Tell the office and they will put it right. ' +
+    '<button type="button" class="ob-link" onclick="obGo(\'details\')">Change my address</button></p></div>';
+}
+
+// Read (and fill in) a company document, then sign it
 async function obStepDoc(key) {
   const meta = obDocMeta(key);
   const textMode = key === 'nda' && OB.data.documents.nda.mode === 'text';
   const prev = obKeys()[obKeys().indexOf(key) - 1];
+  const todayText = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+  const what = { nda: 'agreement', contract: 'contract' }[key] || 'declaration';
   obEl('obBody').innerHTML =
     '<h2>' + OB_ICON[meta.icon] + ' ' + meta.title + '</h2>' +
     '<p class="ob-help">' + meta.help + '</p>' +
+    (key === 'contract' ? obTermsCard(OB.data.documents.contract) : '') +
     '<div id="obDocTop"></div>' +
     '<div class="ob-doc">' +
       '<div class="ob-doc-bar"><span id="obDocPage">' + (textMode ? 'Agreement' : 'Loading the document…') + '</span>' +
-        (textMode ? '' : '<a class="ob-link" href="' + meta.url + '" target="_blank" rel="noopener">Open in a new tab</a>') + '</div>' +
+        (textMode ? '' : '<span class="ob-doc-tools">' +
+          '<button type="button" class="ob-zoom" id="obZoomOut" onclick="obZoom(-1)" aria-label="Make the text smaller" title="Smaller" disabled>−</button>' +
+          '<button type="button" class="ob-zoom" id="obZoomIn" onclick="obZoom(1)" aria-label="Make the text larger" title="Larger">+</button>' +
+          '<a class="ob-link" href="' + meta.url + '" target="_blank" rel="noopener">Open in a new tab</a></span>') + '</div>' +
       '<div class="ob-doc-scroll" id="obDocScroll">' +
         (textMode ? '<div class="ob-nda">' + esc(OB.data.nda.text) + '</div>' : '<div class="ob-doc-pages" id="obDocPages"><div class="ob-doc-loading"><span class="ob-spinner"></span></div></div>') +
       '</div>' +
@@ -9521,10 +9714,11 @@ async function obStepDoc(key) {
     '<div id="obAlt"></div>' +
     '<div class="ob-sign is-locked" id="obSignBox">' +
       '<div class="ob-lockmsg" id="obLockMsg">' + OB_ICON.lock + '<span>Read to the end of the document to unlock signing</span></div>' +
-      obField('obSignName', 'Type your full name', '<input id="obSignName" class="form-control" type="text" maxlength="120" autocomplete="name" value="' + esc((window.currentUser || {}).name || '') + '">') +
-      '<div class="ob-field" id="f-obSig"><label>Draw your signature <span class="ob-sigtools"><button type="button" class="ob-link" onclick="obUndoSig()">Undo</button><button type="button" class="ob-link" onclick="obClearSig()">Clear</button></span></label>' +
-        '<canvas id="obSig" class="ob-sig" height="150"></canvas><div class="ob-err" id="e-obSig"></div><small>Use your finger or mouse.</small></div>' +
-      '<label class="ob-agree" id="f-obAgree"><input id="obAgree" type="checkbox"> <span>I have read and agree to this ' + ({ nda: 'agreement', contract: 'contract' }[key] || 'declaration') + '.</span></label><div class="ob-err" id="e-obAgree"></div>' +
+      '<div class="ob-sign-head"><b>' + OB_ICON.pen + ' Sign the ' + what + '</b><span>' + esc(todayText) + '</span></div>' +
+      obField('obSignName', 'Your full name', '<input id="obSignName" class="form-control" type="text" maxlength="120" autocomplete="name" value="' + esc((window.currentUser || {}).name || '') + '">') +
+      obSignatureField() +
+      '<label class="ob-agree" id="f-obAgree"><input id="obAgree" type="checkbox"> <span>I have read and agree to this ' + what + '.</span></label><div class="ob-err" id="e-obAgree"></div>' +
+      '<p class="ob-legal">Signing here is as binding as signing on paper. The date and time are recorded with your signature.</p>' +
       '<div class="ob-actions">' + (prev ? '<button class="btn btn-ghost" onclick="obGo(\'' + prev + '\')">Back</button>' : '') +
       '<button class="btn btn-primary ob-primary" id="obSignBtn" onclick="obSubmitDoc(\'' + key + '\', this)">' + meta.cta + '</button></div>' +
     '</div>';
@@ -9540,7 +9734,7 @@ async function obStepDoc(key) {
     if (OB.key !== key) return;
     const buf = await (await fetch(meta.url)).arrayBuffer();
     const doc = await pdfjsLib.getDocument({ data: new Uint8Array(buf) }).promise;
-    _obPdf = { key, doc };
+    _obPdf = { key, doc, zoom: 0 };
     if (OB.key !== key) return;
     await obPaintPages();
   } catch (e) {
@@ -9551,18 +9745,23 @@ async function obStepDoc(key) {
   }
 }
 
-// Draw every page to a canvas at the available width
+// Draw every page to a canvas: at the width available, or larger when zoomed in
 async function obPaintPages() {
   const { key, doc } = _obPdf;
-  const host = obEl('obDocPages');
-  if (!host || OB.key !== key) return;
-  const width = Math.max(260, Math.floor(obEl('obDocScroll').clientWidth - 2));
-  _obLastWidth = obEl('obDocScroll').clientWidth;
+  const host = obEl('obDocPages'), sc = obEl('obDocScroll');
+  if (!host || !sc || OB.key !== key) return;
+  const seq = ++_obPaintSeq;
+  const stale = () => seq !== _obPaintSeq || OB.key !== key || !host.isConnected;
+  const fit = Math.max(260, Math.floor(sc.clientWidth - 2));
+  const width = Math.round(fit * OB_ZOOMS[_obPdf.zoom || 0]);
+  _obLastWidth = sc.clientWidth;
+  // Keep their place in the document when the size changes
+  const place = sc.scrollHeight > sc.clientHeight ? sc.scrollTop / (sc.scrollHeight - sc.clientHeight) : 0;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  host.innerHTML = '';
+  const frag = document.createDocumentFragment(), jobs = [];
   for (let n = 1; n <= doc.numPages; n++) {
     const page = await doc.getPage(n);
-    if (OB.key !== key) return;
+    if (stale()) return;
     const base = page.getViewport({ scale: 1 });
     const scale = width / base.width;
     const vp = page.getViewport({ scale: scale * dpr });
@@ -9574,10 +9773,32 @@ async function obPaintPages() {
     canvas.width = Math.round(vp.width); canvas.height = Math.round(vp.height);
     canvas.style.width = '100%'; canvas.style.height = '100%';
     wrap.appendChild(canvas);
-    host.appendChild(wrap);
-    await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+    frag.appendChild(wrap);
+    jobs.push([page, canvas, vp]);
   }
-  obEl('obDocScroll').dispatchEvent(new Event('scroll'));
+  host.innerHTML = '';
+  host.appendChild(frag);
+  host.classList.toggle('is-zoomed', (_obPdf.zoom || 0) > 0);
+  sc.style.scrollBehavior = 'auto';
+  sc.scrollTop = place * Math.max(0, sc.scrollHeight - sc.clientHeight);
+  sc.style.scrollBehavior = '';
+  for (const [page, canvas, vp] of jobs) {
+    if (stale()) return;
+    await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise.catch(() => {});
+  }
+  sc.dispatchEvent(new Event('scroll'));
+}
+
+// Larger or smaller text in the document (useful on a phone)
+function obZoom(step) {
+  if (!_obPdf.doc || _obPdf.key !== OB.key) return;
+  const z = Math.max(0, Math.min(OB_ZOOMS.length - 1, (_obPdf.zoom || 0) + step));
+  if (z === (_obPdf.zoom || 0)) return;
+  _obPdf.zoom = z;
+  const out = obEl('obZoomOut'), into = obEl('obZoomIn');
+  if (out) out.disabled = z === 0;
+  if (into) into.disabled = z === OB_ZOOMS.length - 1;
+  obPaintPages();
 }
 
 // Unlock signing once the end of the document has been reached
@@ -9615,11 +9836,26 @@ function obMarkRead(key, v) {
   if (v) { const m = obEl('obReadMsg'); if (m) m.textContent = 'You have reached the end'; }
 }
 
-// ── Signature pad ──
+// ── Signature: drawn, or their typed name in a handwriting style ──
+// The box every signing step uses (below the "Your full name" field, id obSignName)
+function obSignatureField() {
+  return '<div class="ob-field" id="f-obSig"><label><span>Your signature</span>' +
+      '<span class="ob-sigmode" role="group" aria-label="How to sign">' +
+        '<button type="button" id="obModeDraw" class="is-on" aria-pressed="true" onclick="obSigMode(\'draw\')">Draw</button>' +
+        '<button type="button" id="obModeType" aria-pressed="false" onclick="obSigMode(\'type\')">Type</button></span></label>' +
+    '<div class="ob-sig-wrap"><canvas id="obSig" class="ob-sig" height="150" aria-label="Your signature"></canvas><span class="ob-sig-line" aria-hidden="true"></span></div>' +
+    '<div class="ob-err" id="e-obSig"></div>' +
+    '<div class="ob-sig-foot"><small id="obSigHint">Draw with your finger or mouse.</small>' +
+      '<span class="ob-sigtools" id="obSigTools"><button type="button" class="ob-link" onclick="obUndoSig()">Undo</button><button type="button" class="ob-link" onclick="obClearSig()">Clear</button></span></div></div>';
+}
+
 function obInitSig() {
   const c = obEl('obSig');
   if (!c) return;
   OB.ink = [];
+  // Each signing step starts on Draw, whatever the last one used
+  OB.sigMode = 'draw';
+  obEl('obSignName')?.addEventListener('input', () => { if (OB.sigMode === 'type') { obDrawTyped(); obErr('obSig', ''); } });
   const ratio = window.devicePixelRatio || 1;
   const w = c.clientWidth || 500;
   c.width = w * ratio; c.height = 150 * ratio;
@@ -9627,19 +9863,52 @@ function obInitSig() {
   ctx.scale(ratio, ratio);
   const redraw = () => {
     ctx.clearRect(0, 0, c.width, c.height);
+    if (OB.sigMode === 'type') return obDrawTyped();
     ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#111';
     OB.ink.forEach(s => { ctx.beginPath(); s.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); if (s.length === 1) ctx.lineTo(s[0].x + 0.1, s[0].y); ctx.stroke(); });
   };
   OB._redrawSig = redraw;
   let drawing = false;
   const pos = e => { const r = c.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
-  c.addEventListener('pointerdown', e => { drawing = true; OB.ink.push([pos(e)]); c.setPointerCapture(e.pointerId); e.preventDefault(); });
+  c.addEventListener('pointerdown', e => { if (OB.sigMode === 'type') return; drawing = true; OB.ink.push([pos(e)]); c.setPointerCapture(e.pointerId); e.preventDefault(); });
   c.addEventListener('pointermove', e => { if (!drawing) return; OB.ink[OB.ink.length - 1].push(pos(e)); redraw(); obErr('obSig', ''); });
   const stop = () => { drawing = false; };
   c.addEventListener('pointerup', stop); c.addEventListener('pointercancel', stop);
 }
 function obClearSig() { OB.ink = []; OB._redrawSig && OB._redrawSig(); }
 function obUndoSig() { OB.ink.pop(); OB._redrawSig && OB._redrawSig(); }
+
+// Their typed name as the signature, sized to fit the box
+function obDrawTyped() {
+  const c = obEl('obSig');
+  if (!c) return;
+  const ctx = c.getContext('2d'), ratio = window.devicePixelRatio || 1;
+  const w = c.width / ratio, h = c.height / ratio;
+  ctx.clearRect(0, 0, c.width, c.height);
+  const name = obEl('obSignName').value.trim();
+  if (!name) return;
+  const family = '"Snell Roundhand", "Segoe Script", "Brush Script MT", "Lucida Handwriting", "Apple Chancery", cursive';
+  let size = 56;
+  do { size -= 2; ctx.font = 'italic ' + size + 'px ' + family; } while (ctx.measureText(name).width > w - 74 && size > 18);
+  ctx.fillStyle = '#111'; ctx.textBaseline = 'alphabetic';
+  ctx.fillText(name, 46, h * 0.68);
+}
+
+function obSigMode(mode) {
+  OB.sigMode = mode === 'type' ? 'type' : 'draw';
+  const typed = OB.sigMode === 'type';
+  obEl('obModeDraw').classList.toggle('is-on', !typed); obEl('obModeDraw').setAttribute('aria-pressed', String(!typed));
+  obEl('obModeType').classList.toggle('is-on', typed); obEl('obModeType').setAttribute('aria-pressed', String(typed));
+  obEl('obSig').classList.toggle('is-typed', typed);
+  obEl('obSigTools').hidden = typed;
+  obEl('obSigHint').textContent = typed ? 'Your name above is used as your signature.' : 'Draw with your finger or mouse.';
+  obErr('obSig', '');
+  OB._redrawSig && OB._redrawSig();
+}
+// Whether there is a signature to send, and the signature itself as a PNG
+const obHasSignature = () => (OB.sigMode === 'type' ? obEl('obSignName').value.trim().length >= 3 : OB.ink.length > 0);
+const obSignaturePng = () => { if (OB.sigMode === 'type') obDrawTyped(); return obEl('obSig').toDataURL('image/png'); };
+const obSignatureMissing = () => (OB.sigMode === 'type' ? 'Type your full name above' : 'Draw your signature in the box, or choose Type');
 
 // ── New starter form (payroll) ──
 // Drawn from the questions the server sends (starter-form.js): HMRC's starter checklist and
@@ -9688,9 +9957,8 @@ function obStepStarter() {
     '<div class="ob-secure">' + '<div class="ob-secure-hd">' + OB_ICON.lock + '<b>Your answers are kept private</b></div>' +
       '<ul><li>Your National Insurance number and bank details are encrypted when stored, and only the admin team and our accountant see them.</li></ul></div>' +
     '<div class="ob-sign" id="obSignBox">' +
-      obField('obSignName', 'Type your full name', '<input id="obSignName" class="form-control" type="text" maxlength="120" autocomplete="name" value="' + esc((window.currentUser || {}).name || '') + '">') +
-      '<div class="ob-field" id="f-obSig"><label>Draw your signature <span class="ob-sigtools"><button type="button" class="ob-link" onclick="obUndoSig()">Undo</button><button type="button" class="ob-link" onclick="obClearSig()">Clear</button></span></label>' +
-        '<canvas id="obSig" class="ob-sig" height="150"></canvas><div class="ob-err" id="e-obSig"></div><small>Use your finger or mouse.</small></div>' +
+      obField('obSignName', 'Your full name', '<input id="obSignName" class="form-control" type="text" maxlength="120" autocomplete="name" value="' + esc((window.currentUser || {}).name || '') + '">') +
+      obSignatureField() +
       '<label class="ob-agree" id="f-obAgree"><input id="obAgree" type="checkbox"> <span>I confirm that the information I have given on this form is correct.</span></label><div class="ob-err" id="e-obAgree"></div>' +
       '<div class="ob-actions">' + (prev ? '<button class="btn btn-ghost" onclick="obGo(\'' + prev + '\')">Back</button>' : '') +
       '<button class="btn btn-primary ob-primary" id="obSignBtn" onclick="obSubmitStarter(this)">Sign and submit</button></div>' +
@@ -9719,14 +9987,14 @@ async function obSubmitStarter(btn) {
   }));
   const signed_name = obEl('obSignName').value.trim();
   if (signed_name.length < 3) { obErr('obSignName', 'Type your full name'); bad = true; }
-  if (!OB.ink.length) { obErr('obSig', 'Draw your signature in the box'); bad = true; }
+  if (!obHasSignature()) { obErr('obSig', obSignatureMissing()); bad = true; }
   const agree = obEl('obAgree').checked;
   if (!agree) { obEl('e-obAgree').textContent = 'Tick the box to confirm'; bad = true; }
   if (bad) { if (first) first.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
   btn.disabled = true; btn.classList.add('is-busy');
   try {
     const res = await fetch('/api/employee/onboarding/starter', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ answers, signed_name, agree, signature: obEl('obSig').toDataURL('image/png') }) });
+      body: JSON.stringify({ answers, signed_name, agree, signature: obSignaturePng() }) });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       if (data.fields) Object.entries(data.fields).forEach(([k, m]) => flag(k, m));
@@ -9746,7 +10014,7 @@ async function obSubmitDoc(key, btn) {
   let bad = false;
   if (!OB.reads[key]) { showToast('Scroll to the end of the document first', 'info'); return; }
   if (signed_name.length < 3) { obErr('obSignName', 'Type your full name'); bad = true; }
-  if (!OB.ink.length) { obErr('obSig', 'Draw your signature in the box'); bad = true; }
+  if (!obHasSignature()) { obErr('obSig', obSignatureMissing()); bad = true; }
   const agree = obEl('obAgree').checked;
   if (!agree) { obEl('e-obAgree').textContent = 'Tick the box to confirm'; bad = true; } else obEl('e-obAgree').textContent = '';
 
@@ -9755,15 +10023,18 @@ async function obSubmitDoc(key, btn) {
 
   btn.disabled = true; btn.classList.add('is-busy');
   try {
-    // The drawn signature as a PNG
-    const sig = obEl('obSig');
-    payload.signature = sig.toDataURL('image/png');
+    // The signature as a PNG (the drawing, or their typed name)
+    payload.signature = obSignaturePng();
     const res = await fetch({ nda: '/api/employee/onboarding/sign', contract: '/api/employee/onboarding/contract' }[key], {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || 'Could not save your signature');
+    OB.flash = { key, emailed: !!data.emailed, emailed_to: data.emailed_to || '' };
     await obAfterStep();
   } catch (e) {
+    // The connection can drop after the signature was saved: check before asking them to sign again
+    await obRefresh().catch(() => {});
+    if (obIsDone(key)) { OB.flash = { key, emailed: false, emailed_to: '' }; obGo(obFirstOpen() || 'done'); return; }
     showToast(e.message, 'error');
     btn.disabled = false; btn.classList.remove('is-busy');
   }
@@ -9775,12 +10046,14 @@ function obDone() {
   const items = obKeys().map(k => obIsDone(k)
     ? '<li><span class="ob-tick-sm">' + OB_ICON.check + '</span>' + OB_STEP[k].label + '</li>'
     : '<li class="is-later"><span class="ob-tick-sm">…</span>' + OB_STEP[k].label + ' (add it later from My Profile)</li>').join('');
-  const links = [d.signed.nda ? '<a class="btn btn-ghost btn-sm" href="/api/employee/onboarding/signed/nda?download=1">Your signed agreement</a>' : '',
-                 d.signed.contract ? '<a class="btn btn-ghost btn-sm" href="/api/employee/onboarding/signed/contract?download=1">Your signed contract</a>' : '',
-                 d.signed.starter ? '<a class="btn btn-ghost btn-sm" href="/api/employee/onboarding/signed/starter?download=1">Your starter form</a>' : ''].join('');
+  const links = [d.signed.contract ? '<a class="btn btn-ghost btn-sm" href="/api/employee/onboarding/signed/contract?download=1">Download your signed contract</a>' : '',
+                 d.signed.nda ? '<a class="btn btn-ghost btn-sm" href="/api/employee/onboarding/signed/nda?download=1">Download your signed agreement</a>' : '',
+                 d.signed.starter ? '<a class="btn btn-ghost btn-sm" href="/api/employee/onboarding/signed/starter?download=1">Download your starter form</a>' : ''].join('');
   obEl('obBody').innerHTML =
     '<div class="ob-done"><div class="ob-tick"><svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="24" fill="none" stroke="currentColor" stroke-width="3"/><path d="M15 27l8 8 14-16" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg></div>' +
-    '<h2>You are all set, ' + esc(obFirstName()) + '</h2><p>Everything has been saved to your employee file.</p>' +
+    '<h2>You are all set, ' + esc(obFirstName()) + '</h2><p>Everything has been saved to your employee file.' +
+      ((d.documents.contract || {}).emailed_to ? ' Your signed contract was emailed to ' + esc(d.documents.contract.emailed_to) + '.' : '') +
+      (links ? ' Your signed copies are below, and always in My Profile.' : '') + '</p>' +
     '<ul class="ob-summary">' + items + '</ul>' + (links ? '<div class="ob-links">' + links + '</div>' : '') +
     '<button class="btn btn-primary ob-primary" onclick="obFinish()">Go to my portal</button></div>';
 }
@@ -9868,15 +10141,14 @@ async function loadEmployeeDirectory() {
     el.innerHTML =
       '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px">' +
         '<div>' +
-          '<h2 style="font:700 20px/1 var(--font-sans);color:var(--text);margin:0">Team Directory</h2>' +
-          '<div style="font:500 12px/1 var(--font-mono);color:var(--muted);margin-top:4px">' + active.length + ' active team members · ' + depts.length + ' department' + (depts.length !== 1 ? 's' : '') + '</div>' +
+          '<div style="font:400 14px/1.4 var(--font-sans);color:var(--muted)">' + active.length + ' active team members · ' + depts.length + ' department' + (depts.length !== 1 ? 's' : '') + '</div>' +
         '</div>' +
       '</div>' +
       depts.map(dept => {
         const members = deptMap[dept];
         return '<div class="card" style="padding:20px 24px;margin-bottom:16px">' +
           '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px">' +
-            '<div style="font:700 13px/1 var(--font-sans);text-transform:uppercase;letter-spacing:.08em;color:var(--accent)">' + esc(dept) + '</div>' +
+            '<div style="font:700 13px/1 var(--font-sans);color:var(--accent)">' + esc(dept) + '</div>' +
             '<div style="font:600 11px/1 var(--font-mono);color:var(--muted)">' + members.length + ' member' + (members.length !== 1 ? 's' : '') + '</div>' +
           '</div>' +
           '<div>' + members.map(card).join('') + '</div>' +
@@ -9971,7 +10243,7 @@ function renderDealTracker() {
   const colH = ['Month','Company','Paid inc VAT','Deal','Tax/VAT','Invoice Date','Date Paid','Bank','Invoice Number','Notes','Sent','Signed','Init'];
   const headerCols =
     '<div style="width:36px;min-width:36px;border-right:1px solid var(--border);flex-shrink:0"></div>' +
-    colH.map((h,i) => '<div style="width:' + colW[i] + ';min-width:' + colW[i] + ';padding:8px 10px;font:700 10px/1 var(--font-mono);color:var(--muted);letter-spacing:.5px;text-transform:uppercase;border-right:1px solid var(--border);flex-shrink:0">' + h + '</div>').join('');
+    colH.map((h,i) => '<div style="width:' + colW[i] + ';min-width:' + colW[i] + ';padding:8px 10px;font:700 10px/1 var(--font-mono);color:var(--muted);border-right:1px solid var(--border);flex-shrink:0">' + h + '</div>').join('');
 
   const buildRows = list => list.map(r => {
     const effectiveColor = r.is_flagged ? 'yellow' : (r.row_color || 'none');
@@ -10017,30 +10289,30 @@ function renderDealTracker() {
       '<h2 style="font:700 20px/1 var(--font-sans);color:var(--text);flex:1">Deal Tracker</h2>' +
       '<button class="btn btn-ghost btn-sm" onclick="dealAutoColour()" title="Set green where paid, no colour where unpaid">Auto-colour rows</button>' +
       '<button class="btn btn-ghost btn-sm" onclick="accOpenDealImport()" style="gap:6px"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg> Import Excel / CSV</button>' +
-      '<button class="btn btn-primary btn-sm" onclick="accOpenDealModal(null)">+ Add Deal</button>' +
+      '<button class="btn btn-primary btn-sm" onclick="accOpenDealModal(null)">+ Add deal</button>' +
     '</div>' +
 
     // Summary cards
     '<div style="padding:16px 24px;display:flex;gap:12px;flex-wrap:wrap">' +
       '<div style="flex:1;min-width:140px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px 16px">' +
-        '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);letter-spacing:.5px;text-transform:uppercase;margin-bottom:6px">Total Paid</div>' +
+        '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">Total paid</div>' +
         '<div style="font:700 18px/1 var(--font-sans);color:var(--positive)">' + fmtTotal(totalPaid) + '</div>' +
       '</div>' +
       '<div style="flex:1;min-width:140px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px 16px">' +
-        '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);letter-spacing:.5px;text-transform:uppercase;margin-bottom:6px">Total Deal Value</div>' +
+        '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">Total deal value</div>' +
         '<div style="font:700 18px/1 var(--font-sans);color:var(--text)">' + fmtTotal(totalDeal) + '</div>' +
       '</div>' +
       '<div style="flex:1;min-width:140px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px 16px">' +
-        '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);letter-spacing:.5px;text-transform:uppercase;margin-bottom:6px">Tax / VAT</div>' +
+        '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">Tax / VAT</div>' +
         '<div style="font:700 18px/1 var(--font-sans);color:var(--text)">' + fmtTotal(totalVat) + '</div>' +
       '</div>' +
       '<div style="flex:1;min-width:140px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px 16px">' +
-        '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);letter-spacing:.5px;text-transform:uppercase;margin-bottom:6px">Remaining</div>' +
+        '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">Remaining</div>' +
         '<div style="font:700 18px/1 var(--font-sans);color:' + (remaining > 0 ? 'var(--negative)' : 'var(--positive)') + '">' + fmtTotal(remaining) + '</div>' +
       '</div>' +
       (_lastInvNum ? (
         '<div style="flex:1;min-width:180px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px 16px">' +
-          '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);letter-spacing:.5px;text-transform:uppercase;margin-bottom:6px">Last Invoice</div>' +
+          '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">Last invoice</div>' +
           '<div style="font:600 11px/1.3 var(--font-mono);color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + esc(_lastInvNum) + '">' + esc(_lastInvNum) + '</div>' +
           '<div style="font:500 10px/1 var(--font-mono);color:var(--primary);margin-top:8px">Next → ' + esc(_nextInvNum) + '</div>' +
         '</div>'
@@ -10110,23 +10382,23 @@ function renderDealTracker() {
               '<div style="width:200px;min-width:200px;border-right:1px solid var(--border);flex-shrink:0"></div>' +
               // Paid inc VAT
               '<div style="width:110px;min-width:110px;padding:8px 10px;border-right:1px solid var(--border);flex-shrink:0">' +
-                '<div style="font:600 8px/1 var(--font-mono);color:var(--muted);letter-spacing:.6px;text-transform:uppercase;margin-bottom:5px">Paid Amount</div>' +
+                '<div style="font:600 8px/1 var(--font-mono);color:var(--muted);margin-bottom:5px">Paid amount</div>' +
                 '<div style="font:800 12px/1 var(--font-mono);color:var(--text)">' + fmtTotal(totalPaid) + '</div>' +
               '</div>' +
               // Deal Amount
               '<div style="width:110px;min-width:110px;padding:8px 10px;border-right:1px solid var(--border);flex-shrink:0">' +
-                '<div style="font:600 8px/1 var(--font-mono);color:var(--muted);letter-spacing:.6px;text-transform:uppercase;margin-bottom:5px">Deal Amount</div>' +
+                '<div style="font:600 8px/1 var(--font-mono);color:var(--muted);margin-bottom:5px">Deal amount</div>' +
                 '<div style="font:800 12px/1 var(--font-mono);color:var(--text)">' + fmtTotal(totalDeal) + '</div>' +
               '</div>' +
               // VAT
               '<div style="width:90px;min-width:90px;padding:8px 10px;border-right:1px solid var(--border);flex-shrink:0">' +
-                '<div style="font:600 8px/1 var(--font-mono);color:var(--muted);letter-spacing:.6px;text-transform:uppercase;margin-bottom:5px">VAT Amount</div>' +
+                '<div style="font:600 8px/1 var(--font-mono);color:var(--muted);margin-bottom:5px">VAT amount</div>' +
                 '<div style="font:800 12px/1 var(--font-mono);color:var(--text)">' + fmtTotal(totalVat) + '</div>' +
               '</div>' +
               // Remaining spans the rest
               '<div style="flex:1;padding:8px 16px;display:flex;align-items:center">' +
                 '<div>' +
-                  '<div style="font:600 8px/1 var(--font-mono);color:var(--muted);letter-spacing:.6px;text-transform:uppercase;margin-bottom:5px">Remaining</div>' +
+                  '<div style="font:600 8px/1 var(--font-mono);color:var(--muted);margin-bottom:5px">Remaining</div>' +
                   '<div style="font:800 15px/1 var(--font-mono);color:' + (remaining>0?'var(--negative)':'var(--positive)') + '">' + fmtTotal(remaining) + '</div>' +
                 '</div>' +
               '</div>' +
@@ -10142,7 +10414,7 @@ function renderDealTracker() {
         '<details>' +
           '<summary style="cursor:pointer;list-style:none;display:flex;align-items:center;gap:10px;padding:12px 16px;border:1px solid var(--border);border-radius:10px;background:var(--surface);font:600 13px/1 var(--font-sans);color:var(--muted);user-select:none">' +
             '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>' +
-            '<span style="flex:1">Cancelled Deals</span>' +
+            '<span style="flex:1">Cancelled deals</span>' +
             '<span style="font:700 11px/1 var(--font-mono);background:rgba(239,68,68,0.12);color:var(--negative);padding:3px 8px;border-radius:20px">' + cancelled.length + '</span>' +
           '</summary>' +
           '<div style="margin-top:8px;border:1px solid var(--border);border-radius:10px;overflow:hidden">' +
@@ -10205,8 +10477,8 @@ function accOpenDealModal(id) {
 
   const colorOpts = [
     { val:'green',  label:'Green — Paid' },
-    { val:'orange', label:'Orange — Partial / Incomplete' },
-    { val:'red',    label:'Red — Overdue / Problem' },
+    { val:'orange', label:'Orange — partial / incomplete' },
+    { val:'red',    label:'Red — overdue / problem' },
     { val:'none',   label:'No colour' },
   ];
   const colorSel = colorOpts.map(o => '<option value="' + o.val + '"' + (v('row_color')===o.val||(!v('row_color')&&o.val==='green')?' selected':'') + '>' + o.label + '</option>').join('');
@@ -10218,7 +10490,7 @@ function accOpenDealModal(id) {
     '<div class="modal-overlay active" id="accDealModal" onclick="if(event.target===this)accCloseDealModal()">' +
     '<div class="modal" style="max-width:680px;width:95vw">' +
     '<div class="modal-header">' +
-      '<h2>' + (deal ? 'Edit Deal' : 'Add Deal') + '</h2>' +
+      '<h2>' + (deal ? 'Edit deal' : 'Add deal') + '</h2>' +
       '<button class="modal-close" onclick="accCloseDealModal()">✕</button>' +
     '</div>' +
     '<div style="padding:20px;display:grid;grid-template-columns:1fr 1fr;gap:14px">' +
@@ -10227,11 +10499,11 @@ function accOpenDealModal(id) {
         '<input id="dlCompany" class="form-control" value="' + esc(v('company')) + '" placeholder="Company name">' +
       '</div>' +
       '<div class="form-group">' +
-        '<label class="form-label">Month Label</label>' +
+        '<label class="form-label">Month label</label>' +
         '<input id="dlMonth" class="form-control" value="' + esc(v('month_label')) + '" placeholder="e.g. 26-Jan">' +
       '</div>' +
       '<div class="form-group">' +
-        '<label class="form-label">Row Colour</label>' +
+        '<label class="form-label">Row colour</label>' +
         '<select id="dlColor" class="form-control">' + colorSel + '</select>' +
       '</div>' +
       '<div class="form-group">' +
@@ -10239,7 +10511,7 @@ function accOpenDealModal(id) {
         '<select id="dlStatus" class="form-control">' + statusSel + '</select>' +
       '</div>' +
       '<div class="form-group">' +
-        '<label class="form-label">Deal Amount (£)</label>' +
+        '<label class="form-label">Deal amount (£)</label>' +
         '<input id="dlDeal" class="form-control" type="number" step="0.01" value="' + esc(v('deal_amount')) + '" placeholder="0.00">' +
       '</div>' +
       '<div class="form-group">' +
@@ -10251,11 +10523,11 @@ function accOpenDealModal(id) {
         '<input id="dlVat" class="form-control" type="number" step="0.01" value="' + esc(v('tax_vat')) + '" placeholder="0.00">' +
       '</div>' +
       '<div class="form-group">' +
-        '<label class="form-label">Invoice Date</label>' +
+        '<label class="form-label">Invoice date</label>' +
         '<input id="dlInvDate" class="form-control" type="date" value="' + esc(fmtDateInput(v('date_invoice_issued'))) + '">' +
       '</div>' +
       '<div class="form-group">' +
-        '<label class="form-label">Date Paid</label>' +
+        '<label class="form-label">Date paid</label>' +
         '<input id="dlPaidDate" class="form-control" type="date" value="' + esc(fmtDateInput(v('date_paid'))) + '">' +
       '</div>' +
       '<div class="form-group">' +
@@ -10263,15 +10535,15 @@ function accOpenDealModal(id) {
         '<input id="dlBank" class="form-control" value="' + esc(v('bank')) + '" placeholder="HSBC / Stripe / etc.">' +
       '</div>' +
       '<div class="form-group">' +
-        '<label class="form-label">Invoice Number</label>' +
+        '<label class="form-label">Invoice number</label>' +
         '<input id="dlInvNum" class="form-control" value="' + esc(v('invoice_number')) + '" placeholder="LPGPCONNECTCOMLTD…">' +
       '</div>' +
       '<div class="form-group">' +
-        '<label class="form-label">Invoice &amp; Agreement Sent</label>' +
+        '<label class="form-label">Invoice &amp; agreement sent</label>' +
         '<select id="dlSent" class="form-control">' + sentOpts + '</select>' +
       '</div>' +
       '<div class="form-group">' +
-        '<label class="form-label">Signature Received</label>' +
+        '<label class="form-label">Signature received</label>' +
         '<select id="dlSig" class="form-control">' + sigOpts + '</select>' +
       '</div>' +
       '<div class="form-group">' +
@@ -10476,7 +10748,7 @@ async function openInvoiceModal(dealId, event) {
     '<div class="modal" style="max-width:520px;width:95vw">' +
     '<div class="modal-header">' +
       '<div>' +
-        '<h2 style="margin:0">Invoice Documents</h2>' +
+        '<h2 style="margin:0">Invoice documents</h2>' +
         (deal && deal.invoice_number ? '<div style="font:500 11px/1 var(--font-mono);color:var(--muted);margin-top:4px">' + esc(deal.invoice_number) + '</div>' : '') +
       '</div>' +
       '<button class="modal-close" onclick="closeInvoiceModal()">✕</button>' +
@@ -10484,7 +10756,7 @@ async function openInvoiceModal(dealId, event) {
     '<div style="padding:20px">' +
       '<div id="invoiceDocList"><div style="text-align:center;padding:20px;color:var(--muted);font:500 12px/1 var(--font-mono)">Loading…</div></div>' +
       '<div style="margin-top:18px;padding-top:18px;border-top:1px solid var(--border)">' +
-        '<div style="font:600 11px/1 var(--font-mono);color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:10px">Upload</div>' +
+        '<div style="font:600 11px/1 var(--font-mono);color:var(--muted);margin-bottom:10px">Upload</div>' +
         '<div style="display:flex;gap:10px;flex-wrap:wrap">' +
           '<label style="flex:1;min-width:140px;display:flex;align-items:center;justify-content:center;gap:8px;padding:12px;border:2px dashed var(--border);border-radius:8px;cursor:pointer;font:600 12px/1 var(--font-sans);color:var(--text);transition:border-color .2s" onmouseenter="this.style.borderColor=\'var(--primary)\'" onmouseleave="this.style.borderColor=\'\'">' +
             '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>' +
@@ -10886,7 +11158,7 @@ async function openDealModal(id, defaultStage) {
   _dealPackageMode = false;
   _dealPackages = {};
   document.getElementById('dealEditId').value = id || '';
-  document.getElementById('dealModalTitle').textContent = id ? 'Edit Deal' : 'Add Deal';
+  document.getElementById('dealModalTitle').textContent = id ? 'Edit deal' : 'Add deal';
   document.querySelector('#dealModal .modal').classList.toggle('deal-modal-editing', !!id);
   document.getElementById('dealInv1Preview').textContent = '';
   document.getElementById('dealInv2Preview').textContent = '';
@@ -10899,7 +11171,7 @@ async function openDealModal(id, defaultStage) {
   document.getElementById('dealPackageLabel').value = '';
   document.getElementById('dealPackageDetails').value = '';
   const pkgBtn = document.getElementById('dealPackageToggleBtn');
-  if (pkgBtn) { pkgBtn.textContent = 'Custom Package Split'; pkgBtn.classList.remove('active'); }
+  if (pkgBtn) { pkgBtn.textContent = 'Custom package split'; pkgBtn.classList.remove('active'); }
 
   // Load events into checkbox picker
   let _evs = [];
@@ -11330,7 +11602,7 @@ function toggleDealPackageMode() {
       if (details && !_dealPackages[evId].details) _dealPackages[evId].details = details;
       if ((_dealPackages[evId].amount == null || _dealPackages[evId].amount === '') && share > 0) _dealPackages[evId].amount = share;
     });
-    btn.textContent = 'Use Even Split';
+    btn.textContent = 'Use even split';
     btn.classList.add('active');
     rows.classList.remove('hidden');
     preview.classList.add('hidden');
@@ -11342,7 +11614,7 @@ function toggleDealPackageMode() {
     if (labels.length === 1) singleInput.value = labels[0];
     const detailSets = [...new Set(Object.values(_dealPackages).map(p => (p.details || '').trim()).filter(Boolean))];
     if (detailSets.length === 1) document.getElementById('dealPackageDetails').value = detailSets[0];
-    btn.textContent = 'Custom Package Split';
+    btn.textContent = 'Custom package split';
     btn.classList.remove('active');
     rows.classList.add('hidden');
     preview.classList.remove('hidden');
@@ -11577,7 +11849,7 @@ function previewDealImport(input) {
       <div style="max-height:160px;overflow-y:auto;border:1px solid var(--border);border-radius:8px;font-size:0.75rem">
         <table style="width:100%"><thead><tr style="background:var(--bg-2)">
           <th style="padding:4px 8px">Company</th><th style="padding:4px 8px">Amount</th>
-          <th style="padding:4px 8px">Invoice #</th><th style="padding:4px 8px">Invoice Date</th><th style="padding:4px 8px">By</th>
+          <th style="padding:4px 8px">Invoice #</th><th style="padding:4px 8px">Invoice date</th><th style="padding:4px 8px">By</th>
         </tr></thead><tbody>
           ${_importRows.slice(0,20).map(r=>`<tr>
             <td style="padding:3px 8px">${esc(r.company||'')}</td>
@@ -11779,27 +12051,27 @@ function renderPortfolioPage() {
     <div style="padding:24px">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px">
         <div>
-          <h2 style="font:700 20px/1 var(--font-sans);color:var(--text);margin:0">My Portfolio</h2>
+          <h2 style="font:700 20px/1 var(--font-sans);color:var(--text);margin:0">My portfolio</h2>
           <div style="font:500 11px/1 var(--font-mono);color:var(--muted);margin-top:6px">${_portfolioEvents.length} event${_portfolioEvents.length!==1?'s':''} total</div>
         </div>
-        <button class="btn btn-primary" onclick="openAddPortfolioEvent()">+ Add Event</button>
+        <button class="btn btn-primary" onclick="openAddPortfolioEvent()">+ Add event</button>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px">${yearTabs}</div>
-      ${allCards || `<div style="text-align:center;padding:40px 20px;color:var(--muted);font:500 12px/1.6 var(--font-mono)">No events in ${_portfolioYear}.<br>Click <strong>+ Add Event</strong> to log one.</div>`}
+      ${allCards || `<div style="text-align:center;padding:40px 20px;color:var(--muted);font:500 12px/1.6 var(--font-mono)">No events in ${_portfolioYear}.<br>Click <strong>+ Add event</strong> to log one.</div>`}
     </div>
     <!-- Add Event Modal -->
     <div id="portfolioModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:1000;align-items:center;justify-content:center">
       <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:16px;padding:28px;width:100%;max-width:440px;margin:16px">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px">
-          <h3 style="font:700 16px/1 var(--font-sans);color:var(--text);margin:0">Add Portfolio Event</h3>
+          <h3 style="font:700 16px/1 var(--font-sans);color:var(--text);margin:0">Add portfolio event</h3>
           <button onclick="closePortfolioModal()" style="background:none;border:none;color:var(--muted);font-size:18px;cursor:pointer;padding:0">✕</button>
         </div>
         <div class="form-group" style="margin-bottom:14px">
-          <label class="form-label">Event Name *</label>
+          <label class="form-label">Event name *</label>
           <input id="pfEventName" class="form-control" type="text" placeholder="e.g. CFO NYC 2026">
         </div>
         <div class="form-group" style="margin-bottom:14px">
-          <label class="form-label">Event Date</label>
+          <label class="form-label">Event date</label>
           <input id="pfEventDate" class="form-control" type="date">
         </div>
         <div class="form-group" style="margin-bottom:20px">
@@ -11808,7 +12080,7 @@ function renderPortfolioPage() {
         </div>
         <div style="display:flex;gap:10px;justify-content:flex-end">
           <button class="btn btn-ghost" onclick="closePortfolioModal()">Cancel</button>
-          <button class="btn btn-primary" onclick="saveEmpPortfolioEvent()">Save Event</button>
+          <button class="btn btn-primary" onclick="saveEmpPortfolioEvent()">Save event</button>
         </div>
       </div>
     </div>`;
@@ -11869,8 +12141,8 @@ async function loadEmployeeCalendar() {
     if (!page) return;
     page.innerHTML =
       '<div class="page-head">' +
-        '<div><h1>My Calendar</h1><div class="sub">// Your days off &amp; team bookings</div></div>' +
-        '<button class="btn btn-primary" onclick="openEmpDayOffModal()">+ Request Day Off</button>' +
+        '<div class="page-head-note">Click a date to ask for it off, or drag across several.</div>' +
+        '<button class="btn btn-primary" onclick="openEmpDayOffModal()">+ Request a day off</button>' +
       '</div>' +
       '<div id="empCalContainer"></div>';
     container = document.getElementById('empCalContainer');
@@ -11883,7 +12155,7 @@ async function loadEmployeeCalendar() {
     m.id = 'empDayOffModal';
     m.innerHTML =
       '<div class="modal" style="max-width:460px">' +
-        '<div class="modal-header"><span class="modal-title" id="empReqTitle">Request Time Off</span>' +
+        '<div class="modal-header"><span class="modal-title" id="empReqTitle">Request time off</span>' +
           '<button class="modal-close" onclick="closeModal(\'empDayOffModal\')">×</button></div>' +
         '<div style="padding:20px;display:flex;flex-direction:column;gap:14px">' +
           '<div class="form-row" style="display:flex;gap:10px">' +
@@ -11894,7 +12166,7 @@ async function loadEmployeeCalendar() {
             '<select id="empDayOffType" onchange="empRequestPreview()"><option value="1">Full days</option><option value="0.5">Half days</option></select></div>' +
           '<div id="empReqPreview" class="hr-preview"></div>' +
           '<div class="form-group"><label>Reason <span style="color:var(--muted);font-weight:400">(required)</span></label><textarea id="empDayOffReason" class="form-control" rows="3" placeholder="e.g. Annual leave, medical appointment…"></textarea></div>' +
-          '<button class="btn btn-primary" id="empReqSubmit" style="width:100%" onclick="submitEmpDayOff()">Submit Request</button>' +
+          '<button class="btn btn-primary" id="empReqSubmit" style="width:100%" onclick="submitEmpDayOff()">Submit request</button>' +
         '</div>' +
       '</div>';
     m.addEventListener('click', function(e) { if (e.target === m) closeModal('empDayOffModal'); });
@@ -11953,9 +12225,9 @@ async function loadEmployeeCalendar() {
     let startDow = firstDay.getDay();
     startDow = startDow === 0 ? 6 : startDow - 1;
 
-    let gridHtml = '<div style="display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-bottom:8px">';
+    let gridHtml = '<div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin-bottom:8px">';
     DAYS.forEach(day => { gridHtml += '<div style="text-align:center;font:700 11px/1 var(--font-mono);color:var(--text-2);padding:6px 0;letter-spacing:.5px">' + day + '</div>'; });
-    gridHtml += '</div><div style="display:grid;grid-template-columns:repeat(7,1fr);gap:6px">';
+    gridHtml += '</div><div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px">';
 
     for (let i = 0; i < startDow; i++) gridHtml += '<div></div>';
 
@@ -12049,14 +12321,14 @@ async function loadEmployeeCalendar() {
         '<div style="flex:1;text-align:center;font:700 16px/1 var(--font-sans);color:var(--text)">' + MONTHS_FULL[empCalMonth-1] + ' ' + empCalYear + '</div>' +
         '<button class="btn btn-ghost" onclick="empCalNext()">Next ›</button>' +
       '</div>' +
-      '<div style="display:grid;grid-template-columns:3fr 2fr;gap:16px">' +
+      '<div class="stack-on-phone" style="display:grid;grid-template-columns:3fr 2fr;gap:16px">' +
         '<div class="card">' +
-          '<div class="card-header"><span class="card-title">Team Calendar</span>' +
+          '<div class="card-header"><span class="card-title">Team calendar</span>' +
             '<span style="font:700 11px/1 var(--font-mono);color:var(--muted)">' + myRequests.length + ' request' + (myRequests.length!==1?'s':'') + ' this month</span></div>' +
           '<div style="padding:16px">' + gridHtml + '</div>' +
           '<div style="padding:0 16px 12px;font:500 11px/1 var(--font-mono);color:var(--muted)">Click a date for details, or click-and-drag across multiple dates to request them all at once</div>' +
         '</div>' +
-        '<div class="card"><div class="card-header"><span class="card-title">What\'s Coming Up</span><span style="font:700 11px/1 var(--font-mono);color:var(--muted)">NEXT 60D</span></div>' +
+        '<div class="card"><div class="card-header"><span class="card-title">What\'s coming up</span><span style="font:400 12.5px/1 var(--font-sans);color:var(--muted)">Next 60 days</span></div>' +
           '<div style="padding:4px 16px 12px">' + (remHtml || '<div style="color:var(--muted);font-size:0.82rem;padding:12px 0">No upcoming team events or days off</div>') + '</div>' +
         '</div>' +
       '</div>' + requestsCard;
@@ -12120,14 +12392,14 @@ function empDayClick(dateStr) {
   // Actions
   let actions = '';
   if (!isPast && !rec && !nonWorking) {
-    actions = `<button class="btn btn-primary" style="width:100%;margin-top:4px" onclick="closeEmpDayModal();openEmpDayOffModalDate('${dateStr}')">+ Request Day Off</button>`;
+    actions = `<button class="btn btn-primary" style="width:100%;margin-top:4px" onclick="closeEmpDayModal();openEmpDayOffModalDate('${dateStr}')">+ Request a day off</button>`;
   } else if (status === 'pending' && grp && grp.can_edit) {
     actions = `<div style="display:flex;gap:8px;margin-top:4px">` +
       `<button class="btn btn-ghost" style="flex:1" onclick="closeEmpDayModal();editEmpRequest('${grp.key}')">Edit request</button>` +
       `<button class="btn btn-danger" style="flex:1" onclick="closeEmpDayModal();cancelEmpRequest('${grp.key}')">Cancel request</button></div>` +
       (grp.dates.length > 1 ? `<div style="font:500 11px/1.4 var(--font-sans);color:var(--muted);margin-top:8px">This is part of a request for ${grp.dates.length} days (${grp.dates[0]} → ${grp.dates[grp.dates.length - 1]}).</div>` : '');
   } else if (status === 'pending') {
-    actions = `<button class="btn btn-danger" style="width:100%;margin-top:4px" onclick="closeEmpDayModal();cancelEmpDayOff('${dateStr}')">Cancel My Request</button>`;
+    actions = `<button class="btn btn-danger" style="width:100%;margin-top:4px" onclick="closeEmpDayModal();cancelEmpDayOff('${dateStr}')">Cancel my request</button>`;
   }
 
   if (!rec && !team.length && !nonWorking) {
@@ -12172,10 +12444,10 @@ function showEmpDeclineReason(reason) {
   modal.className = 'modal-overlay';
   modal.innerHTML =
     '<div class="modal" style="max-width:360px">' +
-      '<div class="modal-header"><span class="modal-title" style="color:var(--negative)">✕ Request Declined</span>' +
+      '<div class="modal-header"><span class="modal-title" style="color:var(--negative)">✕ Request declined</span>' +
         '<button class="modal-close" onclick="document.getElementById(\'empDeclineReasonModal\').remove()">×</button></div>' +
       '<div style="padding:20px">' +
-        '<div style="font:500 11px/1 var(--font-mono);color:var(--muted);margin-bottom:8px;text-transform:uppercase;letter-spacing:1px">Reason</div>' +
+        '<div style="font:500 11px/1 var(--font-mono);color:var(--muted);margin-bottom:8px;">Reason</div>' +
         '<div style="font:500 14px/1.5 var(--font-sans);color:var(--text)">' + esc(reason) + '</div>' +
       '</div>' +
       '<div style="padding:0 20px 16px">' +
@@ -12204,8 +12476,8 @@ async function empBankHolidays(year) {
 
 function empOpenRequestModal(start, end, opts = {}) {
   _empReqEditKey = opts.key || null;
-  document.getElementById('empReqTitle').textContent = opts.key ? 'Edit Request' : 'Request Time Off';
-  document.getElementById('empReqSubmit').textContent = opts.key ? 'Save Changes' : 'Submit Request';
+  document.getElementById('empReqTitle').textContent = opts.key ? 'Edit request' : 'Request time off';
+  document.getElementById('empReqSubmit').textContent = opts.key ? 'Save changes' : 'Submit request';
   document.getElementById('empDayOffDate').value = start;
   document.getElementById('empDayOffEndDate').value = end || start;
   document.getElementById('empDayOffType').value = String(opts.type || 1);
@@ -12329,7 +12601,7 @@ function empRequestsCard(groups) {
         (g.can_cancel ? '<button class="btn btn-ghost btn-sm hr-cancel" onclick="cancelEmpRequest(\'' + g.key + '\')">Cancel</button>' : '') +
       '</div></div>';
   }).join('');
-  return '<div class="card" style="margin-top:16px"><div class="card-header"><span class="card-title">My Requests</span>' +
+  return '<div class="card" style="margin-top:16px"><div class="card-header"><span class="card-title">My requests</span>' +
     '<span style="font:700 11px/1 var(--font-mono);color:var(--muted)">' + groups.length + ' total</span></div>' +
     '<div style="padding:4px 16px 12px">' + (rows || '<div style="color:var(--muted);font-size:0.85rem;padding:14px 0">You have not requested any time off yet. Click a date, or drag across several, to start.</div>') + '</div></div>';
 }
@@ -12525,9 +12797,9 @@ const loadEmployeeKitPage = loadEventKitPage;
 function ekRender() {
   const root = document.getElementById('ekRoot');
   if (!_ek.events.length) {
-    root.innerHTML = `<div class="ek-blank">${_ek.office
-      ? 'No events yet. Add events on the Portfolio page and they appear here.'
-      : 'You are not on any event team yet. When the office adds you to an event, its kit appears here.'}</div>`;
+    root.innerHTML = _ek.office
+      ? `<div class="empty-state"><div class="empty-title">No events yet</div><div class="empty-hint">Events are added on the Portfolio page. Each one gets its kit here.</div><button class="btn btn-primary btn-sm" onclick="navigate('portfolio')">Go to Portfolio</button></div>`
+      : `<div class="empty-state"><div class="empty-title">You are not on an event team yet</div><div class="empty-hint">When the office adds you to an event, its kit appears here.</div></div>`;
     return;
   }
   root.innerHTML = `<div class="ek-layout">
@@ -12716,7 +12988,7 @@ function ekTeamRowHtml(kit, role) {
   return `<div class="ek-team-row ek-team-row--edit">
     <label for="ekTeam_${role.key}">${role.label}${own && groupName ? '<small class="ek-team-from">this event only</small>' : ''}</label>
     <div class="ek-team-pick">
-      <select id="ekTeam_${role.key}" onchange="ekSaveTeam()">
+      <select id="ekTeam_${role.key}" data-search="person" onchange="ekSaveTeam()">
         <option value="">${groupName ? `${esc(groupName)} (team)` : 'Not set'}</option>
         ${inDept.length ? `<optgroup label="${esc([...new Set(inDept.map(e => e.department))].join(' / '))}">${inDept.map(opt).join('')}</optgroup>` : ''}
         ${rest.length ? `<optgroup label="${inDept.length ? 'Everyone else' : 'Staff'}">${rest.map(opt).join('')}</optgroup>` : ''}
@@ -13520,7 +13792,7 @@ function igPaidChanged() {
   document.getElementById('igPaidBox').classList.toggle('is-on', on);
   if (on && !document.getElementById('igPaidDate').value) document.getElementById('igPaidDate').value = today();
   const btn = document.getElementById('igGenerateBtn');
-  if (btn && !btn.disabled) btn.textContent = on ? 'Generate paid copy' : 'Generate & Download';
+  if (btn && !btn.disabled) btn.textContent = on ? 'Generate paid copy' : 'Generate and download';
 }
 
 // "2026-10-12" → "12/10/2026", the date style the invoice uses.
@@ -14121,3 +14393,746 @@ function wmListen() {
       : 'Voice chat needs a secure (HTTPS) connection.', 'error');
   }
 }
+
+// ═════════════════════════════════════════════════════════════════════════════
+// TYPE-TO-SEARCH DROPDOWNS
+// Any <select data-search> gets a box you can type in. The real select stays in the
+// page (out of sight) and keeps its value and its change event, so nothing that reads
+// it had to change. data-search="person" lists people with their initials and job.
+// ═════════════════════════════════════════════════════════════════════════════
+const _cbxOf = new WeakMap();   // select -> its search box
+let _cbxOpen = null;            // the box whose list is showing
+let _cbxList = null;            // the one floating list, shared by every box
+const _cbxValue = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+const _cbxIndex = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'selectedIndex');
+const cbxFold = s => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+// Whoever an option stands for, from whichever staff list is loaded
+function cbxPerson(value) {
+  const id = Number(value);
+  if (!id) return null;
+  for (const pool of [employees, _dealStaffCache, _portTeamStaff, _ek && _ek.staff]) {
+    const hit = Array.isArray(pool) && pool.find(e => Number(e.id) === id);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function cbxOptions(st) {
+  const out = [];
+  const add = (o, group) => {
+    const label = o.textContent.trim();
+    const who = st.person && /^\d+$/.test(o.value) ? cbxPerson(o.value) : null;
+    let sub = o.dataset.sub || '';
+    if (!sub && who) sub = [who.job_title, who.department].filter(Boolean).filter(x => !label.includes(x)).join(' · ');
+    out.push({
+      value: o.value, label, sub, group, blank: o.value === '',
+      always: /^\+\s|…$/.test(label),                    // "+ Add a new…", "Someone outside…" stay on offer
+      person: st.person && /^\d+$/.test(o.value),
+    });
+  };
+  Array.from(st.sel.children).forEach(n => {
+    if (n.tagName === 'OPTGROUP') Array.from(n.children).forEach(o => { if (!o.disabled) add(o, n.label); });
+    else if (n.tagName === 'OPTION' && !n.disabled) add(n, '');
+  });
+  return out;
+}
+
+// Best first: the name starts with it, then a word in the name does, then it is somewhere in the name or job
+function cbxScore(o, q, words) {
+  const name = cbxFold(o.label);
+  if (name.startsWith(q)) return 0;
+  const parts = name.split(/[\s\-'(),.·/&]+/).filter(Boolean);
+  if (parts.some(p => p.startsWith(q))) return 1;
+  if (words.length > 1 && words.every(w => parts.some(p => p.startsWith(w)))) return 1;
+  if (name.includes(q)) return 2;
+  const all = name + ' ' + cbxFold(o.sub);
+  return words.every(w => all.includes(w)) ? 3 : -1;
+}
+
+function cbxMark(label, q) {
+  const folded = cbxFold(label);
+  const at = q ? folded.indexOf(q) : -1;
+  if (at < 0 || folded.length !== label.length) return esc(label);
+  return esc(label.slice(0, at)) + '<mark>' + esc(label.slice(at, at + q.length)) + '</mark>' + esc(label.slice(at + q.length));
+}
+
+function cbxListEl() {
+  if (_cbxList) return _cbxList;
+  const list = document.createElement('div');
+  list.id = 'cbxList'; list.className = 'cbx-list'; list.hidden = true;
+  list.setAttribute('role', 'listbox');
+  // Keep the typing box focused while the list is clicked or scrolled
+  list.addEventListener('mousedown', e => e.preventDefault());
+  list.addEventListener('click', e => {
+    const row = e.target.closest('.cbx-opt');
+    const st = _cbxOpen;
+    if (row && st && st.rows[Number(row.dataset.i)]) cbxPick(st, st.rows[Number(row.dataset.i)].value);
+  });
+  list.addEventListener('mousemove', e => {
+    const row = e.target.closest('.cbx-opt');
+    const st = _cbxOpen;
+    if (!row || !st || Number(row.dataset.i) === st.active) return;
+    st.active = Number(row.dataset.i);
+    cbxShowActive(st, false);
+  });
+  document.body.appendChild(list);
+  window.addEventListener('resize', () => { if (_cbxOpen) cbxPlace(_cbxOpen); });
+  document.addEventListener('scroll', e => { if (_cbxOpen && e.target !== list) cbxPlace(_cbxOpen); }, true);
+  return (_cbxList = list);
+}
+
+function cbxDraw(st) {
+  const list = cbxListEl();
+  const typed = st.typing ? st.input.value.trim() : '';
+  const q = cbxFold(typed), words = q.split(/\s+/).filter(Boolean);
+  const opts = cbxOptions(st);
+  const cur = _cbxValue.get.call(st.sel);
+  if (!q) {
+    st.rows = opts;
+    st.active = opts.findIndex(o => o.value === cur);
+  } else {
+    const hits = [];
+    opts.forEach((o, i) => {
+      if (o.blank || o.always) return;
+      const s = cbxScore(o, q, words);
+      if (s >= 0) hits.push({ o, s, i });
+    });
+    hits.sort((a, b) => a.s - b.s || a.i - b.i);
+    st.rows = hits.map(h => h.o).concat(opts.filter(o => o.always));
+    st.active = hits.length ? 0 : -1;
+  }
+  let html = '', group = '';
+  if (q && !st.rows.some(o => !o.always)) html += `<div class="cbx-none">${st.person ? 'Nobody' : 'Nothing'} matches “${esc(typed)}”</div>`;
+  st.rows.forEach((o, i) => {
+    if (!q && o.group !== group) { group = o.group; if (group) html += `<div class="cbx-group">${esc(group)}</div>`; }
+    const av = o.person ? `<span class="cbx-av" aria-hidden="true">${esc(empInitials(o.label.replace(/\(.*?\)/g, ' ')))}</span>` : '';
+    const mark = !q ? '' : cbxFold(o.label).includes(q) ? q : words[0];
+    html += `<div class="cbx-opt${o.value === cur ? ' is-current' : ''}${o.blank ? ' cbx-opt--blank' : ''}${o.always ? ' cbx-opt--action' : ''}" role="option" id="cbxOpt${i}" data-i="${i}" aria-selected="${o.value === cur}">${av}<span class="cbx-text"><span class="cbx-name">${cbxMark(o.label, mark)}</span>${o.sub ? `<span class="cbx-sub">${esc(o.sub)}</span>` : ''}</span></div>`;
+  });
+  list.innerHTML = html;
+  list.classList.toggle('cbx-list--person', st.person);
+  cbxShowActive(st, true);
+}
+
+function cbxShowActive(st, scroll) {
+  const list = _cbxList;
+  if (!list) return;
+  list.querySelectorAll('.cbx-opt.is-active').forEach(r => r.classList.remove('is-active'));
+  const row = st.active >= 0 ? list.querySelector(`#cbxOpt${st.active}`) : null;
+  if (row) {
+    row.classList.add('is-active');
+    st.input.setAttribute('aria-activedescendant', row.id);
+    if (scroll) row.scrollIntoView({ block: 'nearest' });
+  } else {
+    st.input.removeAttribute('aria-activedescendant');
+    if (scroll) list.scrollTop = 0;
+  }
+}
+
+function cbxPlace(st) {
+  const list = _cbxList;
+  if (!list || list.hidden) return;
+  if (!st.sel.isConnected) { cbxHide(st); return; }
+  const r = st.input.getBoundingClientRect();
+  const vw = window.innerWidth, vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+  const width = Math.min(Math.max(r.width, 270), vw - 16);
+  const below = vh - r.bottom - 10, above = r.top - 10;
+  const up = below < 190 && above > below;
+  list.style.width = width + 'px';
+  list.style.left = Math.max(8, Math.min(r.left, vw - width - 8)) + 'px';
+  list.style.maxHeight = Math.max(110, Math.min(320, up ? above : below)) + 'px';
+  list.style.top = up ? '' : (r.bottom + 4) + 'px';
+  list.style.bottom = up ? (window.innerHeight - r.top + 4) + 'px' : '';
+}
+
+function cbxShow(st) {
+  if (st.sel.disabled) return;
+  if (_cbxOpen && _cbxOpen !== st) cbxHide(_cbxOpen);
+  _cbxOpen = st;
+  cbxListEl().hidden = false;
+  st.input.setAttribute('aria-expanded', 'true');
+  st.wrap.classList.add('is-open');
+  cbxDraw(st);
+  cbxPlace(st);
+  cbxShowActive(st, true);
+}
+
+function cbxHide(st) {
+  if (_cbxOpen === st) { _cbxOpen = null; if (_cbxList) _cbxList.hidden = true; }
+  st.typing = false;
+  st.wrap.classList.remove('is-open');
+  st.input.setAttribute('aria-expanded', 'false');
+  st.input.removeAttribute('aria-activedescendant');
+  cbxSync(st);
+}
+
+function cbxPick(st, value) {
+  const before = _cbxValue.get.call(st.sel);
+  _cbxValue.set.call(st.sel, value);
+  cbxHide(st);
+  if (_cbxValue.get.call(st.sel) !== before) st.sel.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+// Show what the select holds: its chosen option's words, or the empty choice as a hint
+function cbxSync(st) {
+  const sel = st.sel;
+  const opt = sel.options[_cbxIndex.get.call(sel)];
+  const blankOpt = Array.from(sel.options).find(o => o.value === '');
+  const isBlank = !opt || opt.value === '';
+  st.input.placeholder = blankOpt ? blankOpt.textContent.trim() : (st.person ? 'Type a name' : 'Type to search');
+  if (!(st.typing && _cbxOpen === st)) st.input.value = isBlank ? '' : opt.textContent.trim();
+  st.wrap.classList.toggle('cbx--clearable', !isBlank && !!blankOpt && !sel.disabled);
+  st.input.disabled = sel.disabled;
+  st.wrap.style.display = sel.hidden || sel.style.display === 'none' || sel.classList.contains('hidden') ? 'none' : '';
+}
+
+function cbxEnhance(sel) {
+  if (_cbxOf.has(sel) || sel.multiple) return;
+  const person = sel.dataset.search === 'person';
+  const wrap = document.createElement('span');
+  wrap.className = 'cbx' + (person ? ' cbx--person' : '');
+  const labelEl = (sel.id && document.querySelector(`label[for="${CSS.escape(sel.id)}"]`)) || sel.closest('.form-group')?.querySelector('label');
+  const label = sel.getAttribute('aria-label') || (labelEl ? labelEl.textContent.trim() : '') || (person ? 'Person' : 'Choose');
+  wrap.innerHTML = `<input type="text" class="cbx-input" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false" aria-controls="cbxList" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="${esc(label)}"><button type="button" class="cbx-clear" tabindex="-1" aria-label="Clear">✕</button><span class="cbx-caret" aria-hidden="true"></span>`;
+  sel.before(wrap);
+  wrap.appendChild(sel);
+  sel.classList.add('cbx-native');
+  sel.tabIndex = -1;
+  sel.setAttribute('aria-hidden', 'true');
+  const input = wrap.querySelector('.cbx-input');
+  const st = { sel, wrap, input, person, typing: false, active: -1, rows: [] };
+  _cbxOf.set(sel, st);
+
+  // Code that sets the select's value, or fills it again, shows up in the box
+  Object.defineProperty(sel, 'value', { configurable: true, get() { return _cbxValue.get.call(sel); }, set(v) { _cbxValue.set.call(sel, v); cbxSync(st); } });
+  Object.defineProperty(sel, 'selectedIndex', { configurable: true, get() { return _cbxIndex.get.call(sel); }, set(v) { _cbxIndex.set.call(sel, v); cbxSync(st); } });
+  new MutationObserver(() => { cbxSync(st); if (_cbxOpen === st) { cbxDraw(st); cbxPlace(st); } })
+    .observe(sel, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'disabled', 'hidden'] });
+  sel.addEventListener('change', () => cbxSync(st));
+  // Focus meant for the select goes to the box (and never leaves it, if it is there already)
+  sel.focus = opts => input.focus(opts);
+  sel.addEventListener('focus', () => input.focus());
+
+  input.addEventListener('focus', () => { cbxSync(st); input.select(); });
+  input.addEventListener('click', () => { if (_cbxOpen !== st) { cbxShow(st); if (!st.typing) input.select(); } });
+  input.addEventListener('input', () => {
+    st.typing = true;
+    if (_cbxOpen !== st) cbxShow(st); else { cbxDraw(st); cbxPlace(st); }
+  });
+  input.addEventListener('keydown', e => {
+    const open = _cbxOpen === st;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!open) { cbxShow(st); return; }
+      const n = st.rows.length;
+      if (!n) return;
+      st.active = st.active < 0 ? (e.key === 'ArrowDown' ? 0 : n - 1) : (st.active + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
+      cbxShowActive(st, true);
+    } else if (e.key === 'Enter' && open) {
+      e.preventDefault(); e.stopPropagation();
+      const o = st.rows[st.active];
+      if (o) cbxPick(st, o.value); else cbxHide(st);
+    } else if (e.key === 'Escape' && open) {
+      e.preventDefault(); e.stopPropagation();
+      cbxHide(st);
+      input.select();
+    }
+  });
+  input.addEventListener('blur', () => {
+    if (_cbxOpen !== st && !st.typing) return;
+    // Left with the box emptied means "none"; left with a full name typed means that person
+    const typed = cbxFold(input.value).trim();
+    const opts = st.typing ? cbxOptions(st) : [];
+    const exact = typed ? opts.filter(o => !o.blank && cbxFold(o.label) === typed) : [];
+    if (st.typing && !typed && opts.some(o => o.blank)) cbxPick(st, '');
+    else if (exact.length === 1) cbxPick(st, exact[0].value);
+    else cbxHide(st);
+  });
+  wrap.querySelector('.cbx-clear').addEventListener('mousedown', e => e.preventDefault());
+  wrap.querySelector('.cbx-clear').addEventListener('click', () => { cbxPick(st, ''); input.focus(); });
+  if (labelEl && labelEl.getAttribute('for') !== sel.id) labelEl.addEventListener('click', () => input.focus());
+  cbxSync(st);
+}
+
+function cbxScan() {
+  document.querySelectorAll('select[data-search]').forEach(sel => { if (!_cbxOf.has(sel)) cbxEnhance(sel); });
+  if (_cbxOpen && !_cbxOpen.sel.isConnected) { _cbxOpen = null; if (_cbxList) _cbxList.hidden = true; }
+}
+new MutationObserver(muts => { if (muts.some(m => m.addedNodes.length || m.removedNodes.length)) cbxScan(); })
+  .observe(document.body, { childList: true, subtree: true });
+cbxScan();
+
+// ═════════════════════════════════════════════════════════════════════════════
+// CALENDAR: DRAG ACROSS DAYS TO BOOK TIME OFF
+// A click on a day still opens that day. Press and drag across days (press and hold
+// first on a phone) to pick a run of them, then say who is off.
+// ═════════════════════════════════════════════════════════════════════════════
+let _calDays = {};          // date -> { entries, reminders, holidays } for the month on screen
+let _calHolidays = {};      // year -> the bank holidays, fetched once
+let _calDrag = null;        // the drag under way
+let _calSkipClick = false;  // the click that ends a drag is not a click on a day
+
+async function calLoadHolidays(year) {
+  if (_calHolidays[year]) return _calHolidays[year];
+  let list = [];
+  try { const r = await fetch(`/api/bank-holidays?year=${year}`); if (r.ok) list = await r.json(); } catch {}
+  return (_calHolidays[year] = Array.isArray(list) ? list : []);
+}
+const CAL_REGIONS = { GB: 'England & Wales', AE: 'UAE', PH: 'Philippines', ALL: 'everyone' };
+const calHolidayLabel = h => `${h.name}${h.region && h.region !== 'ALL' ? ` (${CAL_REGIONS[h.region] || h.region})` : ''}`;
+const calDayLabel = (d, opts) => new Date(d + 'T00:00:00').toLocaleDateString('en-GB', opts || { weekday: 'short', day: 'numeric', month: 'short' });
+const calDaysText = n => `${n} day${n === 1 ? '' : 's'}`;
+
+function calDragRange() {
+  const d = _calDrag;
+  return d.start <= d.end ? [d.start, d.end] : [d.end, d.start];
+}
+
+function calPaintDrag(x, y) {
+  const [a, b] = calDragRange();
+  let weekdays = 0;
+  document.querySelectorAll('#calGrid .cal-cell[data-date]').forEach(c => {
+    const on = c.dataset.date >= a && c.dataset.date <= b;
+    c.classList.toggle('cal-sel', on);
+    if (on && !c.classList.contains('weekend')) weekdays++;
+  });
+  let tip = document.getElementById('calDragTip');
+  if (!tip) { tip = document.createElement('div'); tip.id = 'calDragTip'; tip.className = 'cal-drag-tip'; document.body.appendChild(tip); }
+  const short = { day: 'numeric', month: 'short' };
+  tip.textContent = `${a === b ? calDayLabel(a, short) : `${calDayLabel(a, short)} to ${calDayLabel(b, short)}`} · ${weekdays} weekday${weekdays === 1 ? '' : 's'}`;
+  tip.hidden = false;
+  const w = tip.offsetWidth;
+  tip.style.left = Math.max(8, Math.min(x + 14, window.innerWidth - w - 8)) + 'px';
+  tip.style.top = Math.max(8, y - 40) + 'px';
+}
+
+function calEndDrag() {
+  if (_calDrag) clearTimeout(_calDrag.timer);
+  _calDrag = null;
+  document.querySelectorAll('#calGrid .cal-sel').forEach(c => c.classList.remove('cal-sel'));
+  document.getElementById('calGrid')?.classList.remove('is-dragging');
+  const tip = document.getElementById('calDragTip');
+  if (tip) tip.hidden = true;
+}
+
+function calOpenDay(date) {
+  const day = _calDays[date];
+  if (day) openDayModal(date, day.entries, day.reminders);
+}
+
+function calInitGrid() {
+  const grid = document.getElementById('calGrid');
+  if (!grid || grid.dataset.ready) return;
+  grid.dataset.ready = '1';
+  const canBook = () => currentUser && currentUser.role !== 'employee';
+
+  grid.addEventListener('pointerdown', e => {
+    if (!e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0) || !canBook()) return;
+    const cell = e.target.closest('.cal-cell[data-date]');
+    if (!cell) return;
+    calEndDrag();
+    const touch = e.pointerType === 'touch';
+    const d = _calDrag = { start: cell.dataset.date, end: cell.dataset.date, id: e.pointerId, x: e.clientX, y: e.clientY, touch, live: !touch, ranged: false };
+    // A finger scrolls the month sideways; holding still for a moment starts picking days instead
+    if (touch) d.timer = setTimeout(() => {
+      if (_calDrag !== d) return;
+      d.live = d.ranged = true;
+      grid.classList.add('is-dragging');
+      if (navigator.vibrate) navigator.vibrate(12);
+      calPaintDrag(d.x, d.y);
+    }, 380);
+  });
+
+  window.addEventListener('pointermove', e => {
+    const d = _calDrag;
+    if (!d || e.pointerId !== d.id) return;
+    if (!d.live) { if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 10) calEndDrag(); return; }
+    const el = document.elementFromPoint(e.clientX, e.clientY);
+    const cell = el ? el.closest('#calGrid .cal-cell[data-date]') : null;
+    if (cell && cell.dataset.date !== d.end) { d.end = cell.dataset.date; d.ranged = true; grid.classList.add('is-dragging'); }
+    if (d.ranged) calPaintDrag(e.clientX, e.clientY);
+  });
+
+  window.addEventListener('pointerup', e => {
+    const d = _calDrag;
+    if (!d || e.pointerId !== d.id) return;
+    const picked = d.live && d.ranged ? calDragRange() : null;
+    calEndDrag();
+    if (!picked) return;                         // a plain click: the click handler opens the day
+    _calSkipClick = true;
+    setTimeout(() => { _calSkipClick = false; }, 400);
+    const who = document.getElementById('calEmpFilter')?.value || '';
+    setTimeout(() => openTimeOff({ start: picked[0], end: picked[1], employeeId: who }), d.touch ? 60 : 0);
+  });
+  window.addEventListener('pointercancel', e => { if (_calDrag && e.pointerId === _calDrag.id) calEndDrag(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && _calDrag) calEndDrag(); });
+  // Once days are being picked with a finger, the page must not scroll under it
+  grid.addEventListener('touchmove', e => { if (_calDrag && _calDrag.live && e.cancelable) e.preventDefault(); }, { passive: false });
+  grid.addEventListener('contextmenu', e => { if (_calDrag && _calDrag.touch) e.preventDefault(); });
+  grid.addEventListener('dragstart', e => e.preventDefault());
+
+  grid.addEventListener('click', e => {
+    if (_calSkipClick) { _calSkipClick = false; return; }
+    const cell = e.target.closest('.cal-cell[data-date]');
+    if (cell) calOpenDay(cell.dataset.date);
+  });
+  // Keyboard: arrows move between days, Enter opens the day, B books time off from it
+  grid.addEventListener('keydown', e => {
+    const cell = e.target.closest('.cal-cell[data-date]');
+    if (!cell) return;
+    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
+    if (step) {
+      const cells = Array.from(grid.querySelectorAll('.cal-cell[data-date]'));
+      const next = cells[cells.indexOf(cell) + step];
+      if (next) { e.preventDefault(); cells.forEach(c => { c.tabIndex = c === next ? 0 : -1; }); next.focus(); }
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault(); calOpenDay(cell.dataset.date);
+    } else if ((e.key === 'b' || e.key === 'B') && canBook() && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault(); openTimeOff({ start: cell.dataset.date, end: cell.dataset.date, employeeId: document.getElementById('calEmpFilter')?.value || '' });
+    }
+  });
+}
+
+// ─── Book time off for someone: one day or a run of days ─────────────────────
+let _timeOff = null;
+
+function openTimeOff(opts = {}) {
+  if (!currentUser || currentUser.role === 'employee') return;
+  const start = opts.start || today();
+  const end = opts.end && opts.end >= start ? opts.end : start;
+  const t = _timeOff = { perDay: 1, seq: 0, preview: null, saving: false };
+  const who = opts.employeeId ? String(opts.employeeId) : '';
+  payDialog('timeOffModal', `
+    <div class="modal-header"><h2>Book time off</h2><button class="modal-close" onclick="closeModal('timeOffModal')">✕</button></div>
+    <div class="form-group to-gap">
+      <label for="toWho">Who is off</label>
+      <select id="toWho" data-search="person" onchange="timeOffChanged()">
+        <option value="">Choose a person</option>${employees.map(e => `<option value="${Number(e.id)}"${String(e.id) === who ? ' selected' : ''}>${esc(e.name)}</option>`).join('')}
+      </select>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label for="toStart">First day</label><input type="date" id="toStart" value="${start}" onchange="timeOffChanged('start')"></div>
+      <div class="form-group"><label for="toEnd">Last day</label><input type="date" id="toEnd" value="${end}" min="${start}" onchange="timeOffChanged('end')"></div>
+    </div>
+    <div class="to-opts">
+      <div class="emp-seg" role="group" aria-label="Full or half days">
+        <button type="button" class="active" data-v="1" onclick="timeOffKind(1)">Full days</button>
+        <button type="button" data-v="0.5" onclick="timeOffKind(0.5)">Half days</button>
+      </div>
+      ${currentUser.role === 'admin' ? `<label class="to-check" title="The days are still logged and still count in their days used. They just never reduce their pay."><input type="checkbox" id="toNoDeduct"> Don’t take these off their pay</label>` : ''}
+    </div>
+    <div class="form-group to-gap"><label for="toNote">Note <span class="dm-opt">optional</span></label><input type="text" id="toNote" maxlength="300" placeholder="e.g. Annual leave" autocomplete="off"></div>
+    <div class="to-sum-wrap"><div class="to-summary" id="toSummary" aria-live="polite"></div></div>
+    <div class="modal-footer"><button class="btn btn-ghost" onclick="closeModal('timeOffModal')">Cancel</button><button class="btn btn-primary" id="toGo" onclick="saveTimeOff()" disabled>Book time off</button></div>`, 500);
+  timeOffChanged();
+  if (!who) setTimeout(() => { if (_timeOff === t) document.getElementById('toWho')?.focus(); }, 80);
+}
+
+function timeOffKind(v) {
+  if (!_timeOff) return;
+  _timeOff.perDay = v === 0.5 ? 0.5 : 1;
+  document.querySelectorAll('#timeOffModal .emp-seg button').forEach(b => b.classList.toggle('active', Number(b.dataset.v) === _timeOff.perDay));
+  timeOffChanged();
+}
+
+// Anything changed: ask the server which days that really is for this person
+function timeOffChanged(which) {
+  const t = _timeOff;
+  const who = document.getElementById('toWho'), s = document.getElementById('toStart'), e = document.getElementById('toEnd');
+  const box = document.getElementById('toSummary'), go = document.getElementById('toGo');
+  if (!t || !who || !box) return;
+  if (which === 'start' && s.value && (!e.value || e.value < s.value)) e.value = s.value;
+  if (which === 'end' && e.value && s.value && e.value < s.value) s.value = e.value;
+  e.min = s.value || '';
+  t.preview = null;
+  go.disabled = true; go.textContent = 'Book time off';
+  const seq = ++t.seq;
+  if (!who.value) { box.innerHTML = '<p class="to-hint">Choose who is off, and the days are worked out for you.</p>'; return; }
+  if (!s.value || !e.value) { box.innerHTML = '<p class="to-hint">Choose the first and last day.</p>'; return; }
+  box.classList.add('is-loading');
+  fetch(`/api/time-off/preview?employee_id=${encodeURIComponent(who.value)}&start=${s.value}&end=${e.value}&is_day_off=${t.perDay}`)
+    .then(async r => ({ ok: r.ok, body: await r.json().catch(() => ({})) }))
+    .catch(() => ({ ok: false, body: {} }))
+    .then(({ ok, body }) => {
+      if (_timeOff !== t || seq !== t.seq) return;      // an older answer, or the form has gone
+      box.classList.remove('is-loading');
+      if (!ok) { box.innerHTML = `<p class="to-hint to-bad">${esc(body.error || 'Could not work out the days. Check the dates and try again.')}</p>`; return; }
+      t.preview = body;
+      timeOffDraw();
+    });
+}
+
+function timeOffDraw() {
+  const t = _timeOff, p = t && t.preview;
+  const box = document.getElementById('toSummary'), go = document.getElementById('toGo');
+  if (!p || !box) return;
+  const whoId = document.getElementById('toWho').value;
+  const person = employees.find(x => String(x.id) === whoId);
+  const first = ((person && person.name) || '').trim().split(/\s+/)[0] || 'They';
+  const days = p.working_days, n = days.length;
+  const skippedDays = p.skipped || [];
+  const weekend = skippedDays.filter(x => x.weekend).length;
+  const holidays = skippedDays.filter(x => x.bank_holiday);
+  const left = [];
+  if (weekend) left.push(`${weekend} weekend day${weekend === 1 ? '' : 's'}`);
+  holidays.forEach(h => left.push(`${esc(h.reason)} (${calDayLabel(h.date, { day: 'numeric', month: 'short' })})`));
+  if (!n) {
+    box.innerHTML = `<p class="to-hint to-bad">There are no working days in those dates${left.length ? `: ${left.join(', ')}` : ''}.</p>`;
+    go.disabled = true;
+    return;
+  }
+  const total = n * t.perDay;
+  const range = n === 1 ? calDayLabel(days[0]) : `${calDayLabel(days[0])} to ${calDayLabel(days[n - 1])}`;
+  let html = `<div class="to-total"><b>${calDaysText(total)} off</b><span>${range}${t.perDay === 0.5 ? ` · ${n} half day${n === 1 ? '' : 's'}` : ''}</span></div>`;
+  if (left.length) html += `<p class="to-line">Left out: ${left.join(', ')}.</p>`;
+  const already = p.already_off || [];
+  if (already.length) {
+    const shown = already.slice(0, 4).map(d => calDayLabel(d, { day: 'numeric', month: 'short' })).join(', ') + (already.length > 4 ? ` and ${already.length - 4} more` : '');
+    html += `<p class="to-line to-warn">${esc(first)} is already off on ${shown}. ${already.length === 1 ? 'That day is' : 'Those days are'} updated, not counted twice.</p>`;
+  }
+  const a = p.allowance;
+  if (a && typeof a.remaining === 'number') {
+    const fresh = (n - already.length) * t.perDay;
+    const after = a.remaining - fresh;
+    html += `<p class="to-line${after < 0 ? ' to-warn' : ''}">${a.year} allowance: ${calDaysText(a.remaining)} left now, ${after < 0 ? `<b>${calDaysText(-after)} over</b>` : `<b>${calDaysText(after)}</b> left`} after this.</p>`;
+  }
+  box.innerHTML = html;
+  go.disabled = !!t.saving;
+  go.textContent = `${already.length === n ? 'Update' : 'Book'} ${calDaysText(total)} for ${first}`;
+}
+
+async function saveTimeOff() {
+  const t = _timeOff;
+  if (!t || !t.preview || t.saving) return;
+  const go = document.getElementById('toGo');
+  const body = {
+    employee_id: Number(document.getElementById('toWho').value),
+    start: document.getElementById('toStart').value, end: document.getElementById('toEnd').value,
+    is_day_off: t.perDay,
+    no_deduction: !!document.getElementById('toNoDeduct')?.checked,
+    notes: document.getElementById('toNote').value.trim(),
+  };
+  t.saving = true; go.disabled = true; go.textContent = 'Booking…';
+  let res = null, data = {};
+  try {
+    res = await fetch('/api/time-off', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    data = await res.json().catch(() => ({}));
+  } catch {}
+  t.saving = false;
+  if (!res || !res.ok) {
+    showToast(data.error || 'Could not book that. Check your connection and try again.', 'error');
+    timeOffDraw();
+    return;
+  }
+  closeModal('timeOffModal');
+  _timeOff = null;
+  // Show the month the time off starts in
+  if (document.getElementById('page-calendar')?.classList.contains('active')) {
+    calYear = Number(body.start.slice(0, 4)); calMonth = Number(body.start.slice(5, 7));
+    loadCalendar();
+  }
+  const changed = (data.changed || []).length;
+  showToast(`${calDaysText(data.days)} off booked for ${data.name}${changed ? ` (${changed} already on the calendar, updated)` : ''}`, 'success', 9000,
+    data.undo ? { label: 'Undo', run: () => undoTimeOff(data.undo, data.name) } : null);
+}
+
+async function undoTimeOff(undo, name) {
+  let ok = false;
+  try {
+    const res = await fetch('/api/time-off/undo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(undo) });
+    ok = res.ok;
+  } catch {}
+  showToast(ok ? `Undone. ${name}’s calendar is back as it was.` : 'Could not undo that. Open the days on the calendar to remove them.', ok ? 'info' : 'error');
+  if (ok && document.getElementById('page-calendar')?.classList.contains('active')) loadCalendar();
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// QUICK SEARCH  (Ctrl or ⌘ + K, or the Search button at the top)
+// Jump to a page, find a person, or start a common job, from anywhere. It only ever
+// offers what this sign-in's own menu shows.
+// ═════════════════════════════════════════════════════════════════════════════
+let _qs = null;
+const QS_ICON = {
+  search: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
+  plus: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>',
+  bolt: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
+};
+// Other words people use for a page or a job
+const QS_WORDS = {
+  dashboard: 'home overview', calendar: 'holiday leave days off time off bank holidays reminders', salary: 'pay payroll wages payslips',
+  employees: 'staff people team', reports: 'download export csv deductions', hotels: 'events rooms', deals: 'sponsorship sales invoices',
+  portfolio: 'events programme teams', expenses: 'costs receipts invoices', subscriptions: 'recurring software', spending: 'costs year budget',
+  companies: 'filing deadlines companies house hmrc', admins: 'users sign in logins passwords', eventkit: 'packing kit', mydeals: 'sales',
+  profile: 'my details', payslips: 'pay', directory: 'team people',
+};
+
+function qsPageShown(page) {
+  const n = document.querySelector(`.sidebar-nav .nav-item[data-page="${page}"]`);
+  return !!n && !n.classList.contains('hidden') && n.style.display !== 'none';
+}
+
+function qsItems() {
+  const items = [];
+  const role = currentUser && currentUser.role;
+  const office = !!role && role !== 'employee';
+  document.querySelectorAll('.sidebar-nav .nav-item[data-page]').forEach(n => {
+    const page = n.dataset.page, label = n.querySelector('.nav-label')?.textContent.trim();
+    if (!label || !qsPageShown(page)) return;
+    items.push({ kind: 'Go to', label, words: QS_WORDS[page] || '', icon: n.querySelector('.icon')?.innerHTML || '', run: () => { navigate(page); closeMobileNav(); } });
+  });
+  if (office) {
+    const job = (label, words, page, run) => { if (qsPageShown(page)) items.push({ kind: 'Do', label, words, icon: QS_ICON.plus, run: () => { navigate(page); run(); } }); };
+    job('Book time off', 'holiday leave day off annual sick absence', 'calendar', () => openTimeOff());
+    job('Add a reminder', 'rent bill due', 'calendar', () => openCalReminderModal());
+    job('Add an employee', 'new starter staff hire', 'employees', () => openEmpModal());
+    job('Log a payment', 'pay salary paid payslip', 'salary', () => openPayModal({}));
+    job('Add an expense', 'cost receipt invoice', 'expenses', () => openExpModal());
+    job('Add a deal', 'sponsorship sale', 'deals', () => openDealModal());
+    job('Add a hotel event', 'rooms booking', 'hotels', () => openHotelModal());
+    job('Add a subscription', 'recurring software', 'subscriptions', () => openSubModal());
+    // People: admins and managers open the person; anyone else in the office can book their time off
+    const canOpen = ['admin', 'manager'].includes(role);
+    (employees || []).forEach(e => items.push({
+      kind: 'People', label: e.name, sub: [e.job_title, e.department].filter(Boolean).join(' · '), person: true,
+      hint: canOpen ? 'Open' : 'Book time off',
+      run: () => (canOpen ? openEmployeeProfile(e.id) : (navigate('calendar'), openTimeOff({ employeeId: e.id }))),
+    }));
+  }
+  const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+  items.push({ kind: 'Do', label: dark ? 'Switch to light mode' : 'Switch to dark mode', words: 'theme colours appearance night', icon: QS_ICON.bolt, run: () => toggleTheme() });
+  items.push({ kind: 'Do', label: 'Sign out', words: 'log out logout leave', icon: QS_ICON.bolt, run: () => document.getElementById('logoutBtn')?.click() });
+  return items;
+}
+
+function qsCanOpen() {
+  if (!currentUser) return false;
+  const ob = document.querySelector('.ob-overlay');
+  if (ob && ob.offsetParent !== null) return false;                       // a new starter's sign-up is a single task
+  return !Array.from(document.querySelectorAll('.modal-overlay')).some(m => m.classList.contains('open') || m.classList.contains('active') || m.style.display === 'flex');
+}
+
+function qsOpen() {
+  if (_qs || !qsCanOpen()) return;
+  let el = document.getElementById('qsOverlay');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'qsOverlay'; el.className = 'qs-overlay';
+    el.innerHTML = `<div class="qs" role="dialog" aria-modal="true" aria-label="Quick search">
+      <div class="qs-top">${QS_ICON.search}<input id="qsInput" type="text" placeholder="Search pages, people and things to do" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="qsList" aria-label="Quick search"><kbd>Esc</kbd></div>
+      <div class="qs-list" id="qsList" role="listbox"></div>
+      <div class="qs-foot"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>Enter</kbd> open</span><span class="qs-foot-tip">Type a name to find someone</span></div>
+    </div>`;
+    document.body.appendChild(el);
+    el.addEventListener('mousedown', e => { if (e.target === el) qsClose(); });
+    const input = el.querySelector('#qsInput'), list = el.querySelector('#qsList');
+    input.addEventListener('input', qsDraw);
+    input.addEventListener('keydown', e => {
+      if (!_qs) return;
+      const n = _qs.rows.length;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (n) { _qs.active = (_qs.active + (e.key === 'ArrowDown' ? 1 : n - 1)) % n; qsMark(true); }
+      } else if (e.key === 'Enter') {
+        e.preventDefault(); qsRun(_qs.active);
+      } else if (e.key === 'Escape') {
+        e.preventDefault(); e.stopPropagation(); qsClose();
+      } else if (e.key === 'Tab') {
+        e.preventDefault();
+      }
+    });
+    list.addEventListener('mousedown', e => e.preventDefault());
+    list.addEventListener('click', e => { const row = e.target.closest('.qs-row'); if (row) qsRun(Number(row.dataset.i)); });
+    list.addEventListener('mousemove', e => {
+      const row = e.target.closest('.qs-row');
+      if (row && _qs && Number(row.dataset.i) !== _qs.active) { _qs.active = Number(row.dataset.i); qsMark(false); }
+    });
+  }
+  _qs = { items: qsItems(), rows: [], active: 0, back: document.activeElement };
+  el.classList.add('open');
+  const input = el.querySelector('#qsInput');
+  input.value = '';
+  qsDraw();
+  input.focus();
+}
+
+function qsClose() {
+  if (!_qs) return;
+  const back = _qs.back;
+  _qs = null;
+  document.getElementById('qsOverlay')?.classList.remove('open');
+  if (back && back.isConnected && back.focus && back !== document.body) { try { back.focus({ preventScroll: true }); } catch {} }
+}
+
+function qsRun(i) {
+  const item = _qs && _qs.rows[i];
+  if (!item) return;
+  _qs.back = null;
+  qsClose();
+  item.run();
+}
+
+function qsDraw() {
+  if (!_qs) return;
+  const list = document.getElementById('qsList');
+  const typed = document.getElementById('qsInput').value.trim();
+  const q = cbxFold(typed), words = q.split(/\s+/).filter(Boolean);
+  // Nothing typed: the jobs and the pages (people appear once a name is typed).
+  // Typed: each kind together, the kind with the closest match first.
+  const kinds = ['Do', 'Go to', 'People'];
+  let hits;
+  if (!q) hits = _qs.items.filter(it => it.kind !== 'People').map((it, i) => ({ it, s: kinds.indexOf(it.kind), i }));
+  else {
+    hits = [];
+    _qs.items.forEach((it, i) => {
+      let s = cbxScore({ label: it.label, sub: it.sub || '' }, q, words);
+      if (s < 0 && it.words && words.every(w => (' ' + it.words).includes(' ' + w))) s = 4;
+      if (s >= 0) hits.push({ it, s, i });
+    });
+    hits.sort((a, b) => a.s - b.s || a.i - b.i);
+  }
+  const best = k => Math.min(...hits.filter(h => h.it.kind === k).map(h => h.s));
+  const order = kinds.filter(k => hits.some(h => h.it.kind === k)).sort((a, b) => best(a) - best(b));
+  _qs.rows = order.flatMap(k => hits.filter(h => h.it.kind === k).slice(0, k === 'People' ? 7 : 99).map(h => h.it));
+  _qs.active = 0;
+  let html = '', kind = '';
+  _qs.rows.forEach((r, i) => {
+    if (r.kind !== kind) { kind = r.kind; html += `<div class="qs-kind">${esc(kind)}</div>`; }
+    const icon = r.person ? `<span class="cbx-av" aria-hidden="true">${esc(empInitials(r.label))}</span>` : `<span class="qs-ico" aria-hidden="true">${r.icon || ''}</span>`;
+    const mark = !q ? '' : cbxFold(r.label).includes(q) ? q : words[0];
+    html += `<div class="qs-row" role="option" id="qsRow${i}" data-i="${i}">${icon}<span class="qs-text"><span class="qs-label">${cbxMark(r.label, mark)}</span>${r.sub ? `<span class="qs-sub">${esc(r.sub)}</span>` : ''}</span>${r.hint ? `<span class="qs-hint">${esc(r.hint)}</span>` : ''}</div>`;
+  });
+  list.innerHTML = html || `<div class="qs-none">Nothing matches “${esc(typed)}”. Try a page name, a person, or a job like “book time off”.</div>`;
+  qsMark(true);
+}
+
+function qsMark(scroll) {
+  const list = document.getElementById('qsList');
+  list.querySelectorAll('.qs-row.is-active').forEach(r => r.classList.remove('is-active'));
+  const row = _qs ? list.querySelector(`#qsRow${_qs.active}`) : null;
+  const input = document.getElementById('qsInput');
+  if (!row) { input.removeAttribute('aria-activedescendant'); return; }
+  row.classList.add('is-active');
+  input.setAttribute('aria-activedescendant', row.id);
+  if (scroll) { if (_qs.active === 0) list.scrollTop = 0; else row.scrollIntoView({ block: 'nearest' }); }
+}
+
+document.addEventListener('keydown', e => {
+  const k = (e.key || '').toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && k === 'k') {
+    if (!currentUser) return;
+    e.preventDefault();
+    if (_qs) qsClose(); else qsOpen();
+    return;
+  }
+  // "/" starts a search too, when nothing is being typed
+  if (k === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !_qs && !e.target.closest?.('input, textarea, select, [contenteditable]') && qsCanOpen()) {
+    e.preventDefault();
+    qsOpen();
+  }
+});
+// The button at the top shows the right keys for this computer
+(() => {
+  const k = document.getElementById('qsBtnKeys');
+  if (k) k.textContent = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || '') ? '⌘K' : 'Ctrl K';
+})();

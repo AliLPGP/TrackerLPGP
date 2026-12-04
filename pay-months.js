@@ -387,4 +387,46 @@ function contractorYear({ months, payments, deductions = {}, skips = {} }) {
 }
 const contractorMonths = args => contractorYear(args).months;
 
-module.exports = { trackerGross, payslipDues, contractorMonths, contractorYear };
+// ─── Self-employed: the year as the Salary page shows it ─────────────────────
+/**
+ * Self-employed pay is not a fixed amount a month, so their months are not judged one by
+ * one: a month paid less simply rolls the rest over, and so does a month paid nothing.
+ * What matters is one figure, what is owed now, and it sits on the month in hand.
+ *
+ *   rows      contractorYear().months
+ *   current   the month in hand: this month in the year we are in, 13 for a year gone by,
+ *             0 for a year to come
+ *
+ * The month in hand is the latest of their months up to `current` (for someone who has left,
+ * their last month). Each month: { ...the row, status, paid, covered, short: 0, left, arrears }
+ *   before it   left 0; 'paid' when something was paid in it, else 'rolled' (anything owed
+ *               for it rolled on); 'none' when nothing is owed for it
+ *   the month   left: everything owed up to and including it (`arrears`: the part from the
+ *   in hand     months before); 'due' (or 'later' when set aside) while anything is owed,
+ *               else 'paid'
+ *   after it    its own pay less anything already paid towards it: 'due', or 'paid' (covered)
+ * The lefts add up to what contractorYear left owing.
+ */
+function statementMonths(rows, current) {
+  const upTo = rows.filter(r => r.month <= current), hand = upTo.length ? upTo[upTo.length - 1].month : 0;
+  const owedBefore = round2(rows.filter(r => r.month < hand).reduce((a, r) => a + r.left, 0));
+  return rows.map(r => {
+    const base = { ...r, short: 0, arrears: 0 };
+    const nothing = r.status === 'none';
+    if (r.month < hand) {
+      const paid = !nothing && r.logged > 0.004;
+      return { ...base, left: 0, paid, covered: false, status: nothing ? 'none' : paid ? 'paid' : 'rolled' };
+    }
+    if (r.month === hand) {
+      const left = round2(owedBefore + r.left), owing = left > 0.004;
+      if (nothing && !owing) return { ...base, left: 0, paid: false, covered: false };
+      return { ...base, left, arrears: owedBefore, paid: !owing, covered: !owing && !(r.logged > 0.004),
+        status: owing ? (r.skip === 'later' ? 'later' : 'due') : 'paid' };
+    }
+    const owing = r.left > 0.004;
+    if (nothing) return { ...base, left: 0 };
+    return { ...base, paid: !owing, covered: !owing && !(r.logged > 0.004), status: owing ? (r.skip === 'later' ? 'later' : 'due') : 'paid' };
+  });
+}
+
+module.exports = { trackerGross, payslipDues, contractorMonths, contractorYear, statementMonths };
