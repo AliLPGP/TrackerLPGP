@@ -119,12 +119,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.querySelectorAll('.admin-manager-only').forEach(el => el.classList.remove('hidden'));
   }
   document.body.dataset.role = currentUser.role; // lets the page hide controls a role cannot use
-  // The accounts login runs the money side only: no staff, tracking or event kits
-  if (currentUser.role === 'accounts') {
-    document.querySelectorAll('.nav-item[data-page], .bottom-nav-item[data-page]').forEach(el => {
-      if (!ACCOUNTS_PAGES.includes(el.dataset.page)) el.classList.add('hidden');
-    });
-  }
+  // The menu shows what this sign-in can open: the admin decides that for the manager and accounts (Admin page)
+  applyMenuAccess();
 
   const m = thisMonth();
   document.getElementById('trackMonth').value = m.from.slice(0, 7);
@@ -248,22 +244,60 @@ function initSidebarCollapse() {
 }
 
 // ─── NAVIGATION ──────────────────────────────────────────────────────────────
-// What the accounts login can open: deals and invoices, costs, the portfolio's revenue, the calendar
-const ACCOUNTS_PAGES = ['dashboard', 'calendar', 'deals', 'portfolio', 'expenses', 'subscriptions', 'vat', 'hotels'];
+// Who can open what. The admin opens everything. Salary, Employees, Spending, Companies and
+// the Admin page are the admin's alone. Every other page is open to a manager or an accounts
+// sign-in when the admin has switched it on for that role (Admin page, "What each role can do");
+// the server sends the list at sign-in (currentUser.pages) and enforces it on every request.
+const ADMIN_ONLY_PAGES = ['salary', 'employees', 'spending', 'companies', 'admins'];
+function canOpen(page) {
+  const role = currentUser?.role;
+  if (!role || role === 'admin' || role === 'employee') return true;   // staff have their own menu (initEmployeePortal)
+  if (page === 'dashboard') return true;
+  if (page === 'employee') return role === 'manager';                  // an employee's own page opens from a name, for a manager
+  if (ADMIN_ONLY_PAGES.includes(page)) return false;
+  return (currentUser.pages || []).includes(page);
+}
+// Hide the menu entries this sign-in cannot open, and show again the ones it now can
+function applyMenuAccess() {
+  const role = currentUser?.role;
+  if (role !== 'manager' && role !== 'accounts') return;
+  document.querySelectorAll('.nav-item[data-page], .bottom-nav-item[data-page]').forEach(el => {
+    if (el.classList.contains('employee-only') || el.classList.contains('sales-only') || el.classList.contains('admin-only')) return;
+    el.classList.toggle('hidden', !canOpen(el.dataset.page));
+  });
+}
+// The admin may change the list while someone is signed in: it is read again whenever the
+// open page refreshes itself, and a page that has been switched off gives way to the dashboard
+async function refreshAccess() {
+  const role = currentUser?.role;
+  if (role !== 'manager' && role !== 'accounts') return;
+  try {
+    const res = await fetch('/api/me');
+    if (!res.ok) return;
+    const me = await res.json();
+    const before = (currentUser.pages || []).join(), after = (me.pages || []).join();
+    if (before === after) return;
+    currentUser.pages = me.pages || [];
+    applyMenuAccess();
+    const open = document.querySelector('.page.active')?.id.replace('page-', '');
+    if (open && !canOpen(open)) { navigate('dashboard'); showToast('That page is no longer open to this sign-in', 'info', 6000); return 'moved'; }
+    if (open && MONEY_PAGES.includes(open)) renderMoneyTabs(open);
+  } catch { /* offline: the list in hand stays */ }
+}
 
 // Subscriptions and Spending sit inside Expenses: one entry in the menu, and the same row of tabs on all three
 const MONEY_ICON = d => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const MONEY_VIEWS = [
   { page: 'expenses', label: 'Expenses', icon: MONEY_ICON('<path d="M4 4h16v16H4z"/><path d="M9 9h6M9 13h6M9 17h3"/>') },
   { page: 'subscriptions', label: 'Subscriptions', icon: MONEY_ICON('<rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/>') },
-  { page: 'vat', label: 'VAT returns', roles: ['admin', 'accounts'], icon: MONEY_ICON('<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><polyline points="9 15 11 17 15 13"/>') },
-  { page: 'spending', label: 'Spending', roles: ['admin'], icon: MONEY_ICON('<line x1="4" y1="20" x2="4" y2="10"/><line x1="10" y1="20" x2="10" y2="4"/><line x1="16" y1="20" x2="16" y2="13"/><line x1="22" y1="20" x2="2" y2="20"/>') },
+  { page: 'vat', label: 'VAT returns', icon: MONEY_ICON('<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><polyline points="9 15 11 17 15 13"/>') },
+  { page: 'spending', label: 'Spending', icon: MONEY_ICON('<line x1="4" y1="20" x2="4" y2="10"/><line x1="10" y1="20" x2="10" y2="4"/><line x1="16" y1="20" x2="16" y2="13"/><line x1="22" y1="20" x2="2" y2="20"/>') },
 ];
 const MONEY_PAGES = MONEY_VIEWS.map(v => v.page);
 // The entry in the menu a page belongs to
 const menuPage = page => (MONEY_PAGES.includes(page) ? 'expenses' : page);
-// The tabs this person can open (Spending is for the admin; VAT returns for the admin and the accounts login)
-const moneyViews = () => MONEY_VIEWS.filter(v => !v.roles || v.roles.includes(currentUser?.role));
+// The tabs this person can open (Spending is the admin's; the others follow what the admin switched on)
+const moneyViews = () => MONEY_VIEWS.filter(v => canOpen(v.page));
 
 function renderMoneyTabs(page) {
   const html = moneyViews().map(v => `<button type="button" class="money-tab${v.page === page ? ' is-active' : ''}" data-view="${v.page}"${v.page === page ? ' aria-current="page"' : ''} onclick="moneyGo('${v.page}')"><span class="money-tab-ico" aria-hidden="true">${v.icon}</span><span class="money-tab-label">${v.label}</span></button>`).join('');
@@ -291,10 +325,8 @@ document.addEventListener('keydown', e => {
 function navigate(page) {
   // Daily tracking and Reports were retired; old links land on the dashboard
   if (page === 'tracking' || page === 'reports') page = 'dashboard';
-  // Salary and Employees sections are admin-only
-  if (['salary', 'employees', 'spending', 'companies'].includes(page) && currentUser?.role !== 'admin') return;
-  if (currentUser?.role === 'accounts' && !ACCOUNTS_PAGES.includes(page)) return;
-  if (MONEY_PAGES.includes(page) && !moneyViews().some(v => v.page === page)) return;
+  // Only what this sign-in can open (see canOpen)
+  if (!canOpen(page)) return;
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
   document.querySelectorAll('.bottom-nav-item').forEach(n => n.classList.remove('active'));
@@ -995,7 +1027,12 @@ function refreshActivePage() {
   const page = document.querySelector('.page.active')?.id.replace('page-', '');
   if (!page || !PAGE_LOADERS[page] || !pageRefreshIsSafe()) return;
   _lastPageRefresh = Date.now();
-  PAGE_LOADERS[page]();
+  // What this sign-in may open is read again first: a page the admin has just switched off
+  // is left for the dashboard, not asked for again
+  refreshAccess().then(moved => {
+    const now = document.querySelector('.page.active')?.id.replace('page-', '');
+    if (!moved && now && PAGE_LOADERS[now] && canOpen(now)) PAGE_LOADERS[now]();
+  });
   if (typeof refreshNotifBadge === 'function' && document.getElementById('notifBellWrap')?.style.display === 'block') refreshNotifBadge();
 }
 document.addEventListener('visibilitychange', () => {
@@ -1441,6 +1478,9 @@ async function hardDeleteEmployee(id, name) {
 }
 
 // ─── DASHBOARD ───────────────────────────────────────────────────────────────
+// The dashboard only asks for what this sign-in can open: a page switched off for a role
+// (Admin page) leaves its figures and its card off that role's dashboard
+const dashGet = (pages, url) => (pages.some(canOpen) ? fetch(url) : Promise.resolve({ ok: false }));
 async function loadDashboard() {
   try {
   const year = new Date().getFullYear();
@@ -1453,14 +1493,14 @@ async function loadDashboard() {
   const [summaryRes, salaryRes, upcomingRes, expiringRes, allEmpRes, hotelRes, dealsRes, evtRevRes, calCurRes, calNextRes] = await Promise.all([
     fetch(`/api/summary?from=${year}-01-01&to=${year}-12-31`),
     currentUser.role === 'admin' ? payLoadYears().then(() => true, () => false) : false, // pay is admin-only; the same years the Salary page counts from
-    fetch(`/api/calendar-reminders/upcoming?days=30`),
+    dashGet(['calendar'], `/api/calendar-reminders/upcoming?days=30`),
     fetch(`/api/contracts/expiring?days=60`),
     fetch(`/api/employees/all`),
-    fetch(`/api/hotel-expenses`),
-    fetch(`/api/deals`),
-    fetch(`/api/deals/revenue-by-event`),
-    fetch(`/api/calendar?year=${year}&month=${month}`),
-    fetch(`/api/calendar?year=${month === 12 ? year + 1 : year}&month=${month === 12 ? 1 : month + 1}`),
+    dashGet(['hotels'], `/api/hotel-expenses`),
+    dashGet(['deals'], `/api/deals`),
+    dashGet(['deals', 'portfolio'], `/api/deals/revenue-by-event`),
+    dashGet(['calendar'], `/api/calendar?year=${year}&month=${month}`),
+    dashGet(['calendar'], `/api/calendar?year=${month === 12 ? year + 1 : year}&month=${month === 12 ? 1 : month + 1}`),
   ]);
 
   const summary       = summaryRes.ok   ? await summaryRes.json()   : [];
@@ -1656,7 +1696,7 @@ function dashMoneyShort(v) {
 }
 
 function dashCard(title, link, body, extra) {
-  const linkHtml = link ? `<button type="button" class="db-card-link" onclick="navigate('${link.page}')">${link.label}</button>` : '';
+  const linkHtml = link && canOpen(link.page) ? `<button type="button" class="db-card-link" onclick="navigate('${link.page}')">${link.label}</button>` : '';
   return `<section class="db-card ${extra || ''}">
     <header class="db-card-hd"><h3>${title}</h3>${linkHtml}</header>
     ${body}
@@ -1690,14 +1730,15 @@ function renderDashOverview(o) {
       <span class="db-kpi-sub ${tone || ''}">${sub}</span>
     </button>`;
 
-  const kpis = `<div class="db-kpis">
+  const dealsKpi = canOpen('deals');
+  const kpis = `<div class="db-kpis${dealsKpi ? '' : ' is-3'}">
     ${kpi('Active staff', o.totalHeadcount, `${o.payrollCount} payroll · ${o.seCount} self-employed`, 'employees')}
     ${kpi(`To pay for ${monthName}`, o.unpaidCount,
           [o.unpaidCount > 0 ? (payWeekStarted() ? `${o.unpaidCount === 1 ? '1 person' : o.unpaidCount + ' people'} still to pay` : 'Due at the end of the month') : 'Everyone is paid',
             o.payLeftOver > 0 ? `${o.payLeftOver} from earlier months` : ''].filter(Boolean).join(' · '),
           'salary', (o.unpaidCount > 0 && payWeekStarted()) || o.payLeftOver > 0 ? 'is-alert' : o.unpaidCount > 0 ? '' : 'is-good')}
     ${kpi(`Salary left in ${o.year}`, pounds(o.totalGBPRemaining), 'All currencies, in GBP', 'salary')}
-    ${kpi('Deals to collect', pounds(totals.out), `of ${pounds(totals.amount)} · ${pctCollected}% collected`, 'deals')}
+    ${dealsKpi ? kpi('Deals to collect', pounds(totals.out), `of ${pounds(totals.amount)} · ${pctCollected}% collected`, 'deals') : ''}
   </div>`;
 
   // ── Deals signed, by month (last 12 months)
@@ -1857,12 +1898,15 @@ function renderDashOverview(o) {
         <span class="db-tag ${days < 0 ? 'is-alert' : days <= 14 ? 'is-warn' : ''}">${probationLabel(days)}</span>
       </li>`).join('')}
     </ul>`) : '';
-  const lastRow = [soonCard, contractsCard, probationCard].filter(Boolean);
+  // A card belongs to a page: with that page switched off for this sign-in, the card is not drawn
+  const midRow = [teamCard, canOpen('deals') || canOpen('portfolio') ? eventsCard : '', canOpen('hotels') ? hotelsCard : ''].filter(Boolean);
+  const lastRow = [canOpen('calendar') ? soonCard : '', contractsCard, probationCard].filter(Boolean);
+  const cols = n => (n >= 3 ? 'db-grid-3' : n === 2 ? 'db-grid-2' : '');
 
   el.innerHTML = `${kpis}
-    <div class="db-grid db-grid-3">${chartCard}${collectCard}</div>
-    <div class="db-grid db-grid-3">${teamCard}${eventsCard}${hotelsCard}</div>
-    <div class="db-grid ${lastRow.length >= 3 ? 'db-grid-3' : lastRow.length === 2 ? 'db-grid-2' : ''}">${lastRow.join('')}</div>`;
+    ${canOpen('deals') ? `<div class="db-grid db-grid-3">${chartCard}${collectCard}</div>` : ''}
+    <div class="db-grid ${cols(midRow.length)}">${midRow.join('')}</div>
+    ${lastRow.length ? `<div class="db-grid ${cols(lastRow.length)}">${lastRow.join('')}</div>` : ''}`;
 }
 
 // Probation: an end date with no review recorded yet
@@ -2875,7 +2919,7 @@ async function loadEmpEvents(empId, boxId) {
   const box = document.getElementById(boxId);
   if (!box) return;
   try {
-    const res = await fetch('/api/event-kits');
+    const res = canOpen('eventkit') ? await fetch('/api/event-kits') : { ok: false };
     const kits = res.ok ? await res.json() : [];
     const roleOf = k => [k.producer_id === empId && 'Producer', k.delegates_id === empId && 'Delegates', k.sales_id === empId && 'Sales'].filter(Boolean);
     const mine = kits.filter(k => roleOf(k).length);
@@ -3372,28 +3416,164 @@ async function loadAdmins() {
     tbody.appendChild(tr);
   });
 
-  // What each kind of account can do (redrawn each time the list loads)
-  const oldExtra = document.getElementById('adminExtraSection');
-  if (oldExtra) oldExtra.remove();
-  const role = (cls, name, line, detail) => `
-    <div class="role-item">
-      <span class="badge ${cls}">${name}</span>
-      <div><strong>${line}</strong><span>${detail}</span></div>
-    </div>`;
-  const extraSection = document.createElement('div');
-  extraSection.id = 'adminExtraSection';
-  extraSection.innerHTML = `
-    <div class="card role-card">
-      <div class="card-header"><span class="card-title">What each role can do</span></div>
-      <div class="role-list">
-        ${role('badge-green', 'Admin', 'Everything', 'Salaries, staff records, spending, companies and who can sign in.')}
-        ${role('badge-blue', 'Manager', 'Day-to-day', 'Calendar, events, hotels, deals and expenses. No salaries or sign-ins.')}
-        ${role('badge-teal', 'Accounts', 'The money pages', 'Deals, portfolio, expenses, subscriptions and hotels. No staff records.')}
-      </div>
+  // What the manager and the accounts sign-in can open (redrawn each time the list loads)
+  _roleAccessCounts = { manager: managerCount, accounts: accountsCount };
+  let extraSection = document.getElementById('adminExtraSection');
+  if (!extraSection) {
+    extraSection = document.createElement('div');
+    extraSection.id = 'adminExtraSection';
+    const adminPage = document.getElementById('page-admins');
+    if (adminPage) adminPage.appendChild(extraSection);
+  }
+  loadRoleAccess();
+}
+
+// ─── WHAT EACH ROLE CAN OPEN ─────────────────────────────────────────────────
+// A switch per page for the Manager and the Accounts sign-ins. Each switch saves by itself.
+// Salaries, staff records, spending, companies and this page are never on offer.
+let _roleAccess = null;                               // { pages, roles: { manager: [...], accounts: [...] }, usual }
+let _roleAccessCounts = { manager: 0, accounts: 0 };  // how many sign-ins each role has
+let _roleAccessBusy = false;
+const _roleAccessHeld = { manager: {}, accounts: {} }; // the tabs that were on when Expenses was switched off
+const ROLE_ACCESS_ROLES = [
+  { key: 'manager', label: 'Manager', badge: 'badge-blue' },
+  { key: 'accounts', label: 'Accounts', badge: 'badge-teal' },
+];
+
+async function loadRoleAccess() {
+  const box = document.getElementById('adminExtraSection');
+  if (!box) return;
+  try {
+    const res = await fetch('/api/role-access');
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Could not load');
+    _roleAccess = await res.json();
+    renderRoleAccess();
+  } catch {
+    box.innerHTML = `
+      <div class="card role-card">
+        <div class="card-header"><span class="card-title">What each role can do</span></div>
+        <p class="ra-lead">This could not be loaded just now. <button type="button" class="pf-text-btn" onclick="loadRoleAccess()">Try again</button></p>
+      </div>`;
+  }
+}
+
+function renderRoleAccess() {
+  const box = document.getElementById('adminExtraSection');
+  if (!box || !_roleAccess) return;
+  const { pages, roles, usual } = _roleAccess;
+  const has = (role, key) => (roles[role] || []).includes(key);
+  const asUsual = ROLE_ACCESS_ROLES.every(r => (roles[r.key] || []).join() === (usual[r.key] || []).join());
+  const people = n => (n === 1 ? '1 sign-in' : n ? `${n} sign-ins` : 'No sign-ins yet');
+
+  const cell = (r, p) => {
+    const on = has(r.key, p.key);
+    const blocked = !!p.inside && !has(r.key, p.inside);
+    const parent = p.inside ? (pages.find(x => x.key === p.inside) || {}).label : '';
+    const note = p.key === 'portfolio' && r.key === 'accounts' && on ? '<span class="ra-cell-note">Can look, not change</span>' : '';
+    return `
+      <div class="ra-cell" data-label="${r.label}">
+        <button type="button" role="switch" class="ra-switch" aria-checked="${on}" ${blocked ? 'disabled' : ''}
+          data-role="${r.key}" data-page="${p.key}"
+          aria-label="${esc(r.label)} can open ${esc(p.label)}"
+          title="${blocked ? `Switch on ${esc(parent)} for ${esc(r.label)} first` : `${esc(r.label)}: ${on ? 'can open' : 'cannot open'} ${esc(p.label)}`}"
+          onclick="toggleRoleAccess('${r.key}','${p.key}')"><span></span></button>
+        ${note}
+      </div>`;
+  };
+  const row = p => `
+    <div class="ra-row${p.inside ? ' is-inside' : ''}" data-page="${p.key}">
+      <div class="ra-page"><strong>${esc(p.label)}</strong><span>${p.inside ? 'A tab inside ' + esc((pages.find(x => x.key === p.inside) || {}).label || '') + ' · ' : ''}${esc(p.about)}</span></div>
+      ${ROLE_ACCESS_ROLES.map(r => cell(r, p)).join('')}
     </div>`;
 
-  const adminPage = document.getElementById('page-admins');
-  if (adminPage) adminPage.appendChild(extraSection);
+  box.innerHTML = `
+    <div class="card role-card" id="roleAccessCard">
+      <div class="card-header">
+        <span class="card-title">What each role can do</span>
+        <span class="card-actions">${asUsual ? '' : '<button type="button" class="btn btn-ghost btn-sm" id="raReset" onclick="resetRoleAccess()">Reset to the usual settings</button>'}</span>
+      </div>
+      <p class="ra-lead">Switch a page on or off for each kind of sign-in. A change saves by itself and reaches people who are signed in within a few seconds. <strong>The admin can open everything, always.</strong></p>
+      <div class="ra-table${_roleAccessBusy ? ' is-saving' : ''}" id="raTable">
+        <div class="ra-row ra-head">
+          <div class="ra-page">Page</div>
+          ${ROLE_ACCESS_ROLES.map(r => `<div class="ra-cell"><span class="badge ${r.badge}">${r.label}</span><span class="ra-people">${people(_roleAccessCounts[r.key] || 0)}</span></div>`).join('')}
+        </div>
+        <div class="ra-row" data-page="dashboard">
+          <div class="ra-page"><strong>Dashboard</strong><span>The front page. It only shows figures from the pages that are switched on</span></div>
+          ${ROLE_ACCESS_ROLES.map(r => `<div class="ra-cell" data-label="${r.label}"><span class="ra-always">Always</span></div>`).join('')}
+        </div>
+        ${pages.map(row).join('')}
+      </div>
+      <p class="ra-locked">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+        <span><strong>Admin only, always:</strong> salaries, staff records, spending, companies and who can sign in. These cannot be switched on for anyone else.</span>
+      </p>
+    </div>`;
+}
+
+const raList = names => (names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0] || '');
+
+async function saveRoleAccess(change, doneMsg) {
+  if (_roleAccessBusy || !_roleAccess) return false;
+  const before = _roleAccess;
+  _roleAccessBusy = true;
+  // Shown straight away; put back if the save does not go through
+  _roleAccess = { ...before, roles: { ...before.roles, ...change } };
+  renderRoleAccess();
+  let ok = false;
+  try {
+    const res = await fetch('/api/role-access', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change) });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Could not save');
+    _roleAccess = await res.json();
+    ok = true;
+  } catch (e) {
+    _roleAccess = before;
+    showToast(`Not saved: ${e.message || 'please try again'}`, 'error');
+  }
+  _roleAccessBusy = false;
+  renderRoleAccess();
+  if (ok && doneMsg) showToast(doneMsg, 'success');
+  return ok;
+}
+
+async function toggleRoleAccess(role, key) {
+  if (_roleAccessBusy || !_roleAccess) return;
+  const { pages, roles } = _roleAccess;
+  const page = pages.find(p => p.key === key);
+  const who = (ROLE_ACCESS_ROLES.find(r => r.key === role) || {}).label;
+  if (!page || !who) return;
+  const set = new Set(roles[role] || []);
+  const turningOn = !set.has(key);
+  let also = [];
+  if (turningOn) {
+    if (page.inside && !set.has(page.inside)) return;
+    set.add(key);
+    // Its tabs come back as they were when it was switched off
+    also = (_roleAccessHeld[role][key] || []).filter(k => !set.has(k));
+    also.forEach(k => set.add(k));
+  } else {
+    set.delete(key);
+    also = pages.filter(p => p.inside === key && set.has(p.key)).map(p => p.key);
+    also.forEach(k => set.delete(k));
+  }
+  const alsoNames = also.map(k => (pages.find(p => p.key === k) || {}).label).filter(Boolean);
+  const tail = alsoNames.length ? ` (${raList(alsoNames)} ${turningOn ? (alsoNames.length > 1 ? 'come' : 'comes') + ' back with it' : (alsoNames.length > 1 ? 'go' : 'goes') + ' with it'})` : '';
+  const saved = await saveRoleAccess({ [role]: pages.filter(p => set.has(p.key)).map(p => p.key) },
+    `${who} can ${turningOn ? 'now' : 'no longer'} open ${page.label}${tail}`);
+  if (saved) {
+    if (turningOn) delete _roleAccessHeld[role][key];
+    else if (pages.some(p => p.inside === key)) _roleAccessHeld[role][key] = also;
+  }
+  // Back to the switch that was pressed, for the keyboard
+  document.querySelector(`.ra-switch[data-role="${role}"][data-page="${key}"]`)?.focus({ preventScroll: true });
+}
+
+async function resetRoleAccess() {
+  if (_roleAccessBusy || !_roleAccess) return;
+  if (!await showConfirm('Put the Manager and Accounts sign-ins back to the usual pages?')) return;
+  const { usual } = _roleAccess;
+  const saved = await saveRoleAccess({ manager: usual.manager, accounts: usual.accounts }, 'Back to the usual settings');
+  if (saved) { _roleAccessHeld.manager = {}; _roleAccessHeld.accounts = {}; }
 }
 
 function openAdminModal() { openModal('adminModal'); }
@@ -15563,11 +15743,11 @@ function qsItems() {
     job('Add a subscription', 'recurring software', 'subscriptions', () => openSubModal());
     job('Add a VAT return', 'vat hmrc quarter tax submission receipt', 'vat', () => vatChoose());
     // People: admins and managers open the person; anyone else in the office can book their time off
-    const canOpen = ['admin', 'manager'].includes(role);
-    (employees || []).forEach(e => items.push({
+    const opensPerson = ['admin', 'manager'].includes(role);
+    if (opensPerson || qsPageShown('calendar')) (employees || []).forEach(e => items.push({
       kind: 'People', label: e.name, sub: [e.job_title, e.department].filter(Boolean).join(' · '), person: true,
-      hint: canOpen ? 'Open' : 'Book time off',
-      run: () => (canOpen ? openEmployeeProfile(e.id) : (navigate('calendar'), openTimeOff({ employeeId: e.id }))),
+      hint: opensPerson ? 'Open' : 'Book time off',
+      run: () => (opensPerson ? openEmployeeProfile(e.id) : (navigate('calendar'), openTimeOff({ employeeId: e.id }))),
     }));
   }
   const dark = document.documentElement.getAttribute('data-theme') === 'dark';
