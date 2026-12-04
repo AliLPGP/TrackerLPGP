@@ -91,10 +91,6 @@
         <span class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 22V12a9 9 0 0 1 18 0v10"/><path d="M3 22h18"/><path d="M9 22v-4h6v4"/></svg></span>
         <span class="nav-label">Hotels</span>
       </div>
-      <div class="nav-item" data-page="reports">
-        <span class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg></span>
-        <span class="nav-label">Reports</span>
-      </div>
       <div class="nav-section-label admin-manager-only hidden">Business</div>
       <div class="nav-item admin-manager-only hidden" data-page="deals">
         <span class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></span>
@@ -321,31 +317,6 @@
               <tbody id="empTable"></tbody>
             </table>
           </div>
-        </div>
-      </div>
-
-      <!-- ══ REPORTS ══ -->
-      <div class="page" id="page-reports">
-                <div class="filter-bar" style="flex-wrap:wrap;gap:10px;align-items:flex-end">
-          <div class="form-group" style="min-width:160px">
-            <label>Report type</label>
-            <select id="repType">
-              <option value="payroll">Payroll summary</option>
-              <option value="deductions">Deductions detail</option>
-            </select>
-          </div>
-          <div class="form-group"><label>From</label><input type="date" id="repFrom"></div>
-          <div class="form-group"><label>To</label><input type="date" id="repTo"></div>
-          <div class="form-group" style="min-width:160px">
-            <label>Person</label>
-            <select id="repEmp" data-search="person"><option value="">Everyone</option></select>
-          </div>
-          <div style="display:flex;gap:8px;margin-top:auto">
-            <button class="btn btn-primary" onclick="loadReport()">Generate</button>
-          </div>
-        </div>
-        <div id="reportContent">
-          <div class="empty-state"><div class="empty-title">No report yet</div><div class="empty-hint">Choose the dates above, then press Generate.</div></div>
         </div>
       </div>
 

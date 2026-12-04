@@ -127,8 +127,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   const m = thisMonth();
-  document.getElementById('repFrom').value = m.from;
-  document.getElementById('repTo').value = m.to;
   document.getElementById('trackMonth').value = m.from.slice(0, 7);
 
   document.querySelectorAll('.nav-item').forEach(el => {
@@ -158,7 +156,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Deep-link / PWA shortcut support: /?page=salary opens that page directly
   try {
     const startPage = new URLSearchParams(window.location.search).get('page');
-    const validPages = ['dashboard','salary','employees','reports','calendar','admins','hotels','expenses','subscriptions','portfolio','deals','eventkit','spending','companies'];
+    const validPages = ['dashboard','salary','employees','calendar','admins','hotels','expenses','subscriptions','portfolio','deals','eventkit','spending','companies'];
     if (startPage && validPages.includes(startPage)) {
       navigate(startPage);
       // tidy the URL so a manual refresh doesn't re-trigger
@@ -254,7 +252,8 @@ function initSidebarCollapse() {
 const ACCOUNTS_PAGES = ['dashboard', 'calendar', 'deals', 'portfolio', 'expenses', 'subscriptions', 'hotels'];
 
 function navigate(page) {
-  if (page === 'tracking') page = 'dashboard'; // daily tracking was retired; old links land on the dashboard
+  // Daily tracking and Reports were retired; old links land on the dashboard
+  if (page === 'tracking' || page === 'reports') page = 'dashboard';
   // Salary and Employees sections are admin-only
   if (['salary', 'employees', 'spending', 'companies'].includes(page) && currentUser?.role !== 'admin') return;
   if (currentUser?.role === 'accounts' && !ACCOUNTS_PAGES.includes(page)) return;
@@ -267,12 +266,11 @@ function navigate(page) {
   if (page !== 'employee' && _profileMode === 'page') { _profileEmpId = null; const pb = document.getElementById('empPageBody'); if (pb) pb.innerHTML = ''; }
   document.querySelector(`.nav-item[data-page="${navPage}"]`)?.classList.add('active');
   document.querySelector(`.bottom-nav-item[data-page="${navPage}"]`)?.classList.add('active');
-  const titles = { dashboard:'Dashboard', salary:'Salary', employees:'Employees', reports:'Reports', calendar:'Calendar', admins:'Admin', hotels:'Hotels', expenses:'Expenses', subscriptions:'Subscriptions', portfolio:'Portfolio', deals:'Deals', eventkit:'Event kit', employee:'Employee', spending:'Spending', companies:'Companies', mydeals:'My deals', profile:'My profile', payslips:'Payslips', directory:'Team' };
+  const titles = { dashboard:'Dashboard', salary:'Salary', employees:'Employees', calendar:'Calendar', admins:'Admin', hotels:'Hotels', expenses:'Expenses', subscriptions:'Subscriptions', portfolio:'Portfolio', deals:'Deals', eventkit:'Event kit', employee:'Employee', spending:'Spending', companies:'Companies', mydeals:'My deals', profile:'My profile', payslips:'Payslips', directory:'Team' };
   // One plain line under the page name saying what the page is for (the dashboard keeps its own look)
   const subs = {
     salary: 'Who to pay this month, and what has been paid',
     employees: 'Everyone who works here, and their details',
-    reports: 'Pay and deductions for any dates, ready to download',
     calendar: 'Days off, bank holidays and reminders',
     admins: 'Who can sign in, and what they can do',
     hotels: 'What each event costs, and what has been paid',
@@ -661,7 +659,7 @@ async function loadEmployees() {
   const res = await fetch('/api/employees');
   const raw = await res.json();
   employees = Array.isArray(raw) ? raw : [];
-  ['trackEmp', 'repEmp', 'calEmpFilter'].forEach(id => {
+  ['trackEmp', 'calEmpFilter'].forEach(id => {
     const sel = document.getElementById(id);
     const prev = sel.value;
     if (id === 'trackEmp') sel.innerHTML = '<option value="">Choose a person</option>';
@@ -2958,189 +2956,6 @@ async function deletePayment(id) {
   if (!await showConfirm('Delete this payment record?')) return;
   await fetch(`/api/payments/${id}`, { method: 'DELETE' });
   loadEmployeeRecords();
-}
-
-// ─── REPORTS ─────────────────────────────────────────────────────────────────
-function _repTile(label, value, sub, color) {
-  return '<div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px 22px;display:flex;flex-direction:column;gap:8px">' +
-    '<div style="font:600 10px/1 var(--font-mono);color:var(--muted)">' + label + '</div>' +
-    '<div style="font:700 30px/1 var(--font-mono);color:' + color + ';letter-spacing:-1px">' + value + '</div>' +
-    '<div style="font:500 11px/1 var(--font-mono);color:var(--muted)">' + sub + '</div>' +
-  '</div>';
-}
-
-async function loadReport() {
-  const from    = document.getElementById('repFrom').value;
-  const to      = document.getElementById('repTo').value;
-  const empId   = document.getElementById('repEmp').value;
-  const container = document.getElementById('reportContent');
-
-  if (!from || !to) return showToast('Please select a date range', 'info');
-
-  container.innerHTML = '<div class="empty-state"><div class="empty-title">Building the report…</div></div>';
-
-  try {
-    const params = new URLSearchParams({ from, to });
-    const year   = new Date(from).getFullYear();
-
-    const [summaryRes, salaryRes] = await Promise.all([
-      fetch('/api/summary?' + params),
-      fetch('/api/salary-overview?year=' + year)
-    ]);
-
-    if (!summaryRes.ok) throw new Error('Server error ' + summaryRes.status);
-    const summary = await summaryRes.json();
-    if (!Array.isArray(summary)) throw new Error(summary.error || 'Unexpected response');
-
-    const salaryData = salaryRes.ok ? await salaryRes.json() : [];
-    const filtered   = empId ? summary.filter(e => e.employee_id === parseInt(empId)) : summary;
-
-    if (!filtered.length) {
-      container.innerHTML = '<div class="empty-state"><div class="empty-title">Nothing in those dates</div><div class="empty-hint">Try a wider range, or a different person.</div></div>';
-      return;
-    }
-
-    // ── Period stats ──────────────────────────────────────────────────────────
-    const fromDate   = new Date(from);
-    const toDate     = new Date(to);
-    const periodDays = Math.ceil((toDate - fromDate) / 86400000) + 1;
-    const dateLabel  = fromDate.toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})
-                     + ' – ' + toDate.toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'});
-
-    const filteredIds = new Set(filtered.map(e => e.employee_id));
-    const relSalary   = salaryData.filter(e => !empId || filteredIds.has(e.employee_id));
-
-    // Total payroll paid in period (use payment_month/payment_year to bucket)
-    const fromYM = year * 100 + fromDate.getMonth() + 1;
-    const toYM   = new Date(to).getFullYear() * 100 + new Date(to).getMonth() + 1;
-    let totalPayrollPaid = 0;
-    relSalary.forEach(e => {
-      (e.payments || []).forEach(p => {
-        const ym = (parseInt(p.payment_year) || 0) * 100 + (parseInt(p.payment_month) || 0);
-        if (ym >= fromYM && ym <= toYM) totalPayrollPaid += parseFloat(p.amount || 0);
-      });
-    });
-
-    const totalDeduct  = filtered.reduce((a, b) => a + (parseFloat(b.total_deduction) || 0), 0);
-    const timeDeduct   = filtered.reduce((a, b) => a + (parseFloat(b.total_time_deduction) || 0), 0);
-    const dayDeduct    = filtered.reduce((a, b) => a + (parseFloat(b.excess_day_deduction) || 0), 0);
-    const deductPct    = totalPayrollPaid > 0 ? ((totalDeduct / totalPayrollPaid) * 100).toFixed(1) : '0.0';
-    const activeCount  = filtered.length;
-
-    // ── Monthly trend data ────────────────────────────────────────────────────
-    const MONTHS_SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-    const curMonth     = new Date().getMonth();
-    const monthlyTotals = new Array(12).fill(0);
-    relSalary.forEach(e => {
-      (e.payments || []).forEach(p => {
-        const m = parseInt(p.payment_month) - 1;
-        const y = parseInt(p.payment_year);
-        if (!isNaN(m) && y === year && m >= 0 && m < 12) monthlyTotals[m] += parseFloat(p.amount || 0);
-      });
-    });
-
-    const chartLabels = MONTHS_SHORT.slice(0, curMonth + 1);
-    const chartVals   = monthlyTotals.slice(0, curMonth + 1);
-    const maxVal      = Math.max(...chartVals, 1);
-
-    // ── Build HTML ────────────────────────────────────────────────────────────
-    let html = '';
-
-    // Stat tiles
-    html += '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:20px">';
-    html += _repTile('Period', periodDays + ' days', dateLabel, 'var(--text)');
-    html += _repTile('Total Payroll', '£' + Math.round(totalPayrollPaid).toLocaleString('en-GB'), 'paid this period', 'var(--positive)');
-    html += _repTile('Total Deductions', '£' + Math.round(totalDeduct).toLocaleString('en-GB'), deductPct + '% of gross', 'var(--negative)');
-    html += _repTile('Active Records', String(activeCount), 'across ' + activeCount + ' staff', 'var(--primary)');
-    html += '</div>';
-
-    // Chart + breakdown row
-    html += '<div style="display:grid;grid-template-columns:3fr 2fr;gap:16px;margin-bottom:20px">';
-
-    // Payroll trend chart
-    html += '<div class="card">';
-    html += '<div class="card-header"><span class="card-title">Payroll trend</span>' +
-            '<span style="font:500 11px/1 var(--font-mono);color:var(--muted)">' + year + ' · monthly</span></div>';
-    html += '<div style="display:flex;align-items:flex-end;gap:6px;height:150px;padding:4px 4px 0">';
-    chartLabels.forEach(function(m, i) {
-      var val  = chartVals[i];
-      var barH = val > 0 ? Math.max(10, Math.round((val / maxVal) * 110)) : 4;
-      var lbl  = val > 0 ? (val >= 1000 ? '£' + (val/1000).toFixed(1) + 'k' : '£' + Math.round(val)) : '';
-      var isNow = (i === curMonth);
-      var barBg = isNow ? 'var(--primary)' : 'var(--surface-3)';
-      html += '<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0">';
-      html += '<div style="font:600 9px/1 var(--font-mono);color:' + (isNow ? 'var(--primary)' : 'var(--muted)') + ';text-align:center;white-space:nowrap">' + lbl + '</div>';
-      html += '<div style="background:' + barBg + ';border-radius:3px 3px 0 0;width:100%;height:' + barH + 'px"></div>';
-      html += '<div style="font:500 9px/1 var(--font-mono);color:' + (isNow ? 'var(--text)' : 'var(--muted)') + '">' + m + '</div>';
-      html += '</div>';
-    });
-    html += '</div></div>';
-
-    // Deductions breakdown
-    html += '<div class="card">';
-    html += '<div class="card-header"><span class="card-title">Deductions breakdown</span></div>';
-    var deductBase = timeDeduct + dayDeduct || 1;
-    var cats = [
-      { label: 'Time deductions', val: timeDeduct, color: 'var(--primary)' },
-      { label: 'Day-off overage', val: dayDeduct, color: 'var(--negative)' }
-    ];
-    cats.forEach(function(c) {
-      var pct = Math.round((c.val / deductBase) * 100);
-      html += '<div style="margin-bottom:16px">';
-      html += '<div style="display:flex;justify-content:space-between;font:500 11px/1 var(--font-mono);color:var(--muted);margin-bottom:7px">';
-      html += '<span>' + c.label + '</span><span>£' + c.val.toFixed(0) + ' &middot; ' + pct + '%</span></div>';
-      html += '<div style="height:6px;background:var(--border);border-radius:3px">';
-      html += '<div style="height:100%;width:' + pct + '%;background:' + c.color + ';border-radius:3px"></div>';
-      html += '</div></div>';
-    });
-    html += '</div>';
-    html += '</div>'; // end 2-col row
-
-    // Payroll ledger table
-    html += '<div class="card">';
-    html += '<div class="card-header"><span class="card-title">Payroll so far this year</span>' +
-            '<span style="font:500 11px/1 var(--font-mono);color:var(--muted)">' + year + '</span></div>';
-    html += '<div class="table-wrap"><table><thead><tr>';
-    html += '<th>Employee</th><th>Type</th>';
-    chartLabels.forEach(function(m) { html += '<th style="text-align:right">' + m + '</th>'; });
-    html += '<th style="text-align:right;color:var(--primary)">Total so far</th>';
-    html += '</tr></thead><tbody>';
-
-    relSalary.forEach(function(emp) {
-      var initials = (emp.name || '').split(' ').map(function(w){ return w[0]||''; }).join('').slice(0,2).toUpperCase();
-      var typeLabel = emp.employment_type === 'self_employed' ? 'SE' : 'PR';
-      var typeCls   = emp.employment_type === 'self_employed' ? 'badge-yellow' : 'badge-blue';
-      var empMonthly = new Array(12).fill(0);
-      (emp.payments || []).forEach(function(p) {
-        var m = parseInt(p.payment_month) - 1;
-        var y = parseInt(p.payment_year);
-        if (!isNaN(m) && y === year && m >= 0 && m < 12) empMonthly[m] += parseFloat(p.amount || 0);
-      });
-      var ytd = empMonthly.slice(0, curMonth + 1).reduce(function(a,b){ return a+b; }, 0);
-
-      html += '<tr>';
-      html += '<td><div style="display:flex;align-items:center;gap:10px">';
-      html += '<div style="width:30px;height:30px;border-radius:50%;background:var(--primary);display:flex;align-items:center;justify-content:center;font:700 10px/1 var(--font-mono);color:#000;flex-shrink:0">' + initials + '</div>';
-      html += '<div><div style="font-weight:700;font-size:0.84rem">' + esc(emp.name || '') + '</div>';
-      html += '<div style="font-size:0.71rem;color:var(--muted)">' + esc(emp.job_title || '') + '</div></div></div></td>';
-      html += '<td><span class="badge ' + typeCls + '">' + typeLabel + '</span></td>';
-      chartLabels.forEach(function(m, i) {
-        var v = empMonthly[i];
-        html += '<td style="text-align:right;font:500 12px/1 var(--font-mono);color:' + (v > 0 ? 'var(--text)' : 'var(--dim)') + '">' +
-                (v > 0 ? '£' + v.toLocaleString('en-GB',{maximumFractionDigits:0}) : '&mdash;') + '</td>';
-      });
-      html += '<td style="text-align:right;font:700 13px/1 var(--font-mono);color:var(--primary)">' +
-              (ytd > 0 ? '£' + ytd.toLocaleString('en-GB') : '&mdash;') + '</td>';
-      html += '</tr>';
-    });
-
-    html += '</tbody></table></div></div>';
-
-    container.innerHTML = html;
-
-  } catch (e) {
-    container.innerHTML = '<div class="alert alert-error">Failed to generate report: ' + esc(e.message) + '</div>';
-  }
 }
 
 // ─── ADMINS ──────────────────────────────────────────────────────────────────
@@ -15144,7 +14959,7 @@ const QS_ICON = {
 // Other words people use for a page or a job
 const QS_WORDS = {
   dashboard: 'home overview', calendar: 'holiday leave days off time off bank holidays reminders', salary: 'pay payroll wages payslips',
-  employees: 'staff people team', reports: 'download export csv deductions', hotels: 'events rooms', deals: 'sponsorship sales invoices',
+  employees: 'staff people team', hotels: 'events rooms', deals: 'sponsorship sales invoices',
   portfolio: 'events programme teams', expenses: 'costs receipts invoices', subscriptions: 'recurring software', spending: 'costs year budget',
   companies: 'filing deadlines companies house hmrc', admins: 'users sign in logins passwords', eventkit: 'packing kit', mydeals: 'sales',
   profile: 'my details', payslips: 'pay', directory: 'team people',
