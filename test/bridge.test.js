@@ -61,7 +61,20 @@ async function q(sql, params = []) {
   if (/^\s*INSERT INTO app_settings/i.test(sql)) { DB.settings[params[0]] = params[1]; return { rows: [] }; }
   // --- confirmed dates: the listed events that came from the calendar, and the date one of them takes ---
   if (/FROM portfolio_events WHERE programme_key IS NOT NULL/i.test(sql)) {
-    return { rows: DB.events.filter((e) => e.programme_key).map(({ id, name, event_date, date_tbc, programme_key }) => ({ id, name, event_date, date_tbc, programme_key })) };
+    return { rows: DB.events.filter((e) => e.programme_key).map(({ id, name, notes, event_date, date_tbc, programme_key }) => ({ id, name, notes, event_date, date_tbc, programme_key })) };
+  }
+  // --- hotel rows are filed by a typed event name and a year ---
+  if (/^\s*UPDATE hotel_expenses SET event_name = \? WHERE event_year = \? AND lower\(btrim\(event_name\)\) = lower\(btrim\(\?\)\)/i.test(sql)) {
+    const [name, year, old] = params;
+    const hit = (DB.hotels || []).filter((h) => h.event_year === year && String(h.event_name).trim().toLowerCase() === String(old).trim().toLowerCase());
+    hit.forEach((h) => { h.event_name = name; });
+    return { rows: hit.map((h) => ({ id: h.id })) };
+  }
+  if (/^\s*UPDATE portfolio_events SET name = \?, notes = \? WHERE id = \? AND programme_key = \?/i.test(sql)) {
+    const row = DB.events.find((e) => e.id === params[2] && e.programme_key === params[3]);
+    if (!row) return { rows: [] };
+    row.name = params[0]; row.notes = params[1];
+    return { rows: [{ id: row.id }] };
   }
   if (/^\s*UPDATE portfolio_events SET event_date = \?, date_tbc = \? WHERE id = \? AND programme_key = \?/i.test(sql)) {
     const row = DB.events.find((e) => e.id === params[2] && e.programme_key === params[3]);
@@ -524,6 +537,89 @@ const server = app.listen(0, async () => {
     await fetch(`${pbase}/dates-seen`, { method: 'POST' });
   }
 
+  console.log('\nA name the calendar has changed reaches the list by itself');
+  {
+    const programme = require('../programme-2027');
+    const marks = () => JSON.parse(DB.settings.programme_2027_confirmed || '{}');
+    const canon = (key) => programme.EVENTS.find((e) => e.key === key);
+    const miami = canon('ops-miami'), chicago = canon('cfo-pm-chicago'), sf = canon('cfo-pm-san-francisco');
+    check('the calendar says what each renamed event was called', programme.EVENTS.filter((e) => e.was).length === 5 && miami.was.length === 1 && miami.was[0] !== miami.name);
+    // In the list from before: one under the calendar's earlier name, one under a name somebody typed,
+    // one already called what the calendar now says
+    DB.events.push({ id: 61, name: miami.was[0], event_date: miami.date, location: 'Miami, USA', notes: 'Keep this note', producer: miami.producer, date_tbc: '', programme_year: 2027, programme_key: '2027:ops-miami', deal_count: 3 });
+    DB.events.push({ id: 62, name: 'Chicago CFO day', event_date: '2027-10-01', location: '', notes: '', producer: chicago.producer, date_tbc: '', programme_year: 2027, programme_key: '2027:cfo-pm-chicago', deal_count: 0 });
+    DB.events.push({ id: 63, name: sf.name, event_date: sf.date, location: '', notes: '', producer: sf.producer, date_tbc: '', programme_year: 2027, programme_key: '2027:cfo-pm-san-francisco', deal_count: 0 });
+    const ev = (id) => DB.events.find((e) => e.id === id);
+    const row12 = ev(12);
+    row12.name = 'Our own name for New York';   // not an event the calendar renamed
+
+    const made = await applyConfirmedDates(q);
+    const of = (key) => made.filter((m) => m.key === key);
+    check('an event under the earlier name takes the new one', ev(61).name === miami.name && of('ops-miami').length === 1 && of('ops-miami')[0].was === miami.was[0] && of('ops-miami')[0].name === miami.name, JSON.stringify(made));
+    check('...its notes, date and deals are left as they were', ev(61).notes === 'Keep this note' && ev(61).event_date === miami.date && ev(61).deal_count === 3);
+    check('a name somebody typed gives way too, and is kept in the notes', ev(62).name === chicago.name && ev(62).notes === 'Previously "Chicago CFO day"', JSON.stringify(ev(62)));
+    check('...and its date change is reported under the new name', of('cfo-pm-chicago').some((m) => m.was === 'Chicago CFO day') && of('cfo-pm-chicago').some((m) => m.to && m.to.date === chicago.date && m.name === chicago.name) && ev(62).event_date === chicago.date, JSON.stringify(of('cfo-pm-chicago')));
+    check('an event already called that is not touched or reported', ev(63).name === sf.name && ev(63).notes === '' && of('cfo-pm-san-francisco').length === 0);
+    check('an event the calendar did not rename keeps the name it was given', row12.name === 'Our own name for New York' && of('ops-new-york').length === 0);
+    check('the names given are remembered', marks().named['ops-miami'] === miami.name && marks().named['cfo-pm-chicago'] === chicago.name && marks().named['cfo-pm-san-francisco'] === sf.name && !('dt-london' in marks().named), JSON.stringify(marks().named));
+
+    const told = (await (await fetch(pbase)).json()).date_updates;
+    const tChicago = told.filter((u) => u.key === 'cfo-pm-chicago');
+    check('the Portfolio page is told once per event, the name and the date together', told.filter((u) => u.key === 'ops-miami').length === 1 && tChicago.length === 1 && tChicago[0].was === 'Chicago CFO day' && tChicago[0].to.date === chicago.date && tChicago[0].name === chicago.name, JSON.stringify(told));
+
+    check('running it again changes nothing', (await applyConfirmedDates(q)).length === 0 && ev(61).name === miami.name);
+    ev(61).name = 'Miami, as we call it';
+    check('a name typed afterwards stands', (await applyConfirmedDates(q)).length === 0 && ev(61).name === 'Miami, as we call it');
+    await fetch(`${pbase}/dates-seen`, { method: 'POST' });
+    check('...also once the note has been read', (await applyConfirmedDates(q)).length === 0 && ev(61).name === 'Miami, as we call it' && marks().named['ops-miami'] === miami.name);
+
+    for (const id of [61, 62, 63]) DB.events.splice(DB.events.findIndex((e) => e.id === id), 1);
+    row12.name = '3rd Annual Operating Partners New York';
+  }
+
+  console.log('\nHotel rows for a renamed event take the new name too');
+  {
+    const programme = require('../programme-2027');
+    const marks = () => JSON.parse(DB.settings.programme_2027_confirmed || '{}');
+    const canon = (key) => programme.EVENTS.find((e) => e.key === key);
+    const miami = canon('ops-miami'), london = canon('dt-london'), sf = canon('cfo-pm-san-francisco');
+    check('nothing was owed to the Hotels page while it had no such rows', (await applyConfirmedDates(q)).length === 0 && Object.keys(marks().hotels).length === 5, JSON.stringify(marks().hotels));
+    // Start again as the live site stands: names in the list already given, hotels never looked at
+    const forget = () => { const s = marks(); s.hotels = {}; s.updates = []; DB.settings.programme_2027_confirmed = JSON.stringify(s); };
+    forget();
+    DB.hotels = [
+      { id: 1, event_name: miami.was[0], event_year: 2027, hotel: 'Placeholder Grand' },            // this year's event under the earlier name
+      { id: 2, event_name: '  ' + miami.was[0].toUpperCase() + ' ', event_year: 2027, hotel: 'Specimen Palace' },   // the same, typed loosely
+      { id: 3, event_name: miami.was[0], event_year: 2026, hotel: 'Last Year Hotel' },              // last year's edition really was called that
+      { id: 4, event_name: miami.was[0], event_year: null, hotel: 'No Year Hotel' },                // no year: cannot be told apart
+      { id: 5, event_name: 'Miami partners trip', event_year: 2027, hotel: 'Own Name Hotel' },      // a name of somebody's own
+      { id: 6, event_name: london.name, event_year: 2027, hotel: 'Already Right Hotel' },           // already called what the calendar says
+    ];
+    const h = (id) => DB.hotels.find((x) => x.id === id);
+    const made = await applyConfirmedDates(q);
+    check('this year\'s hotel rows under the earlier name are renamed, however it was typed', h(1).event_name === miami.name && h(2).event_name === miami.name);
+    check('...and nothing else on the row moves', h(1).hotel === 'Placeholder Grand' && h(1).event_year === 2027);
+    check('last year\'s row, a row with no year and a row under its own name are left alone', h(3).event_name === miami.was[0] && h(4).event_name === miami.was[0] && h(5).event_name === 'Miami partners trip' && h(6).event_name === london.name);
+    check('it is reported once for the event, with how many rows', made.length === 1 && made[0].key === 'ops-miami' && made[0].hotels === 2 && made[0].name === miami.name && made[0].was === miami.was[0], JSON.stringify(made));
+    const told = (await (await fetch(pbase)).json()).date_updates;
+    check('the Portfolio page is told it was the Hotels page that changed', told.length === 1 && told[0].hotels === 2 && told[0].hotels_only === true && !told[0].to, JSON.stringify(told));
+    check('every renamed event is marked as done for hotels', Object.keys(marks().hotels).length === 5 && marks().hotels['ops-miami'] === miami.name);
+    check('running it again changes nothing', (await applyConfirmedDates(q)).length === 0);
+    h(1).event_name = miami.was[0];
+    check('a hotel name typed back afterwards stands', (await applyConfirmedDates(q)).length === 0 && h(1).event_name === miami.was[0]);
+    await fetch(`${pbase}/dates-seen`, { method: 'POST' });
+
+    // The list's event and its hotel rows renamed at the same start: told as one line
+    DB.events.push({ id: 71, name: sf.was[0], event_date: sf.date, location: '', notes: '', producer: sf.producer, date_tbc: '', programme_year: 2027, programme_key: '2027:cfo-pm-san-francisco', deal_count: 0 });
+    DB.hotels.push({ id: 7, event_name: sf.was[0], event_year: 2027, hotel: 'Example Bay Hotel' });
+    { const s = marks(); delete s.named['cfo-pm-san-francisco']; delete s.hotels['cfo-pm-san-francisco']; DB.settings.programme_2027_confirmed = JSON.stringify(s); }
+    const both = await applyConfirmedDates(q);
+    check('an event and its hotel row renamed together are one note', both.length === 1 && both[0].was === sf.was[0] && both[0].hotels === 1 && !both[0].hotels_only && DB.events.find((e) => e.id === 71).name === sf.name && h(7).event_name === sf.name, JSON.stringify(both));
+    await fetch(`${pbase}/dates-seen`, { method: 'POST' });
+    DB.events.splice(DB.events.findIndex((e) => e.id === 71), 1);
+    DB.hotels = [];
+  }
+
   console.log('\nProgramme dates as the driver returns them');
   {
     const programme = require('../programme-2027');
@@ -531,7 +627,7 @@ const server = app.listen(0, async () => {
     // still see the row as a 2027 row and suggest it.
     const asDates = programme.reconcile([
       { id: 90, name: 'OPS Miami', event_date: new Date('2027-02-01T00:00:00Z'), location: '', producer: '', date_tbc: '', programme_year: null, programme_key: null, deal_count: 2 },
-      { id: 91, name: '2nd Annual Operating Partners Miami', event_date: new Date('2027-02-25T00:00:00Z'), location: 'Miami, USA', producer: 'Gio & Karam', date_tbc: '', programme_year: 2027, programme_key: '2027:ops-miami', deal_count: 0 },
+      { id: 91, name: '3rd Annual Operating Partners Miami', event_date: new Date('2027-02-25T00:00:00Z'), location: 'Miami, USA', producer: 'Gio & Karam', date_tbc: '', programme_year: 2027, programme_key: '2027:ops-miami', deal_count: 0 },
     ]);
     const miami = asDates.find((i) => i.key === 'ops-miami');
     check('a Date-typed 2027 row is still a candidate', miami.status === 'linked' && miami.duplicate?.id === 90, JSON.stringify(miami.duplicate));
