@@ -392,13 +392,13 @@ async function loadSpendingPage() {
   const max = Math.max(1, ...rows.map(r => r.amount));
 
   const row = r => (r.id && r.id === _spendEditId) ? `
-    <div class="stf-row sp-row--edit">
+    <div class="sp-row sp-row--edit">
       <input class="form-control" id="spEditName" value="${esc(r.name)}" maxlength="120" aria-label="Cost name">
       <input class="form-control" id="spEditAmount" type="number" min="0" step="0.01" value="${r.amount}" aria-label="Amount a year (£)">
       <input class="form-control" id="spEditNotes" value="${esc(r.note || '')}" maxlength="300" placeholder="Note (optional)" aria-label="Note">
       <span class="sp-row-btns"><button class="btn btn-ghost btn-sm" onclick="spEdit(null)">Cancel</button><button class="btn btn-primary btn-sm" onclick="spSave(${r.id})">Save</button></span>
     </div>` : `
-    <div class="stf-row">
+    <div class="sp-row">
       <div class="sp-row-top">
         <span class="sp-name">${esc(r.name)}${r.auto ? '<span class="sp-auto">from the tracker</span>' : ''}${r.note ? `<small>${esc(r.note)}</small>` : ''}</span>
         <span class="sp-amt">${poundsWhole(r.amount)}</span>
