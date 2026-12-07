@@ -553,7 +553,7 @@
         <option value="">All events</option>
       </select>
       <span class="dl-grow"></span>
-      <button class="btn btn-ghost" onclick="openDealImport()">Import CSV</button>
+      <button class="btn btn-ghost" onclick="openDealSheet()">Update from spreadsheet</button>
       <button class="btn btn-primary deal-add-btn" onclick="openDealModal()">+ Add deal</button>
     </div>
     <div class="dl-row dl-row--period">
@@ -653,7 +653,7 @@
       <tbody id="dealsTableBody"></tbody>
       <tfoot id="dealsTfoot"></tfoot>
     </table>
-    <div id="dealsEmpty" class="empty-state hidden"><div class="empty-title">No deals here yet</div><div class="empty-hint">Add a deal, or bring them in from a spreadsheet with Import CSV.</div><button class="btn btn-primary btn-sm" data-empty="add" onclick="openDealModal()">+ Add deal</button><button class="btn btn-ghost btn-sm" data-empty="clear" onclick="clearDealFilters()" hidden>Clear filters</button></div>
+    <div id="dealsEmpty" class="empty-state hidden"><div class="empty-title">No deals here yet</div><div class="empty-hint">Add a deal, or bring them in with Update from spreadsheet.</div><button class="btn btn-primary btn-sm" data-empty="add" onclick="openDealModal()">+ Add deal</button><button class="btn btn-ghost btn-sm" data-empty="clear" onclick="clearDealFilters()" hidden>Clear filters</button></div>
   </div>
   <p class="deal-hint">Click any cell to change it. Click a company name to open the whole deal.</p>
 
@@ -1979,36 +1979,32 @@
 </div>
 
 <!-- ══ MODAL: Deal CSV Import ══ -->
-<div class="modal-overlay" id="dealImportModal">
-  <div class="modal" style="max-width:560px">
+<!-- Deals: update from the office's deals spreadsheet -->
+<div class="modal-overlay" id="dealSheetModal">
+  <div class="modal ds-modal" role="dialog" aria-modal="true" aria-labelledby="dsTitle">
     <div class="modal-header">
-      <h2>Import deals from CSV</h2>
-      <button class="modal-close" onclick="closeModal('dealImportModal')">✕</button>
+      <h2 id="dsTitle">Update from spreadsheet</h2>
+      <button class="modal-close" onclick="closeDealSheet()" aria-label="Close">✕</button>
     </div>
-    <p style="font-size:0.85rem;color:var(--muted);margin:0 0 12px">
-      Upload a CSV file. Required column: <strong>Company</strong> or <strong>Title</strong>. Optional columns:
-      <em>Title, Stage, Amount, Currency, Paid inc VAT, Tax VAT, Invoice Number, Invoice Date, Paid Date, Bank, Sent, Signed, Initials, Notes</em>.
-      First row must be headers.
-    </p>
-    <div class="form-group">
-      <label>Which fiscal year are you importing for?</label>
-      <select id="dealImportYear" style="width:100%">
-        <option value="">— Select year —</option>
-        <option value="2024">2024</option>
-        <option value="2025">2025</option>
-        <option value="2026" selected>2026</option>
-        <option value="2027">2027</option>
-        <option value="2028">2028</option>
-      </select>
+    <div class="ds-body">
+      <div class="ds-pick" id="dsPick">
+        <div class="form-group ds-year">
+          <label for="dsYear">Year the sheet is for</label>
+          <select id="dsYear" onchange="dsSetYear(this.value)"></select>
+        </div>
+        <div class="vat-drop ds-drop" id="dsDrop" ondragover="dsDrag(event,true)" ondragleave="dsDrag(event,false)" ondrop="dsDropFile(event)">
+          <span class="vat-drop-ico" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/></svg></span>
+          <div><h3>Drop the deals spreadsheet here</h3><p></p></div>
+          <button type="button" class="btn btn-ghost" onclick="document.getElementById('dsFile').click()">Choose file</button>
+          <input type="file" id="dsFile" accept=".xlsx,.xls,.csv" hidden onchange="dsPickFile(this)">
+        </div>
+      </div>
+      <div class="ds-result" id="dsResult" aria-live="polite"></div>
     </div>
-    <div class="form-group">
-      <label>CSV File</label>
-      <input type="file" id="dealImportFile" accept=".csv" onchange="previewDealImport(this)">
-    </div>
-    <div id="dealImportPreview" style="font-size:0.82rem;margin-top:8px"></div>
-    <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:20px">
-      <button class="btn btn-ghost" onclick="closeModal('dealImportModal')">Cancel</button>
-      <button class="btn btn-primary" id="dealImportBtn" onclick="runDealImport()" disabled>Import</button>
+    <div class="modal-footer">
+      <span class="ds-foot-note" id="dsFootNote"></span>
+      <button class="btn btn-ghost" id="dsCancel" onclick="closeDealSheet()">Cancel</button>
+      <button class="btn btn-primary" id="dsApply" onclick="dsApply()" disabled>Apply changes</button>
     </div>
   </div>
 </div>

@@ -10090,3 +10090,64 @@ body.is-staff .topbar-date { display: none; }
   .ob-banner-text b { font-size: 15px; }
   .ob-banner-text span { font-size: 13.5px; }
 }
+
+/* ══════════════════════════════════════════════════════════════════════
+   DEALS: UPDATE FROM SPREADSHEET
+   The office's deals sheet set beside the Deals list: what would be added,
+   what would change, and the rows a person needs to check, before saving.
+══════════════════════════════════════════════════════════════════════ */
+:root .ds-modal { width: 780px; max-width: 100%; }
+.ds-body { display: grid; gap: 16px; padding-bottom: 10px; }
+.ds-pick { display: grid; gap: 14px; }
+:root .modal .ds-year { margin: 0; max-width: 240px; }
+.ds-result { display: grid; gap: 16px; }
+.ds-result:empty { display: none; }
+.ds-sum { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ds-chip { display: inline-flex; align-items: baseline; gap: 6px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 3px; background: var(--surface-2); font: 500 13px/1.2 var(--font-sans); color: var(--text-2); }
+.ds-chip b { font: 700 14px/1 var(--font-sans); font-feature-settings: "tnum"; color: var(--text); }
+.ds-chip--check { border-color: var(--accent); background: var(--accent-soft); }
+.ds-chip--check b { color: var(--accent); }
+.ds-chip--quiet { color: var(--muted); }
+.ds-tab { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; font: 500 12.5px/1 var(--font-sans); color: var(--muted); }
+:root .modal .ds-tab select { min-height: 34px; padding-top: 6px; padding-bottom: 6px; }
+.ds-sec { display: grid; gap: 8px; }
+.ds-sec h3 { margin: 4px 0 0; font: 600 14.5px/1.3 var(--font-sans); color: var(--text); }
+.ds-hint { margin: 0 0 2px; font: 400 13px/1.45 var(--font-sans); color: var(--muted); }
+.ds-item { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); transition: opacity .12s ease; }
+.ds-item--check { grid-template-columns: minmax(0, 1fr); border-left: 2px solid var(--accent); }
+.ds-item.is-off { opacity: .55; }
+.ds-inc { padding-top: 1px; cursor: pointer; }
+.ds-inc input, .ds-tick input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.ds-main { display: grid; gap: 6px; min-width: 0; }
+.ds-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.ds-top b { font: 600 14px/1.35 var(--font-sans); color: var(--text); }
+.ds-meta { font: 400 12.5px/1.35 var(--font-sans); color: var(--muted); }
+.ds-quiet { margin: 0; font: 400 13px/1.45 var(--font-sans); color: var(--muted); }
+.ds-changes { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.ds-changes li { display: grid; grid-template-columns: 160px minmax(0, max-content) auto minmax(0, 1fr); align-items: baseline; gap: 8px; font: 400 13px/1.4 var(--font-sans); color: var(--text); }
+.ds-k { color: var(--muted); }
+.ds-from { color: var(--muted); overflow-wrap: anywhere; }
+.ds-arrow { color: var(--dim); }
+.ds-changes b { font-weight: 600; overflow-wrap: anywhere; }
+.ds-warn { padding: 8px 12px; border-left: 2px solid var(--warning); background: var(--surface-2); border-radius: 0 3px 3px 0; }
+.ds-warn p { margin: 0; font: 400 13px/1.45 var(--font-sans); color: var(--text-2); }
+.ds-warn--err { border-left-color: var(--danger); }
+.ds-tick { display: flex; align-items: flex-start; gap: 8px; margin-top: 8px; font: 500 13px/1.35 var(--font-sans); color: var(--text); cursor: pointer; }
+.ds-tick input { margin-top: 1px; flex-shrink: 0; }
+.ds-choose { display: grid; gap: 6px; font: 500 12.5px/1.35 var(--font-sans); color: var(--text-2); }
+:root .modal .ds-choose select { width: 100%; }
+.ds-same summary { cursor: pointer; font: 500 13px/1.4 var(--font-sans); color: var(--muted); }
+.ds-same p { margin: 6px 0 0; font: 400 12.5px/1.5 var(--font-sans); color: var(--muted); }
+.ds-done h3 { margin: 0 0 6px; font: 600 16px/1.35 var(--font-sans); color: var(--text); }
+.ds-done p { margin: 0 0 6px; font: 400 13.5px/1.5 var(--font-sans); color: var(--text-2); }
+.ds-done .ds-err { color: var(--danger); }
+.ds-foot-note { margin-right: auto; font: 400 12.5px/1.3 var(--font-sans); color: var(--muted); }
+.ds-busy { animation: vatPulse 1.1s ease-in-out infinite; }
+@media (max-width: 600px) {
+  .ds-changes li { grid-template-columns: minmax(0, max-content) auto minmax(0, 1fr); }
+  .ds-changes .ds-k { grid-column: 1 / -1; }
+  .ds-tab { margin-left: 0; }
+  :root .modal .ds-year { max-width: none; }
+  .ds-foot-note { flex-basis: 100%; }
+}
+@media (prefers-reduced-motion: reduce) { .ds-busy { animation: none; } .ds-item { transition: none; } }
