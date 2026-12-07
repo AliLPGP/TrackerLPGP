@@ -28,11 +28,11 @@ const overview = [
   row(employees[4], {}),
 ];
 const deals = [
-  { id: 1, company: 'Northwind Capital', amount: 40000, currency: 'GBP', paid_inc_vat: 0, tax_vat: 0, fiscal_year: 2027, invoice_date: '2026-10-26', events: [{ event_name: 'Ops Summit Miami' }] },
+  { id: 1, company: 'Northwind Capital', amount: 40000, currency: 'GBP', paid_inc_vat: 0, tax_vat: 8000, fiscal_year: 2027, invoice_date: '2026-10-26', events: [{ event_name: 'Ops Summit Miami' }] },
   { id: 2, company: 'Harbour Bank', amount: 12000, currency: 'GBP', paid_inc_vat: 14400, tax_vat: 2400, fiscal_year: 2027, invoice_date: '2026-09-02', events: [{ event_name: 'Ops Summit Miami' }] },
 ];
 const events = [
-  { id: 1, name: 'Ops Summit Miami', event_date: '2027-05-06', location: 'Miami', date_tbc: '', programme_year: 2027, revenue_target: 60000, total_pipeline: 52000, total_won: 14400, deal_count: 2 },
+  { id: 1, name: 'Ops Summit Miami', event_date: '2027-05-06', location: 'Miami', date_tbc: '', programme_year: 2027, revenue_target: 60000, total_pipeline: 52000, total_won: 14400, total_vat: 10400, deal_count: 2 },
   { id: 2, name: 'Private Debt Forum Berlin', event_date: '2027-03-18', location: 'Berlin', date_tbc: '', programme_year: 2027, revenue_target: null, total_pipeline: 0, total_won: 0, deal_count: 0 },
 ];
 let warnings = [
@@ -93,9 +93,10 @@ const has = (text, ...bits) => bits.forEach(b => assert.ok(text.includes(b), `ex
   assert.ok(!a.includes('Farah'), 'someone paid for November is not listed');
 
   // Deals, a company and an event by name
-  has((await chat('who still owes us on deals'))[0], 'Still to collect: £40,000 across 1 deal', 'Northwind Capital: £40,000');
+  // What is still owed includes VAT, even on a deal nothing has been paid on yet
+  has((await chat('who still owes us on deals'))[0], 'Still to collect, including VAT: £48,000 across 1 deal', 'Northwind Capital: £48,000');
   has((await chat('how much has harbour bank paid'))[0], 'Harbour Bank: 1 deal worth £12,000', 'nothing owed');
-  has((await chat('how is the miami event doing'))[0], 'Ops Summit Miami: 6 May 2027, Miami', 'Target £60,000: 87% there, £8,000 to go');
+  has((await chat('how is the miami event doing'))[0], 'Ops Summit Miami: 6 May 2027, Miami', '£14,400 paid and £48,000 owed including VAT', 'Target £60,000: 87% there, £8,000 to go');
   has((await chat('when is the next event'))[0], 'Private Debt Forum Berlin on 18 Mar 2027');
 
   // Staff, by department and by salary

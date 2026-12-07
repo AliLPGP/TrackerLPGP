@@ -9922,10 +9922,7 @@ body.stf-sheet-open { overflow: hidden; }
 .stf-steps li.is-done > span { background: var(--text); border-color: var(--text); color: var(--surface); }
 .stf-steps li small { margin-left: auto; font: 400 13px/1.3 var(--font-sans); color: var(--muted); }
 .stf-steps li:not(.is-done) small { color: var(--accent); font-weight: 600; }
-.stf-downloads { display: grid; gap: 8px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
-.stf-downloads .btn { justify-content: flex-start; gap: 10px; }
-.stf-downloads .btn svg { flex: none; width: 16px; height: 16px; }
-@media (min-width: 769px) { .stf-downloads { display: flex; flex-wrap: wrap; } .stf-check .stf-card-actions .btn { flex: 0 0 auto; } }
+@media (min-width: 769px) { .stf-check .stf-card-actions .btn { flex: 0 0 auto; } }
 .stf-card.my-warnings { border-left: 3px solid var(--warning); }
 .stf-card.my-warnings .stf-lead { margin-bottom: 4px; }
 .stf-card.my-warnings .my-warning-top { font-size: 14px; }
@@ -10083,4 +10080,13 @@ body.is-staff .topbar-date { display: none; }
   .ob-card :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) { font-size: 16px; }
   .ob-card .btn { min-height: 46px; font-size: 15px; }
   .ob-top-actions .btn { min-height: 40px; font-size: 13.5px; }
+}
+
+/* "Please complete your profile" on a phone: the words get the width, the button sits underneath */
+@media (max-width: 768px) {
+  .ob-banner { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 4px 12px; padding: 14px; }
+  .ob-banner > .btn { grid-column: 1 / -1; grid-row: 2; width: 100%; min-height: 44px; margin-top: 10px; justify-content: center; font-size: 15px; }
+  .ob-banner-x { grid-column: 3; grid-row: 1; min-width: 40px; min-height: 40px; margin: -8px -8px 0 0; }
+  .ob-banner-text b { font-size: 15px; }
+  .ob-banner-text span { font-size: 13.5px; }
 }

@@ -417,6 +417,17 @@ const server = app.listen(0, async () => {
   const pbase = `http://127.0.0.1:${server.address().port}/api/programme/2027`;
   let prog = await (await fetch(pbase)).json();
   check('all 25 confirmed events listed', prog.items.length === 25, String(prog.items.length));
+  {
+    // The 2027 Events Schedule of December 2026
+    const at = (key) => prog.items.find((i) => i.key === key) || {};
+    check('the December schedule dates are in',
+      at('pd-new-york').date === '2027-04-14' && at('pd-chicago').date === '2027-10-14' &&
+      at('sports-london').date === '2027-10-07' && at('sports-new-york').date === '2027-11-09',
+      JSON.stringify(['pd-new-york', 'pd-chicago', 'sports-london', 'sports-new-york'].map((k) => at(k).date)));
+    check('...and its names', at('pd-chicago').name === '11th Annual Private Debt Chicago' &&
+      at('pd-berlin').name === '11th Annual Private Debt Europe - Berlin' &&
+      /Women in Private Debt$/.test(at('pd-london').name) && at('ofs-luxembourg').name === '5th Annual Operational Fund Summit Luxembourg');
+  }
   const opsNy = prog.items.find((i) => i.key === 'ops-new-york');
   const pdNy  = prog.items.find((i) => i.key === 'pd-new-york');
   const sports = prog.items.find((i) => i.key === 'sports-new-york');
@@ -438,12 +449,12 @@ const server = app.listen(0, async () => {
   check('rename links the programme key', renamed.programme_key === '2027:ops-new-york');
   check('rename carries producer and date', renamed.producer === 'Tara & Maryam' && renamed.event_date === '2027-05-19');
   check('create inserts a linked row', DB.events.some((e) => e.programme_key === '2027:pd-berlin' && e.producer === 'Arj & Leena'));
-  // The list says "April TBC"; the row knows it is 15 April. The row wins.
+  // The row says 15 April; the confirmed schedule says 14 April. The confirmed day wins.
   const keepDay = await (await fetch(`${pbase}/apply`, { method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ decisions: [{ key: 'pd-new-york', action: 'rename', row_id: 13 }] }) })).json();
   const pdNyRow = DB.events.find((e) => e.id === 13);
-  check('rename keeps a real day the list only calls TBC', keepDay.results[0].outcome === 'renamed' && pdNyRow.event_date === '2027-04-15' && pdNyRow.date_tbc === '', JSON.stringify(pdNyRow));
-  check('...and still takes the confirmed name and team', pdNyRow.name === '13th Annual Private Debt New York' && pdNyRow.producer === 'Arj & Leena');
+  check('rename gives the row the confirmed day', keepDay.results[0].outcome === 'renamed' && pdNyRow.event_date === '2027-04-14' && pdNyRow.date_tbc === '', JSON.stringify(pdNyRow));
+  check('...and the confirmed name and team', pdNyRow.name === '13th Annual Private Debt New York, in partnership with Women in Private Debt' && pdNyRow.producer === 'Arj & Leena');
   check('skip changes no event', applied.results.find((r) => r.key === 'sports-new-york').outcome === 'skipped' && !DB.events.some((e) => e.programme_key === '2027:sports-new-york'));
 
   const again = await (await fetch(`${pbase}/apply`, { method: 'POST', headers: { 'content-type': 'application/json' },
@@ -500,7 +511,7 @@ const server = app.listen(0, async () => {
   {
     const row12 = DB.events.find((e) => e.id === 12);
     const marks = () => JSON.parse(DB.settings.programme_2027_confirmed || '{}');
-    check('an event added through the panel has its confirmed date marked', marks().applied['ops-new-york'] === '2027-05-19|' && marks().applied['pd-berlin'] === '2027-03-18|' && marks().applied['pd-new-york'] === '2027-04-15|', JSON.stringify(marks().applied));
+    check('an event added through the panel has its confirmed date marked', marks().applied['ops-new-york'] === '2027-05-19|' && marks().applied['pd-berlin'] === '2027-03-18|' && marks().applied['pd-new-york'] === '2027-04-14|', JSON.stringify(marks().applied));
     // A date somebody changes in the list afterwards stays as they set it
     row12.event_date = '2027-06-02';
     check('a date edited in the list afterwards is left alone', (await applyConfirmedDates(q)).length === 0 && row12.event_date === '2027-06-02');
@@ -513,7 +524,7 @@ const server = app.listen(0, async () => {
     check('an event on an old date takes its confirmed date', made.length === 1 && made[0].key === 'ops-new-york' && made[0].id === 12 && made[0].from.date === '2027-05-12' && made[0].to.date === '2027-05-19' && row12.event_date === '2027-05-19' && row12.date_tbc === '', JSON.stringify(made));
     check('...its name is not touched', row12.name === '3rd Annual Operating Partners New York' && made[0].name === row12.name);
     check('an event already on its confirmed date is not changed or reported', JSON.stringify(DB.events.find((e) => e.id === 13)) === pdNyBefore);
-    check('every listed calendar event is marked, the ones not in the list are not', marks().applied['pd-new-york'] === '2027-04-15|' && marks().applied['pd-berlin'] === '2027-03-18|' && !('dt-europe' in marks().applied), JSON.stringify(marks().applied));
+    check('every listed calendar event is marked, the ones not in the list are not', marks().applied['pd-new-york'] === '2027-04-14|' && marks().applied['pd-berlin'] === '2027-03-18|' && !('dt-europe' in marks().applied), JSON.stringify(marks().applied));
     check('running it again changes nothing', (await applyConfirmedDates(q)).length === 0 && row12.event_date === '2027-05-19');
     row12.event_date = '2027-06-02';
     check('...and a later edit in the list stands', (await applyConfirmedDates(q)).length === 0 && row12.event_date === '2027-06-02');
@@ -543,7 +554,7 @@ const server = app.listen(0, async () => {
     const marks = () => JSON.parse(DB.settings.programme_2027_confirmed || '{}');
     const canon = (key) => programme.EVENTS.find((e) => e.key === key);
     const miami = canon('ops-miami'), chicago = canon('cfo-pm-chicago'), sf = canon('cfo-pm-san-francisco');
-    check('the calendar says what each renamed event was called', programme.EVENTS.filter((e) => e.was).length === 5 && miami.was.length === 1 && miami.was[0] !== miami.name);
+    check('the calendar says what each renamed event was called', programme.EVENTS.filter((e) => e.was).length === 10 && miami.was.length === 1 && miami.was[0] !== miami.name);
     // In the list from before: one under the calendar's earlier name, one under a name somebody typed,
     // one already called what the calendar now says
     DB.events.push({ id: 61, name: miami.was[0], event_date: miami.date, location: 'Miami, USA', notes: 'Keep this note', producer: miami.producer, date_tbc: '', programme_year: 2027, programme_key: '2027:ops-miami', deal_count: 3 });
@@ -583,7 +594,7 @@ const server = app.listen(0, async () => {
     const marks = () => JSON.parse(DB.settings.programme_2027_confirmed || '{}');
     const canon = (key) => programme.EVENTS.find((e) => e.key === key);
     const miami = canon('ops-miami'), london = canon('dt-london'), sf = canon('cfo-pm-san-francisco');
-    check('nothing was owed to the Hotels page while it had no such rows', (await applyConfirmedDates(q)).length === 0 && Object.keys(marks().hotels).length === 5, JSON.stringify(marks().hotels));
+    check('nothing was owed to the Hotels page while it had no such rows', (await applyConfirmedDates(q)).length === 0 && Object.keys(marks().hotels).length === 10, JSON.stringify(marks().hotels));
     // Start again as the live site stands: names in the list already given, hotels never looked at
     const forget = () => { const s = marks(); s.hotels = {}; s.updates = []; DB.settings.programme_2027_confirmed = JSON.stringify(s); };
     forget();
@@ -603,7 +614,7 @@ const server = app.listen(0, async () => {
     check('it is reported once for the event, with how many rows', made.length === 1 && made[0].key === 'ops-miami' && made[0].hotels === 2 && made[0].name === miami.name && made[0].was === miami.was[0], JSON.stringify(made));
     const told = (await (await fetch(pbase)).json()).date_updates;
     check('the Portfolio page is told it was the Hotels page that changed', told.length === 1 && told[0].hotels === 2 && told[0].hotels_only === true && !told[0].to, JSON.stringify(told));
-    check('every renamed event is marked as done for hotels', Object.keys(marks().hotels).length === 5 && marks().hotels['ops-miami'] === miami.name);
+    check('every renamed event is marked as done for hotels', Object.keys(marks().hotels).length === 10 && marks().hotels['ops-miami'] === miami.name);
     check('running it again changes nothing', (await applyConfirmedDates(q)).length === 0);
     h(1).event_name = miami.was[0];
     check('a hotel name typed back afterwards stands', (await applyConfirmedDates(q)).length === 0 && h(1).event_name === miami.was[0]);

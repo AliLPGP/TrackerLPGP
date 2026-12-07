@@ -124,7 +124,7 @@ Available tables and key columns:
 • day_off_requests — id, employee_id, request_date, status, reason
 • manual_adjustments — id, employee_id, record_date, adjustment_minutes
 • hotel_expenses — id, event_name, hotel, cost, av_amount, paid_amount, currency, status, event_year
-• deals (= deal_tracker) — id, company, paid_inc_vat, deal_amount, tax_vat, status, date_invoice_issued, date_paid, invoice_number
+• deals (= deal_tracker) — id, company, paid_inc_vat, deal_amount, tax_vat, status, date_invoice_issued, date_paid, invoice_number. What is still owed on a deal includes VAT: deal_amount + tax_vat − paid_inc_vat, never below zero
 • portfolio_events — id, name, event_date, location
 • deal_events — deal_id, event_id, allocated_amount, package_label
 • producer_teams — key (upper-cased group label), name (the producer group as written on events, e.g. "GIO & KARAM"; join with UPPER(TRIM(portfolio_events.producer)) = key), producer_id, co_producer_id, sales_id, delegates_id (each → employees.id, NULL if nobody or someone outside the company), producer, co_producer, sales, delegates (the person's name). The team that works a producer group's events. To find what an employee worked on, match their id in any of the *_id columns, then the group's events via portfolio_events.producer.
