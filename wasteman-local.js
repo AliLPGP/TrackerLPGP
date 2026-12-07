@@ -257,9 +257,10 @@ function understand(raw, world) {
 const gbpOf = (v, cur) => num(v) * (FX.salary[cur] || 1);
 const typeOf = r => (r.employment_type === 'self_employed' ? 'self-employed' : 'payroll');
 const activeRows = rows => rows.filter(r => r.active && !r.is_terminated);
+// What is still owed on a deal includes VAT: the deal plus its VAT, less what has been paid
 const dealMoney = d => {
-  const amount = num(d.amount), paid = num(d.paid_inc_vat), paidEx = Math.max(0, paid - (paid > 0 ? num(d.tax_vat) : 0));
-  return { amount, paid, out: Math.max(0, amount - paidEx), status: paid <= 0 ? 'unpaid' : paid >= amount ? 'paid' : 'part paid' };
+  const amount = num(d.amount), paid = num(d.paid_inc_vat), out = Math.max(0, amount + num(d.tax_vat) - paid);
+  return { amount, paid, out, status: paid <= 0 ? 'unpaid' : out > 0.5 ? 'part paid' : 'paid' };
 };
 const eventYear = e => e.programme_year || Number(iso(e.event_date).slice(0, 4)) || null;
 const eventWhen = e => (e.date_tbc === 'date' || !e.event_date ? 'date to be confirmed'
@@ -488,7 +489,7 @@ const ANSWER = {
         const mine = all.filter(x => norm(x.company) === c), cur = mine[0].currency || 'GBP';
         const sum = k => mine.reduce((a, x) => a + dealMoney(x)[k], 0);
         const where = [...new Set(mine.flatMap(x => (x.events || []).map(e => e.event_name)))];
-        return `${mine[0].company}: ${plural(mine.length, 'deal')} worth ${money(sum('amount'), cur)}. Paid ${money(sum('paid'), cur)}, ${sum('out') > 0.5 ? `${money(sum('out'), cur)} still owed` : 'nothing owed'}.${where.length ? ` For: ${listOf(where.slice(0, 4))}${where.length > 4 ? ` and ${where.length - 4} more` : ''}.` : ''}`;
+        return `${mine[0].company}: ${plural(mine.length, 'deal')} worth ${money(sum('amount'), cur)}. Paid ${money(sum('paid'), cur)}, ${sum('out') > 0.5 ? `${money(sum('out'), cur)} still owed including VAT` : 'nothing owed'}.${where.length ? ` For: ${listOf(where.slice(0, 4))}${where.length > 4 ? ` and ${where.length - 4} more` : ''}.` : ''}`;
       }).join('\n');
     }
     if (events.length && events.length <= 3) return events.map(eventLine).join('\n');
@@ -499,11 +500,11 @@ const ANSWER = {
     if (!scope.length) return `There are no deals${when} yet.`;
     if (/\b(owes?|owed|owing|outstanding|unpaid|collect|chase|chasing|still to)\b/.test(q.t)) {
       const owing = scope.map(x => ({ x, m: dealMoney(x) })).filter(o => o.m.out > 0.5).sort((a, b) => b.m.out - a.m.out);
-      return owing.length ? `Still to collect${when}: ${pounds(tot.out)} across ${plural(owing.length, 'deal')}.\n` + owing.slice(0, 8).map(o => `${o.x.company}: ${money(o.m.out, o.x.currency)}${o.m.status === 'part paid' ? ' (part paid)' : ''}`).join('\n') + (owing.length > 8 ? `\nand ${owing.length - 8} more in the Deal Tracker.` : '') + say.quip('dealsOwed', 0.5)
+      return owing.length ? `Still to collect${when}, including VAT: ${pounds(tot.out)} across ${plural(owing.length, 'deal')}.\n` + owing.slice(0, 8).map(o => `${o.x.company}: ${money(o.m.out, o.x.currency)}${o.m.status === 'part paid' ? ' (part paid)' : ''}`).join('\n') + (owing.length > 8 ? `\nand ${owing.length - 8} more in the Deal Tracker.` : '') + say.quip('dealsOwed', 0.5)
         : `Every deal${when} is paid.` + say.quip('dealsClear', 0.8);
     }
     if (/\b(biggest|largest|top|best)\b/.test(q.t)) return `The biggest deals${when}:\n` + [...scope].sort((a, b) => num(b.amount) - num(a.amount)).slice(0, 5).map((x, i) => `${i + 1}. ${x.company}: ${money(x.amount, x.currency)}`).join('\n');
-    return `${plural(scope.length, 'deal')}${when} worth ${pounds(tot.amount)}. Received so far: ${pounds(tot.paid)} including VAT. Still to collect: ${pounds(tot.out)}. That is ${count.paid} paid, ${count['part paid']} part paid and ${count.unpaid} not paid yet.`;
+    return `${plural(scope.length, 'deal')}${when} worth ${pounds(tot.amount)}. Received so far: ${pounds(tot.paid)} including VAT. Still to collect, also including VAT: ${pounds(tot.out)}. That is ${count.paid} paid, ${count['part paid']} part paid and ${count.unpaid} not paid yet.`;
   },
 
   async events(q, d) {
@@ -574,8 +575,9 @@ const ANSWER = {
 
 function eventLine(e) {
   const won = num(e.total_pipeline), paid = num(e.total_won), target = num(e.revenue_target), n = Number(e.deal_count) || 0;
+  const owed = Math.max(0, won + num(e.total_vat) - paid);
   let out = `${e.name}: ${eventWhen(e)}${e.location ? ', ' + e.location : ''}. `;
-  out += n ? `${plural(n, 'deal')} won worth ${pounds(won)}, ${pounds(paid)} paid and ${pounds(Math.max(0, won - paid))} owed.` : 'No deals won yet.';
+  out += n ? `${plural(n, 'deal')} won worth ${pounds(won)}, ${pounds(paid)} paid and ${owed > 0.5 ? `${pounds(owed)} owed including VAT` : 'nothing owed'}.` : 'No deals won yet.';
   if (target > 0) out += won >= target ? ` Target of ${pounds(target)} hit${won > target ? `, ${pounds(won - target)} over` : ''}.` : ` Target ${pounds(target)}: ${Math.round(won / target * 100)}% there, ${pounds(target - won)} to go.`;
   return out;
 }
@@ -586,7 +588,7 @@ async function outstandingEverywhere(q, d) {
     d.q(`SELECT status FROM hotel_expenses WHERE event_year = ?`, [q.year])]);
   const staff = activeRows(rows).reduce((a, r) => a + gbpOf(Math.max(0, num(r.net_remaining)), r.currency), 0);
   const owed = deals.reduce((a, x) => a + dealMoney(x).out, 0), open = hotels.filter(h => h.status !== 'paid').length;
-  return `Depends which pot you mean.\nStaff pay still to go out in ${q.year}: about ${pounds(staff)}.\nDeals still to collect: ${pounds(owed)}.\nHotels: ${open ? plural(open, 'event') + ' still to pay' : 'all settled'}.`;
+  return `Depends which pot you mean.\nStaff pay still to go out in ${q.year}: about ${pounds(staff)}.\nDeals still to collect, including VAT: ${pounds(owed)}.\nHotels: ${open ? plural(open, 'event') + ' still to pay' : 'all settled'}.`;
 }
 
 const HELP = `I answer from what the tracker holds. Try things like:

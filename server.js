@@ -3237,6 +3237,8 @@ async function portfolioEventsWithTotals() {
       -- A deal split over several events counts towards each in proportion to its share
       COALESCE(SUM(COALESCE(d.paid_inc_vat, 0) * ${DEAL_SHARE}),0) AS total_won,
       COALESCE(SUM(de.allocated_amount),0) AS total_pipeline,
+      -- The event's share of its deals' VAT: what is still owed includes it
+      COALESCE(SUM(COALESCE(d.tax_vat, 0) * ${DEAL_SHARE}),0) AS total_vat,
       COUNT(DISTINCT de.deal_id) AS deal_count,
       string_agg(DISTINCT NULLIF(COALESCE(NULLIF(d.company,''), d.title),''), ', ') AS companies
     FROM portfolio_events pe
@@ -3252,7 +3254,7 @@ app.get('/api/portfolio-events', requireAuth, async (req, res) => {
     // page still gets the events themselves (other pages list them), with the figures left out.
     const office = req.admin.role === 'manager' || req.admin.role === 'accounts';
     res.json(office && !hasPage(req, 'portfolio')
-      ? rows.map(({ total_won, total_pipeline, deal_count, companies, revenue_target, ...event }) => event)
+      ? rows.map(({ total_won, total_pipeline, total_vat, deal_count, companies, revenue_target, ...event }) => event)
       : rows);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -3264,6 +3266,8 @@ app.get('/api/portfolio-events/:id/deals', requireAuth, requirePage('portfolio',
         de.allocated_amount AS amount, de.package_label, d.currency, d.amount AS deal_amount,
         -- This event's share of what has been paid on the deal
         COALESCE(d.paid_inc_vat, 0) * ${DEAL_SHARE} AS paid_inc_vat,
+        -- and of its VAT, so what is owed on it can include VAT
+        COALESCE(d.tax_vat, 0) * ${DEAL_SHARE} AS tax_vat,
         (SELECT COUNT(*) FROM deal_events x WHERE x.deal_id = de.deal_id) AS event_count, d.stage
       FROM deal_events de
       JOIN deals d ON d.id=de.deal_id

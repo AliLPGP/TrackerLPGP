@@ -1778,18 +1778,20 @@ function applyEmpSummaryFilters() {
 // one question and links to the page that holds the detail.
 
 // What a deal has brought in, net of the VAT on what was paid.
+// A deal's money. What is left to pay is the invoice total (the deal plus its VAT)
+// less what has come in, which includes VAT.
 function dashDealMoney(d) {
   const amount = parseFloat(d.amount) || 0;
+  const vat    = parseFloat(d.tax_vat) || 0;
   const paid   = parseFloat(d.paid_inc_vat) || 0;
-  const vat    = paid > 0 ? (parseFloat(d.tax_vat) || 0) : 0;
-  const paidEx = Math.max(0, paid - vat);
-  return { amount, paid, paidEx, out: Math.max(0, amount - paidEx) };
+  const due    = amount + vat;
+  return { amount, vat, due, paid, out: Math.max(0, due - paid) };
 }
 
 function dashDealStatus(d) {
-  const { amount, paid } = dashDealMoney(d);
+  const { paid, out } = dashDealMoney(d);
   if (paid <= 0) return 'unpaid';
-  return paid >= amount ? 'paid' : 'partial';
+  return out > 0.5 ? 'partial' : 'paid';
 }
 
 // Round a chart maximum up to 1, 2, 2.5 or 5 × a power of ten.
@@ -1829,10 +1831,11 @@ function renderDashOverview(o) {
   // ── Headline figures
   const totals = deals.reduce((t, d) => {
     const m = dashDealMoney(d);
-    t.amount += m.amount; t.paid += m.paid; t.paidEx += m.paidEx; t.out += m.out;
+    t.due += m.due; t.paid += m.paid; t.out += m.out;
     return t;
-  }, { amount: 0, paid: 0, paidEx: 0, out: 0 });
-  const pctCollected = totals.amount > 0 ? Math.round(totals.paidEx / totals.amount * 100) : 0;
+  }, { due: 0, paid: 0, out: 0 });
+  // Everything here includes VAT: what has come in, what is still to come, and the share collected
+  const pctCollected = totals.due > 0 ? Math.round((totals.due - totals.out) / totals.due * 100) : 0;
   const pounds = v => '£' + Math.round(v).toLocaleString('en-GB');
 
   const kpi = (label, value, sub, page, tone) => `
@@ -1850,7 +1853,7 @@ function renderDashOverview(o) {
             o.payLeftOver > 0 ? `${o.payLeftOver} from earlier months` : ''].filter(Boolean).join(' · '),
           'salary', (o.unpaidCount > 0 && payWeekStarted()) || o.payLeftOver > 0 ? 'is-alert' : o.unpaidCount > 0 ? '' : 'is-good')}
     ${kpi(`Salary left in ${o.year}`, pounds(o.totalGBPRemaining), 'All currencies, in GBP', 'salary')}
-    ${dealsKpi ? kpi('Deals to collect', pounds(totals.out), `of ${pounds(totals.amount)} · ${pctCollected}% collected`, 'deals') : ''}
+    ${dealsKpi ? kpi('Deals to collect', pounds(totals.out), `of ${pounds(totals.due)} inc VAT · ${pctCollected}% collected`, 'deals') : ''}
   </div>`;
 
   // ── Deals signed, by month (last 12 months)
@@ -1942,7 +1945,7 @@ function renderDashOverview(o) {
   const collectCard = dashCard('Collections', { page: 'deals', label: 'Deals' }, deals.length ? `
     <div class="db-coll-figs">
       <div><span>Received</span><strong>£${fmtK(totals.paid)}</strong><small>inc VAT</small></div>
-      <div><span>Still to collect</span><strong class="db-coll-out">£${fmtK(totals.out)}</strong><small>ex VAT</small></div>
+      <div><span>Still to collect</span><strong class="db-coll-out">£${fmtK(totals.out)}</strong><small>inc VAT</small></div>
     </div>
     <div class="db-coll-bar" role="img" aria-label="${collectedPct}% collected"><span style="width:${collectedPct}%"></span></div>
     <div class="db-coll-counts"><b>${collectedPct}%</b> collected · ${counts.paid} paid · ${counts.partial} part paid · ${counts.unpaid} not paid</div>
@@ -2212,7 +2215,7 @@ async function openEmployeeProfile(empId, opts = {}) {
     </section>` : '';
   const secContract = isAdmin ? `<section class="ep-sec ep-sec--sign">
       <div class="ep-sec-head">
-        <div><h3>Contract</h3><p class="ep-sec-note">Their employment contract is made from your template and their details. They read and sign it in their portal; the signed copy is filed below and emailed to them.</p></div>
+        <div><h3>Contract</h3><p class="ep-sec-note">Their employment contract is made from your template and their details. They read and sign it in their portal; the signed copy is filed below, and they can download it from their portal at any time.</p></div>
       </div>
       <div id="epContract"><div class="ep-loading">Loading…</div></div>
     </section>` : '';
@@ -2477,15 +2480,17 @@ async function loadEmpContract(empId) {
     const missing = st.missing.length ? `<div class="ep-empty">Add their ${esc(st.missing.join(', '))} (Edit details) so their contract can be made.</div>` : '';
     const row = (title, sub, badge) => `<div class="ep-row${badge ? ' ep-contract-wait' : ''}"><span>${title}<small>${sub}</small></span>${badge || ''}</div>`;
     const actions = html => `<div class="ep-actions" style="padding:10px 0 0;border:none">${html}</div>`;
-    // Where it has got to: ready, signed, their copy emailed
+    // Where it has got to: ready, signed, and their copy with them (in their portal, or emailed when email is set up)
     const step = (label, sub, state) => `<li class="is-${state}"><span class="ep-step-dot">${state === 'done' ? '✓' : ''}</span><span class="ep-step-text"><b>${label}</b>${sub ? `<small>${sub}</small>` : ''}</span></li>`;
     const steps = (...items) => `<ol class="ep-steps">${items.join('')}</ol>`;
-    const told = cur && cur.invited_at ? `They were emailed the link ${day(cur.invited_at)}` : 'They have not been emailed about it';
+    const told = cur && cur.invited_at ? `They were emailed the link ${day(cur.invited_at)}` : st.email_on ? 'They have not been emailed about it' : 'They see it when they sign in';
+    const third = signed => st.email_on
+      ? (cur && cur.emailed_at ? step('Their copy emailed', `${day(cur.emailed_at)} to ${esc(cur.emailed_to || '')}`, 'done') : step('Their copy emailed', signed ? 'Not sent' : '', 'todo'))
+      : step('Their copy in their portal', signed ? 'Under My documents on their profile, to download' : '', signed ? 'done' : 'todo');
     const copyBtn = `<button class="btn btn-ghost btn-sm" onclick="epCopyInvite()">Copy a message to send them</button>`;
-    const inviteBtn = again => st.has_pin
+    const inviteBtn = again => st.has_pin && st.email_on
       ? `<button class="btn btn-sm${again ? ' btn-ghost' : ' btn-primary'}" onclick="epInviteContract(${empId})">${again ? 'Email a reminder' : 'Email them the link'}</button>` : '';
     const noPin = st.has_pin ? '' : '<div class="ep-note">They have no portal PIN yet, so they cannot sign in. Set one under Edit details.</div>';
-    const noMail = st.email_on ? '' : '<div class="ep-note">Email is not set up yet, so nothing is emailed for you. Copy the message and send it yourself. Their signed copy is always in their portal to download.</div>';
     let html;
     if (!cur) {
       html = missing || (st.onboarding_completed
@@ -2493,27 +2498,25 @@ async function loadEmpContract(empId) {
           actions(`<button class="btn btn-sm btn-primary" onclick="epSendTemplateContract(${empId})">Ask them to sign it</button>${preview}`)
         : row('Employment contract', 'Made from their record. They read and sign it the first time they sign in.', '<span class="ep-status ep-status--wait">Awaiting signature</span>') +
           `<div style="margin-top:6px">${terms}</div>` +
-          steps(step('Ready in their portal', 'They have not been emailed about it', 'done'), step('Signed', '', 'todo'), step('Their copy emailed', '', 'todo')) +
-          actions(`${inviteBtn(false)}${copyBtn}${preview}`) + noPin + noMail);
+          steps(step('Ready in their portal', told, 'done'), step('Signed', '', 'todo'), third(false)) +
+          actions(`${inviteBtn(false)}${copyBtn}${preview}`) + noPin);
       html += actions(upload('Upload a different contract (PDF)'));
     } else if (!cur.signed_at) {
       const auto = cur.source === 'template';
       html = row(`<a class="ep-doc-link" href="/api/contracts/${cur.id}/file" target="_blank" rel="noopener">${esc(cur.file_name)}</a>`,
           `${auto ? 'Made from their record' : 'Uploaded ' + day(cur.created_at)} · waiting for them to sign in their portal`, '<span class="ep-status ep-status--wait">Awaiting signature</span>') +
         (auto ? `<div style="margin-top:6px">${terms}</div>` : '') +
-        steps(step('Ready in their portal', told, 'done'), step('Signed', '', 'todo'), step('Their copy emailed', '', 'todo')) +
+        steps(step('Ready in their portal', told, 'done'), step('Signed', '', 'todo'), third(false)) +
         actions(`${inviteBtn(!!cur.invited_at)}${copyBtn}${upload(auto ? 'Upload a different contract (PDF)' : 'Replace with a new PDF')}${auto ? '' : `<button class="btn btn-ghost btn-sm ep-danger" onclick="epWithdrawContract(${empId},${cur.id})">Withdraw</button>`}`) +
-        noPin + noMail;
+        noPin;
     } else {
       const signedCopy = cur.signed_doc_id ? `/api/employee-documents/${cur.signed_doc_id}` : `/api/contracts/${cur.id}/file`;
       html = row(`<a class="ep-doc-link" href="${signedCopy}" target="_blank" rel="noopener">${esc(cur.file_name)}</a>`,
           `Signed by ${esc(cur.signed_name || '')} · the signed copy is also under Documents on file`, '<span class="ep-status ep-status--on">Signed</span>') +
-        steps(step('Ready in their portal', '', 'done'), step('Signed', day(cur.signed_at), 'done'),
-          cur.emailed_at ? step('Their copy emailed', `${day(cur.emailed_at)} to ${esc(cur.emailed_to || '')}`, 'done') : step('Their copy emailed', 'Not sent', 'todo')) +
+        steps(step('Ready in their portal', '', 'done'), step('Signed', day(cur.signed_at), 'done'), third(true)) +
         actions(`<a class="btn btn-ghost btn-sm" href="${signedCopy}" target="_blank" rel="noopener">Open the signed copy</a>` +
-          (cur.signed_doc_id ? `<button class="btn btn-sm${cur.emailed_at ? ' btn-ghost' : ' btn-primary'}" onclick="epEmailSigned(${empId},${cur.id})">${cur.emailed_at ? 'Email it to them again' : 'Email it to them'}</button>` : '') +
-          `${st.missing.length ? '' : `<button class="btn btn-ghost btn-sm" onclick="epSendTemplateContract(${empId})">Ask them to sign a new one</button>`}${upload('Send a different contract (PDF)')}`) +
-        (cur.emailed_at || st.email_on ? '' : '<div class="ep-note">Email is not set up yet, so their copy was not emailed. They can download it from My Profile in their portal.</div>');
+          (cur.signed_doc_id && st.email_on ? `<button class="btn btn-sm${cur.emailed_at ? ' btn-ghost' : ' btn-primary'}" onclick="epEmailSigned(${empId},${cur.id})">${cur.emailed_at ? 'Email it to them again' : 'Email it to them'}</button>` : '') +
+          `${st.missing.length ? '' : `<button class="btn btn-ghost btn-sm" onclick="epSendTemplateContract(${empId})">Ask them to sign a new one</button>`}${upload('Send a different contract (PDF)')}`);
     }
     box.innerHTML = html;
   } catch { box.innerHTML = '<div class="ep-empty">Could not load the contract.</div>'; }
@@ -2553,7 +2556,7 @@ async function epEmailSigned(empId, contractId) {
 
 // For someone who finished onboarding without one: puts the template contract in their checklist
 async function epSendTemplateContract(empId) {
-  if (!await showConfirm('Ask them to sign their employment contract? It appears in their profile checklist, made from their record, and they are emailed about it when email is set up.')) return;
+  if (!await showConfirm('Ask them to sign their employment contract? It appears in their profile checklist, made from their record.')) return;
   const res = await fetch(`/api/employees/${empId}/contracts/generate`, { method: 'POST' }).catch(() => null);
   const data = res ? await res.json().catch(() => ({})) : {};
   if (!res || !res.ok) { showToast(data.error || 'Could not send it', 'error'); return; }
@@ -2782,11 +2785,11 @@ async function openOnboardingFiles() {
     ${slot('nda')}
     <div class="obf-slot"><div class="obf-head"><div><h3>New starter form</h3><small>Payroll staff added from now on</small></div><span class="ep-status ep-status--on">Built in</span></div>
       <p class="obf-empty">New payroll staff answer HMRC's starter checklist questions and give their bank details in onboarding. A PDF for your accountant is saved under Documents on file.</p></div>
-    <div class="obf-slot"><div class="obf-head"><div><h3>Emails to staff</h3><small>Their signed contract and agreement, sent to them the moment they sign</small></div>
-        ${mail.configured ? '<span class="ep-status ep-status--on">On</span>' : '<span class="ep-status ep-status--wait">Not set up</span>'}</div>
+    <div class="obf-slot"><div class="obf-head"><div><h3>${mail.configured ? 'Emails to staff' : 'Signed copies'}</h3><small>${mail.configured ? 'Their signed contract and agreement, sent to them the moment they sign' : 'Where staff find what they have signed'}</small></div>
+        ${mail.configured ? '<span class="ep-status ep-status--on">On</span>' : '<span class="ep-status ep-status--on">In their portal</span>'}</div>
       <p class="obf-empty">${mail.configured
         ? `Sent from ${esc(mail.from || 'the site mailbox')}. ${mail.office ? `Notes for the office (someone signed, someone finished onboarding) go to ${esc(mail.office)}.` : 'No office address is set, so the office is not emailed when someone signs.'}`
-        : 'No mailbox is connected to the site yet, so nothing is emailed. Staff can still download their signed copies in their portal, and you can copy a ready-made message from their profile. To turn emails on, a mailbox to send from has to be added to the site settings.'}</p>
+        : 'Staff open and download their signed contract, agreement and starter form under My documents on their profile in the staff portal. Nothing is emailed.'}</p>
       ${mail.configured ? '<div class="obf-actions"><button class="btn btn-sm" onclick="sendTestEmail(this)">Send a test email</button></div>' : ''}
       <div class="obf-note" id="obfNote-email"></div></div>
     <div class="obf-foot">A new version applies to everyone who signs from now on. Copies people already signed stay on their files unchanged; to have someone sign the new version, open their profile and choose "Make them onboard again".</div>
@@ -7582,10 +7585,12 @@ function renderPortfolioGrid() {
   const num = (v) => parseFloat(v) || 0;
   const allocated   = filtered.reduce((a, e) => a + num(e.total_pipeline), 0);
   const paid        = filtered.reduce((a, e) => a + num(e.total_won), 0);
-  const outstanding = Math.max(0, allocated - paid);
+  // What is owed includes VAT, as what has been paid does: the deals plus their VAT, less payments
+  const due         = allocated + filtered.reduce((a, e) => a + num(e.total_vat), 0);
+  const outstanding = Math.max(0, due - paid);
   const deals       = filtered.reduce((a, e) => a + (parseInt(e.deal_count) || 0), 0);
-  const collectPct  = allocated > 0 ? Math.round(paid / allocated * 100) : 0;
-  const meterPct    = allocated > 0 ? Math.min(100, paid / allocated * 100) : 0;
+  const collectPct  = due > 0 ? Math.min(100, Math.round(paid / due * 100)) : 0;
+  const meterPct    = due > 0 ? Math.min(100, paid / due * 100) : 0;
 
   const heroHtml =
     `<section class="pf-panel pf-hero">
@@ -7596,7 +7601,7 @@ function renderPortfolioGrid() {
       </div>
       <div class="pf-meter" role="img" aria-label="${collectPct}% of deals won is paid"><div class="pf-meter-fill pf-anim" data-pct="${meterPct}"></div></div>
       <p class="pf-hero-note">${allocated > 0
-        ? `<b>${collectPct}%</b> collected · ${fmtGBP(outstanding)} outstanding across ${filtered.length} event${filtered.length === 1 ? '' : 's'}`
+        ? `<b>${collectPct}%</b> collected · ${fmtGBP(outstanding)} outstanding, inc VAT, across ${filtered.length} event${filtered.length === 1 ? '' : 's'}`
         : `No deals won yet across ${filtered.length} event${filtered.length === 1 ? '' : 's'}`}</p>
     </section>`;
 
@@ -7607,19 +7612,19 @@ function renderPortfolioGrid() {
       kpi('Events', filtered.length, `${deals} deal${deals === 1 ? '' : 's'} won`, 'neutral') +
       kpi('Deals won', fmtGBP(allocated), 'sponsor deals won for these events', 'accent') +
       kpi('Paid', fmtGBP(paid), 'invoiced and received', 'ok') +
-      kpi('Outstanding', fmtGBP(outstanding), outstanding > 0 ? 'won, not yet paid' : 'nothing owed', outstanding > 0 ? 'warn' : 'neutral') +
-      kpi('Collected', `${collectPct}%`, allocated > 0 ? 'of deals won is paid' : 'no deals won yet', 'neutral') +
+      kpi('Outstanding', fmtGBP(outstanding), outstanding > 0 ? 'won, not yet paid, inc VAT' : 'nothing owed', outstanding > 0 ? 'warn' : 'neutral') +
+      kpi('Collected', `${collectPct}%`, allocated > 0 ? 'of deals won is paid, with VAT' : 'no deals won yet', 'neutral') +
     `</div>`;
 
   // ── Revenue by portfolio ──
   const bySeries = new Map();
   filtered.forEach(e => {
     const id = portSeriesFor(e) || 'unassigned';
-    if (!bySeries.has(id)) bySeries.set(id, { id, allocated: 0, paid: 0, events: 0, deals: 0, list: [], target: 0, withTarget: 0, wonTargeted: 0 });
+    if (!bySeries.has(id)) bySeries.set(id, { id, allocated: 0, paid: 0, vat: 0, events: 0, deals: 0, list: [], target: 0, withTarget: 0, wonTargeted: 0 });
     const b = bySeries.get(id);
     // The series is measured against its events' targets, counting deals for those events only
     if (num(e.revenue_target) > 0) { b.target += num(e.revenue_target); b.withTarget += 1; b.wonTargeted += num(e.total_pipeline); }
-    b.allocated += num(e.total_pipeline); b.paid += num(e.total_won); b.events += 1; b.deals += parseInt(e.deal_count) || 0;
+    b.allocated += num(e.total_pipeline); b.paid += num(e.total_won); b.vat += num(e.total_vat); b.events += 1; b.deals += parseInt(e.deal_count) || 0;
     b.list.push(e);
   });
   const seriesRows = [
@@ -7636,7 +7641,7 @@ function renderPortfolioGrid() {
         <p class="pf-panel-aside">Amounts in GBP</p>
       </div>
       ${seriesRows.length ? `<div class="pf-st">
-        <div class="pf-st-row pf-st-head"><span>Series</span><span>Events</span><span>Deals won</span><span>Paid</span><span>Owed</span><span>Target</span></div>
+        <div class="pf-st-row pf-st-head"><span>Series</span><span>Events</span><span>Deals won</span><span>Paid</span><span>Owed inc VAT</span><span>Target</span></div>
         ${seriesRows.map(r => {
           // Its events, biggest first, each with the same figures; the row opens to show them
           const evs = [...r.list].sort((a, b) => num(b.total_pipeline) - num(a.total_pipeline) || String(a.name).localeCompare(String(b.name)));
@@ -7645,14 +7650,14 @@ function renderPortfolioGrid() {
             <button type="button" class="pf-st-row pf-st-toggle" onclick="pfToggleSeries(this)" aria-expanded="${open}">
               <span class="pf-st-name"><span class="pf-st-chev">${PF_ICON_CHEV}</span><span class="pf-chip" style="background:${r.color}"></span><span><b>${esc(r.short)}</b>${r.name && r.name !== r.short ? `<small>${esc(r.name)}</small>` : ''}</span></span>
               <span class="pf-st-num" data-l="Events">${r.events}<small>${r.deals} deal${r.deals === 1 ? '' : 's'}</small></span>
-              ${pfMoneyCells(r.allocated, r.paid, true)}
+              ${pfMoneyCells(r.allocated, r.paid, true, r.vat)}
               ${pfTargetCell(r.wonTargeted, r.target, { note: r.withTarget && r.withTarget < r.events ? `${r.withTarget} of ${r.events} events have a target` : '' })}
             </button>
             <div class="pf-st-sub">${evs.map(e => {
               const n = parseInt(e.deal_count) || 0;
               const cells = `<span class="pf-st-name">${n ? `<span class="pf-st-chev">${PF_ICON_CHEV}</span>` : '<span class="pf-st-chev-gap"></span>'}<span><b>${esc(e.name)}</b><small>${esc([fmtEventDate(e, { long: true }), e.location].filter(Boolean).join(' · '))}</small></span></span>
                 <span class="pf-st-num" data-l="Deals">${n}<small>deal${n === 1 ? '' : 's'}</small></span>
-                ${pfMoneyCells(num(e.total_pipeline), num(e.total_won), false)}
+                ${pfMoneyCells(num(e.total_pipeline), num(e.total_won), false, num(e.total_vat))}
                 ${pfTargetCell(num(e.total_pipeline), num(e.revenue_target), { eventId: e.id, name: e.name })}`;
               return n
                 ? `<div class="pf-st-evgroup" data-event="${e.id}"><button type="button" class="pf-st-row pf-st-ev pf-st-toggle" onclick="pfToggleEventDeals(this, ${e.id})" aria-expanded="false">${cells}</button><div class="pf-st-deals"></div></div>`
@@ -7708,7 +7713,8 @@ function renderPortfolioGrid() {
   };
   const groupTotal = evs => {
     const a = evs.reduce((t, e) => t + num(e.total_pipeline), 0), pd = evs.reduce((t, e) => t + num(e.total_won), 0);
-    return `<span class="pf-group-total"><small>Deals won</small> ${fmtGBP(a)} <small>· Paid</small> ${fmtGBP(pd)} <small>· Owed</small> ${fmtGBP(Math.max(0, a - pd))}</span>`;
+    const v = evs.reduce((t, e) => t + num(e.total_vat), 0);
+    return `<span class="pf-group-total"><small>Deals won</small> ${fmtGBP(a)} <small>· Paid</small> ${fmtGBP(pd)} <small>· Owed</small> ${fmtGBP(Math.max(0, a + v - pd))}</span>`;
   };
   const count = n => `${n} event${n === 1 ? '' : 's'}`;
   const teamGroups = () => producers.map(p => {
@@ -8199,10 +8205,12 @@ async function pfToggleEventDeals(btn, eventId) {
     box.innerHTML = (deals.length ? deals.map(d => {
       const sym = symMap[d.currency] || '£';
       const amt = parseFloat(d.amount) || 0;
-      // Paid is this event's share of the deal's payments (split in proportion, like the deal)
-      const paid = Math.min(amt, parseFloat(d.paid_inc_vat) || 0);
+      // Paid is this event's share of the deal's payments (split in proportion, like the deal),
+      // and includes VAT, so what is owed is this share of the deal plus its VAT, less that
+      const due = amt + (parseFloat(d.tax_vat) || 0);
+      const paid = Math.min(due, parseFloat(d.paid_inc_vat) || 0);
       const split = (parseInt(d.event_count) || 1) > 1;
-      const owed = Math.max(0, amt - paid);
+      const owed = Math.max(0, due - paid);
       const money = v => sym + Math.round(v).toLocaleString('en-GB');
       return `<div class="pf-st-row pf-st-deal">
         <span class="pf-st-name"><span><b>${esc(d.company || 'Untitled deal')}</b>${d.package_label || split ? `<small>${esc([d.package_label, split ? `this event's share of a ${money(parseFloat(d.deal_amount) || 0)} deal over ${d.event_count} events` : ''].filter(Boolean).join(' · '))}</small>` : ''}</span></span>
@@ -8210,16 +8218,17 @@ async function pfToggleEventDeals(btn, eventId) {
         <span class="pf-st-num" data-l="Deal">${money(amt)}</span>
         <span class="pf-st-num ${paid > 0 ? 'pf-st-paid' : 'pf-st-zero'}" data-l="Paid">${money(paid)}</span>
         <span class="pf-st-num${owed > 0 ? ' pf-st-owed' : ''}" data-l="Owed">${owed > 0 ? money(owed) : '—'}</span>
-        <span class="pf-st-prog pf-st-status" data-l="Status"><span class="db-tag ${paid >= amt && amt > 0 ? 'is-ok' : paid > 0 ? 'is-warn' : ''}">${paid >= amt && amt > 0 ? 'Paid' : paid > 0 ? 'Part paid' : 'Awaiting payment'}</span></span>
+        <span class="pf-st-prog pf-st-status" data-l="Status"><span class="db-tag ${owed < 0.5 && due > 0 ? 'is-ok' : paid > 0 ? 'is-warn' : ''}">${owed < 0.5 && due > 0 ? 'Paid' : paid > 0 ? 'Part paid' : 'Awaiting payment'}</span></span>
       </div>`;
     }).join('') : '<div class="pf-st-dmsg">No deals on this event yet.</div>') +
       `<div class="pf-st-dmsg"><button type="button" class="pf-st-link" onclick="viewEventDeals(${eventId}, ${esc(JSON.stringify(ev.name || ''))})">Open in Deals →</button></div>`;
   } catch { box.innerHTML = '<div class="pf-st-dmsg">Could not load the deals.</div>'; }
 }
 
-// Deals won, Paid, Owed and Collected cells for a row of the Revenue by series table
-function pfMoneyCells(won, paid, big) {
-  const owed = Math.max(0, won - paid);
+// Deals won, Paid and Owed cells for a row of the Revenue by series table. Paid includes
+// VAT, so Owed does too: the deals won plus their VAT, less what has been paid.
+function pfMoneyCells(won, paid, big, vat = 0) {
+  const owed = Math.max(0, won + vat - paid);
   return `<span class="pf-st-num${big ? ' pf-st-big' : ''}${won > 0 ? '' : ' pf-st-zero'}" data-l="Deals won">${fmtGBP(won)}</span>
     <span class="pf-st-num ${paid > 0 ? 'pf-st-paid' : 'pf-st-zero'}" data-l="Paid">${fmtGBP(paid)}</span>
     <span class="pf-st-num${owed > 0 ? ' pf-st-owed' : ''}" data-l="Owed">${owed > 0 ? fmtGBP(owed) : '—'}</span>`;
@@ -8257,9 +8266,11 @@ async function pfSetTarget(eventId, name, current) {
 function renderPortfolioEventCard(ev, opts = {}) {
   const won         = parseFloat(ev.total_won) || 0;
   const pipeline    = parseFloat(ev.total_pipeline) || 0;
-  const outstanding = Math.max(0, pipeline - won);
+  // Owed includes VAT, as Paid does
+  const due         = pipeline + (parseFloat(ev.total_vat) || 0);
+  const outstanding = Math.max(0, due - won);
   const dealCount   = parseInt(ev.deal_count) || 0;
-  const paidPct     = pipeline > 0 ? Math.min(100, Math.round(won / pipeline * 100)) : 0;
+  const paidPct     = due > 0 ? Math.min(100, Math.round(won / due * 100)) : 0;
   const series      = portSeriesFor(ev);
   const when        = fmtEventDate(ev, { long: true });
   const isTbc       = !!ev.date_tbc || !ev.event_date;
@@ -8294,9 +8305,9 @@ function renderPortfolioEventCard(ev, opts = {}) {
         ${pipeline > 0 ? `<div class="pf-money">
           <span><small>Deals won</small><b>${fmtGBP(pipeline)}</b></span>
           <span class="${won > 0 ? 'pf-st-paid' : 'pf-st-zero'}"><small>Paid</small><b>${fmtGBP(won)}</b></span>
-          <span class="${outstanding > 0 ? 'pf-st-owed' : ''}"><small>Owed</small><b>${outstanding > 0 ? fmtGBP(outstanding) : '—'}</b></span>
+          <span class="${outstanding > 0.5 ? 'pf-st-owed' : ''}"><small>Owed inc VAT</small><b>${outstanding > 0.5 ? fmtGBP(outstanding) : '—'}</b></span>
         </div>
-        <div class="pf-paidline"><span class="pf-paidbar"><span class="pf-anim" data-pct="${paidPct}"></span></span><em>${outstanding > 0 ? `${paidPct}% paid` : 'Fully paid'}</em></div>`
+        <div class="pf-paidline"><span class="pf-paidbar"><span class="pf-anim" data-pct="${paidPct}"></span></span><em>${outstanding > 0.5 ? `${paidPct}% paid` : 'Fully paid'}</em></div>`
         : '<div class="pf-money-none">No deals won yet</div>'}
       </div>
       <div class="pf-row-actions sub-actions">
@@ -9490,13 +9501,15 @@ function renderDealTotals(filtered, tfoot) {
   const totalPaid = filtered.reduce((a, d) => a + (parseFloat(d.paid_inc_vat) || 0), 0);
   const totalDeal = filtered.reduce((a, d) => a + (parseFloat(d.amount) || 0), 0);
   const totalTax  = filtered.reduce((a, d) => a + (parseFloat(d.tax_vat) || 0), 0);
-  const remaining = totalDeal - totalPaid;
+  // What is left to pay includes VAT: each deal's value plus its VAT, less what it has paid.
+  // Added up deal by deal, so one deal paid over does not hide what another still owes.
+  const remaining = filtered.reduce((a, d) => a + Math.max(0, (parseFloat(d.amount) || 0) + (parseFloat(d.tax_vat) || 0) - (parseFloat(d.paid_inc_vat) || 0)), 0);
   tfoot.innerHTML = filtered.length ? `<tr class="deal-totals-row">
     <td colspan="3">${filtered.length} deal${filtered.length === 1 ? '' : 's'}</td>
     <td class="dt-r"><span class="deal-figure">£${fmt(totalDeal)}</span></td>
     <td class="dt-r"><span class="deal-figure">£${fmt(totalPaid)}</span></td>
     <td class="dt-r">£${fmt(totalTax)}</td>
-    <td colspan="9">${remaining > 0 ? `Remaining <span class="deal-figure" style="color:var(--warning)">£${fmt(remaining)}</span>` : 'Nothing outstanding'}</td>
+    <td colspan="9">${remaining > 0.005 ? `Remaining <span class="deal-figure" style="color:var(--warning)">£${fmt(remaining)}</span> inc VAT` : 'Nothing outstanding'}</td>
   </tr>` : '';
 
   // Store filtered for VAT breakdown
@@ -9522,8 +9535,8 @@ function renderDealTotals(filtered, tfoot) {
       ${cell('dl-sum--vat', '<line x1="19" y1="5" x2="5" y2="19"/><circle cx="6.5" cy="6.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/>',
              `Tax / VAT${_dealQFilter !== 'all' ? ` · ${_dealQFilter}` : ''}`, `£${fmt(totalTax)}`,
              '<span class="deal-stat-link">By company ›</span>', 'button', 'type="button" onclick="openVatBreakdown()" title="See the VAT company by company"')}
-      ${cell(remaining > 0 ? 'dl-sum--left' : 'dl-sum--left is-clear', '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
-             'Remaining', `£${fmt(Math.max(0, remaining))}`, remaining > 0 ? 'Still to collect' : 'Nothing outstanding')}
+      ${cell(remaining > 0.005 ? 'dl-sum--left' : 'dl-sum--left is-clear', '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+             'Remaining', `£${fmt(remaining)}`, remaining > 0.005 ? 'Still to collect, inc VAT' : 'Nothing outstanding')}
     </div>`;
 }
 
@@ -10017,6 +10030,7 @@ async function loadEmployeeProfile() {
         <dl class="stf-facts">${fact('Email', p.email)}${fact('Department', p.department)}${fact('Started', p.start_date ? fmtDateShort(p.start_date) : '')}</dl>
         <p class="stf-none">If any of this is wrong, tell the office and they will correct it.</p>
       </section>
+      ${ob ? myDocumentsCard(ob) : ''}
       <section class="stf-card">
         <div class="stf-card-top"><h2>Job title and phone</h2></div>
         <form class="stf-form" onsubmit="event.preventDefault();saveProfileDetails()">
@@ -10889,7 +10903,7 @@ function obDone() {
     '<div class="ob-done"><div class="ob-tick"><svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="24" fill="none" stroke="currentColor" stroke-width="3"/><path d="M15 27l8 8 14-16" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg></div>' +
     '<h2>You are all set, ' + esc(obFirstName()) + '</h2><p>Everything has been saved to your employee file.' +
       ((d.documents.contract || {}).emailed_to ? ' Your signed contract was emailed to ' + esc(d.documents.contract.emailed_to) + '.' : '') +
-      (links ? ' Your signed copies are below, and always in My Profile.' : '') + '</p>' +
+      (links ? ' Your signed copies are below, and always under My documents on your profile.' : '') + '</p>' +
     '<ul class="ob-summary">' + items + '</ul>' + (links ? '<div class="ob-links">' + links + '</div>' : '') +
     '<button class="btn btn-primary ob-primary" onclick="obFinish()">Go to my portal</button></div>';
 }
@@ -10924,13 +10938,31 @@ function onboardingCard(ob) {
   const done = keys.filter(k => ob.steps[k]).length;
   const labels = { details: 'Your details', id: 'ID (passport or driving licence)', starter: 'New starter form', nda: 'Team member agreement', contract: 'Contract' };
   const pct = Math.round(done / keys.length * 100), left = keys.filter(k => !ob.steps[k]);
-  const link = (kind, label) => `<a class="btn btn-ghost" href="/api/employee/onboarding/signed/${kind}?download=1">${SP_ICON.download}<span>${label}</span></a>`;
   return `<section class="stf-card stf-check">
     <div class="stf-card-top"><h2>Profile checklist</h2><span class="stf-card-tag">${left.length ? done + ' of ' + keys.length + ' done' : 'All done'}</span></div>
     <div class="stf-meter" role="img" aria-label="${done} of ${keys.length} steps done"><i style="width:${pct}%"></i></div>
     <ul class="stf-steps">${keys.map(k => `<li class="${ob.steps[k] ? 'is-done' : ''}"><span aria-hidden="true">${ob.steps[k] ? SP_ICON.check : ''}</span>${labels[k]}<small>${ob.steps[k] ? 'Done' : 'To do'}</small></li>`).join('')}</ul>
     ${left.length ? `<div class="stf-card-actions"><button type="button" class="btn btn-primary" onclick="startOnboarding()">${left.join() === 'id' ? 'Upload my ID' : 'Complete my profile'}</button></div>` : ''}
-    ${ob.signed.nda || ob.signed.starter || ob.signed.contract ? `<div class="stf-downloads">${ob.signed.contract ? link('contract', 'My signed contract') : ''}${ob.signed.nda ? link('nda', 'My signed agreement') : ''}${ob.signed.starter ? link('starter', 'My starter form') : ''}</div>` : ''}
+  </section>`;
+}
+
+// What they have signed, to open or keep. Nothing is emailed, so this is where their copies are.
+function myDocumentsCard(ob) {
+  const s = ob.signed || {}, c = (ob.documents || {}).contract || {};
+  const docs = [
+    s.contract && { kind: 'contract', name: 'Employment contract', sub: c.signed_at ? 'Signed ' + fmtDateShort(String(c.signed_at).slice(0, 10)) : 'Signed' },
+    s.nda && { kind: 'nda', name: 'Team member agreement', sub: (ob.nda || {}).signed_at ? 'Signed ' + fmtDateShort(String(ob.nda.signed_at).slice(0, 10)) : 'Signed' },
+    s.starter && { kind: 'starter', name: 'New starter form', sub: 'Filled in and sent to the office' },
+  ].filter(Boolean);
+  if (!docs.length) return '';
+  return `<section class="stf-card stf-docs">
+    <div class="stf-card-top"><h2>My documents</h2><span class="stf-card-tag">${docs.length} to keep</span></div>
+    <ul class="stf-slip-list">${docs.map(d => `<li class="stf-slip-row">
+      <span class="stf-slip-ico">${SP_ICON.payslips}</span>
+      <div><b>${d.name}</b><small>${esc(d.sub)}</small></div>
+      <a class="btn btn-ghost btn-sm" href="/api/employee/onboarding/signed/${d.kind}" target="_blank" rel="noopener" aria-label="Open your ${d.name.toLowerCase()}">View</a>
+      <a class="stf-icon-btn" href="/api/employee/onboarding/signed/${d.kind}?download=1" aria-label="Download your ${d.name.toLowerCase()}" title="Download">${SP_ICON.download}</a>
+    </li>`).join('')}</ul>
   </section>`;
 }
 
