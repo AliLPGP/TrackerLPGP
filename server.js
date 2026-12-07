@@ -3883,7 +3883,8 @@ app.post('/api/deals/sheet/apply', requireAuth, requirePage('deals'), async (req
         let changes = null;
         if (it.deal && it.deal.id === id) changes = it.changes;
         else if (it.candidates) { const c = it.candidates.find((x) => x.id === id); if (c) changes = c.changes; }
-        if (!changes || touched.has(id)) { out.errors.push({ line: it.line, error: 'That deal was not offered for this row' }); continue; }
+        if (!changes) { out.errors.push({ line: it.line, error: 'That deal was not offered for this row' }); continue; }
+        if (touched.has(id)) { out.errors.push({ line: it.line, error: 'Another row of the sheet was already matched to that deal' }); continue; }
         touched.add(id);
         const d = byId.get(id);
         const set = {};

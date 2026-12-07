@@ -106,6 +106,8 @@ assert.strictEqual(p.status, 'check');
 assert.deepStrictEqual(p.candidates.map((x) => x.id).sort(), [4, 5]);
 assert.ok(p.suggest === 4 || p.suggest === 5);
 assert.strictEqual(at(9).status, 'check');
+assert.ok(at(9).suggest === 4 || at(9).suggest === 5);
+assert.notStrictEqual(at(8).suggest, at(9).suggest, 'two rows are not both pointed at one deal');
 
 p = at(10);
 assert.strictEqual(p.status, 'new');
@@ -158,5 +160,16 @@ const more = planSheet([{ line: 2, company: 'Sample Holdings', amount: 5000, tax
 assert.deepStrictEqual(more[0].changes.map((x) => x.field).sort(), ['amount', 'paid_inc_vat']);
 const lower = changesFor(cleanRow({ company: 'Sample Holdings', amount: 4000 }), settled);
 assert.deepStrictEqual(lower.map((x) => x.field), ['amount'], 'a smaller amount is still offered');
+
+// A company with two deals in the year, the new one first in the sheet: the row with
+// the same amount gets the deal that is here, and the other is new
+const one = [{ ...DEALS[1], id: 20 }];
+const order = planSheet([
+  { line: 2, company: 'Sample Holdings', amount: 2500 },
+  { line: 3, company: 'Sample Holdings', amount: 5000 },
+], one, 2027);
+assert.strictEqual(order[0].status, 'new', JSON.stringify(order[0]));
+assert.strictEqual(order[1].deal.id, 20);
+assert.deepStrictEqual(order[1].changes.filter((x) => x.field === 'amount'), []);
 
 console.log('deal sheet: all passed');
