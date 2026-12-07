@@ -203,6 +203,8 @@ function planSheet(rawRows, deals, year) {
     if (d && !claimed.has(d.id)) { claimed.add(d.id); plan[i] = { row, deal: d, how: 'invoice' }; }
   });
 
+  // Every deal each remaining row could be, best first
+  const pending = [];
   rows.forEach((row, i) => {
     if (plan[i]) return;
     const name = normCompany(row.company), flat = compact(row.company), words = keyWords(row.company);
@@ -227,14 +229,35 @@ function planSheet(rawRows, deals, year) {
       scored.push({ d, exact, sameAmount, sameYear, score });
     }
     scored.sort((a, b) => b.score - a.score || (b.d.id - a.d.id));
-    const best = scored[0];
-    // Taken as the same deal only when the name is the same and it is filed under
-    // this year, and nothing else is as close. A deal of another year with the
-    // same name is most often last year's edition: offered, never taken.
-    const sure = best && best.exact && best.sameYear && !(scored[1] && scored[1].score === best.score);
-    if (sure) { claimed.add(best.d.id); plan[i] = { row, deal: best.d, how: 'name' }; return; }
-    plan[i] = { row, candidates: scored.slice(0, 3), suggest: best && best.sameYear ? best.d : null };
+    pending.push({ i, row, scored });
   });
+
+  // A row is taken as a deal only when the name is the same, the deal is filed
+  // under this year, and no other deal is as close. A deal of another year with
+  // the same name is most often last year's edition: offered, never taken.
+  // The closest pairs go first, so when a company has two deals in the year, the
+  // row with the same amount gets its deal whichever comes first in the sheet.
+  const pairs = [];
+  for (const p of pending) for (const c of p.scored) if (c.exact && c.sameYear) pairs.push({ p, c });
+  pairs.sort((a, b) => b.c.score - a.c.score || a.p.i - b.p.i);
+  const undecided = new Set();
+  for (const { p, c } of pairs) {
+    if (plan[p.i] || undecided.has(p.i) || claimed.has(c.d.id)) continue;
+    if (p.scored.some((x) => x !== c && !claimed.has(x.d.id) && x.score >= c.score)) { undecided.add(p.i); continue; }
+    claimed.add(c.d.id);
+    plan[p.i] = { row: p.row, deal: c.d, how: 'name' };
+  }
+
+  // The rest are offered for a person to pick; two rows are never both pointed
+  // at the same deal to begin with
+  const suggested = new Set();
+  for (const p of pending) {
+    if (plan[p.i]) continue;
+    const left = p.scored.filter((c) => !claimed.has(c.d.id));
+    const pick = left.find((c) => c.sameYear && !suggested.has(c.d.id));
+    if (pick) suggested.add(pick.d.id);
+    plan[p.i] = { row: p.row, candidates: left.slice(0, 3), suggest: pick ? pick.d : null };
+  }
 
   return plan.map((p) => {
     const row = p.row;
