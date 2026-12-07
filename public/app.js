@@ -12604,6 +12604,7 @@ async function deleteSelectedDeals() {
 const DS_MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const DS_SYM = { GBP: '£', USD: '$', EUR: '€' };
 let _ds = null;
+let _dsEvents = [];   // the events a new deal can be linked to, loaded when the window opens
 
 function loadSheetJS() {
   if (window.XLSX) return Promise.resolve(window.XLSX);
@@ -12628,7 +12629,8 @@ function openDealSheet() {
   const years = dsYears();
   const withDeals = (dealsData || []).map(dealYearOf).filter(Boolean).map(String).sort().pop();
   const year = _dealYearFilter !== 'all' ? _dealYearFilter : (withDeals || String(new Date().getFullYear()));
-  _ds = { year, book: null, tab: '', fileName: '', rows: [], items: null, dec: new Map(), busy: false, done: null };
+  _ds = { year, book: null, tab: '', fileName: '', rows: [], items: null, dec: new Map(), picks: new Map(), busy: false, done: null };
+  dsLoadEvents();
   const sel = document.getElementById('dsYear');
   sel.innerHTML = (years.includes(year) ? years : [year, ...years]).map(y => `<option value="${y}"${y === year ? ' selected' : ''}>${y}</option>`).join('');
   dsRender();
@@ -12649,6 +12651,7 @@ function dsSetYear(y) {
 function dsSetTab(name) {
   if (!_ds || !_ds.book) return;
   _ds.tab = name;
+  _ds.picks = new Map();
   dsReadTab();
 }
 
@@ -12656,7 +12659,7 @@ async function dsPickFile(input) {
   const file = input.files && input.files[0];
   if (!file || !_ds) return;
   try { if (input.tagName) input.value = ''; } catch {}
-  _ds.fileName = file.name; _ds.book = null;
+  _ds.fileName = file.name; _ds.book = null; _ds.picks = new Map();
   _ds.items = null; _ds.rows = []; _ds.error = ''; _ds.busy = 'Reading the spreadsheet…';
   dsRender();
   // A CSV is read as the text it is: the spreadsheet reader would guess at its
@@ -12973,7 +12976,7 @@ function dsItem(it) {
             <option value="new"${dec.action === 'new' ? ' selected' : ''}>No, add it as a new deal</option>
             <option value="skip"${dec.action === 'skip' ? ' selected' : ''}>Leave this row out</option>
           </select></label>
-        ${picked ? dsChangeList(picked.changes, picked.currency) + dsWarnings(it, picked.warnings, picked.currency) : dec.action === 'new' ? dsWarnings(it, it.warnings, r.currency || 'GBP') : ''}
+        ${picked ? dsChangeList(picked.changes, picked.currency) + dsWarnings(it, picked.warnings, picked.currency) : dec.action === 'new' ? dsWarnings(it, it.warnings, r.currency || 'GBP') + dsEventsBox(it) : ''}
       </div></div>`;
   }
   const cur = it.deal ? it.deal.currency : (r.currency || 'GBP');
@@ -12983,7 +12986,94 @@ function dsItem(it) {
     : `<div class="ds-top"><b>${esc(it.deal.company)}</b><span class="ds-meta">${it.how === 'invoice' ? 'Matched by invoice number' : 'Matched by name'} · row ${r.line}</span></div>${dsChangeList(it.changes, cur)}`;
   return `<div class="ds-item${on ? '' : ' is-off'}">
     <label class="ds-inc" title="Include this row"><input type="checkbox" ${on ? 'checked' : ''} onchange="dsInclude(${it.line}, this.checked)" aria-label="Include ${esc(r.company)}"></label>
-    <div class="ds-main">${head}${dsWarnings(it, it.warnings, cur)}</div></div>`;
+    <div class="ds-main">${head}${dsWarnings(it, it.warnings, cur)}${it.status === 'new' && on ? dsEventsBox(it) : ''}</div></div>`;
+}
+
+// The events a new deal is for. Optional: a deal can be brought in without any and
+// have its events picked later. Each pick is typed to search, this year's first.
+async function dsLoadEvents() {
+  try {
+    const r = await fetch('/api/portfolio-events');
+    const list = r.ok ? await r.json() : [];
+    _dsEvents = Array.isArray(list) ? list : [];
+  } catch { _dsEvents = []; }
+  if (_ds && _ds.items && !_ds.done && !_ds.busy) dsRender();
+}
+
+function dsNewAmount(it) {
+  const r = it.row, dec = _ds.dec.get(it.line) || {};
+  return dec.paid_in_full && r.paid_inc_vat > 0 ? Math.max(0, r.paid_inc_vat - (r.tax_vat || 0)) : (r.amount || 0);
+}
+
+function dsEventsBox(it) {
+  if (!_dsEvents.length) return '';
+  const line = it.line;
+  const evs = (_ds.picks.get(line) || []).map(id => _dsEvents.find(e => e.id === id)).filter(Boolean);
+  const amt = dsNewAmount(it), cur = it.row.currency || 'GBP';
+  return `<div class="ds-evs" data-line="${line}">
+    <span class="ds-evs-k">Events</span>
+    <div class="ds-evs-list">
+      ${evs.map(ev => `<span class="ds-ev"><span class="ds-ev-name">${esc(ev.name)}</span><span class="ds-ev-when">${esc(fmtEventDate(ev))}</span><button type="button" class="ds-ev-x" onclick="dsDropEvent(${line}, ${ev.id})" aria-label="Remove ${esc(ev.name)}" title="Remove">✕</button></span>`).join('')}
+      <button type="button" class="ds-ev-add" onclick="dsOpenEventPick(${line}, this)">+ ${evs.length ? 'Another event' : 'Add event'}</button>
+      ${evs.length ? '' : '<span class="ds-ev-opt">Optional</span>'}
+    </div>
+    ${evs.length > 1 && amt > 0 ? `<p class="ds-evs-split">The amount is split evenly: ${esc(dsFmtMoney(Math.round(amt / evs.length * 100) / 100, cur))} for each. The split can be changed on the deal later.</p>` : ''}
+  </div>`;
+}
+
+function dsEventOptions(taken) {
+  const yearOf = ev => String(ev.programme_year || String(ev.event_date || '').slice(0, 4) || '') || 'No date yet';
+  const when = ev => (ev.date_tbc === 'date' || !ev.event_date) ? '9999' : String(ev.event_date).slice(0, 10);
+  const groups = new Map();
+  for (const ev of _dsEvents) {
+    if (taken.has(ev.id)) continue;
+    const y = yearOf(ev);
+    if (!groups.has(y)) groups.set(y, []);
+    groups.get(y).push(ev);
+  }
+  // The sheet's year first, then the newest; events with no date yet last
+  const rank = y => (y === String(_ds.year) ? 0 : y === 'No date yet' ? 2 : 1);
+  const years = [...groups.keys()].sort((a, b) => rank(a) - rank(b) || b.localeCompare(a));
+  const opt = ev => `<option value="${ev.id}" data-sub="${esc([fmtEventDate(ev, { long: true }), ev.location].filter(Boolean).join(' · '))}">${esc(ev.name)}</option>`;
+  return '<option value="">Type to search the events</option>' + years.map(y =>
+    `<optgroup label="${esc(y)}">${groups.get(y).sort((a, b) => when(a).localeCompare(when(b)) || a.name.localeCompare(b.name)).map(opt).join('')}</optgroup>`).join('');
+}
+
+function dsOpenEventPick(line, btn) {
+  const sel = document.createElement('select');
+  sel.dataset.search = '';
+  sel.className = 'ds-ev-pick';
+  sel.setAttribute('aria-label', 'Event');
+  sel.innerHTML = dsEventOptions(new Set(_ds.picks.get(line) || []));
+  btn.replaceWith(sel);
+  sel.closest('.ds-evs')?.querySelector('.ds-ev-opt')?.remove();
+  cbxEnhance(sel);
+  sel.addEventListener('change', () => { const id = parseInt(sel.value, 10); if (id) dsAddEvent(line, id); });
+  const st = _cbxOf.get(sel);
+  if (!st) return;
+  // Left without picking one: the button comes back
+  st.input.addEventListener('blur', () => setTimeout(() => { if (sel.isConnected && !sel.value && _cbxOpen !== st) dsRedrawEvents(line, false); }, 120));
+  st.input.focus();
+  cbxShow(st);
+}
+
+function dsRedrawEvents(line, focusAdd) {
+  const box = document.querySelector(`#dsResult .ds-evs[data-line="${line}"]`);
+  const it = _ds && _ds.items && _ds.items.find(x => x.line === line);
+  if (!box || !it) return;
+  box.outerHTML = dsEventsBox(it);
+  if (focusAdd) document.querySelector(`#dsResult .ds-evs[data-line="${line}"] .ds-ev-add`)?.focus();
+}
+
+function dsAddEvent(line, id) {
+  const ids = _ds.picks.get(line) || [];
+  if (!ids.includes(id)) _ds.picks.set(line, [...ids, id]);
+  dsRedrawEvents(line, true);
+}
+
+function dsDropEvent(line, id) {
+  _ds.picks.set(line, (_ds.picks.get(line) || []).filter(x => x !== id));
+  dsRedrawEvents(line, true);
 }
 
 function dsInclude(line, on) {
@@ -13031,7 +13121,7 @@ function dsRender() {
     const bits = [d.added && `${d.added} deal${d.added === 1 ? '' : 's'} added`, d.updated && `${d.updated} updated`, d.already && `${d.already} already here, not added again`].filter(Boolean);
     body.innerHTML = `<div class="ds-done">
       <h3>${bits.length ? esc(bits.join(' · ')) : 'Nothing was changed'}</h3>
-      ${d.added ? '<p>New deals have no events yet. Open each one in the list to pick the events it is for.</p>' : ''}
+      ${d.no_events ? `<p>${d.no_events === d.added ? (d.added === 1 ? 'The new deal has' : 'The new deals have') : (d.no_events === 1 ? 'One new deal has' : d.no_events + ' new deals have')} no events yet. Open ${d.no_events === 1 ? 'it' : 'each one'} in the list to pick the events when you know them.</p>` : ''}
       ${d.errors && d.errors.length ? `<p class="ds-err">${d.errors.length} row${d.errors.length === 1 ? '' : 's'} could not be saved: ${d.errors.map(e => 'row ' + e.line + ' (' + esc(e.error) + ')').join(', ')}</p>` : ''}
     </div>`;
     btn.style.display = 'none'; note.textContent = '';
@@ -13054,7 +13144,7 @@ function dsRender() {
       ${tabs}
     </div>
     ${section('Check these', 'A deal with this name is already here, but it is not certain it is the same one. Pick what each row is.', check)}
-    ${section('New deals', 'Not in the tracker yet. They are added under ' + esc(_ds.year) + '.', add)}
+    ${section('New deals', 'Not in the tracker yet. They are added under ' + esc(_ds.year) + '. Pick the events each one is for if you know them, or leave it for later.', add)}
     ${section('Changes to deals already here', 'Only what the sheet fills in or corrects. A blank cell never clears anything.', upd)}
     ${same.length ? `<details class="ds-same"><summary>${same.length} row${same.length === 1 ? '' : 's'} already up to date</summary><p>${same.map(it => esc(it.deal.company)).join(', ')}</p></details>` : ''}
     ${!check.length && !add.length && !upd.length ? '<p class="ds-quiet">Everything in the sheet is already in the tracker.</p>' : ''}`;
@@ -13066,7 +13156,7 @@ function dsRender() {
 
 async function dsApply() {
   if (!_ds || !_ds.items || _ds.busy) return;
-  const decisions = [..._ds.dec.entries()].map(([line, d]) => ({ line, ...d }));
+  const decisions = [..._ds.dec.entries()].map(([line, d]) => ({ line, ...d, ...(d.action === 'new' ? { event_ids: _ds.picks.get(line) || [] } : {}) }));
   const btn = document.getElementById('dsApply');
   btn.disabled = true; btn.textContent = 'Saving…';
   try {
@@ -13965,19 +14055,79 @@ async function mdDelete() {
 // Add an event card to the invoice generator. Each event carries its own
 // package and its own benefit bullet points — mirroring the deal tracker's
 // custom package split (e.g. London = Exhibitor, Miami = Delegate Tickets).
+let _igEvents = [];   // the events to choose from, loaded when the window opens
+let _igLinked = [];   // the deal's own events, with its package and amount for each
+
+// The event is picked from the events list: type to search, newest year first.
+// A name that is not in the list (an older invoice's wording) is kept as it is,
+// and "+ Type a name not in the list" turns the box into a plain one.
+function igEventField(name) {
+  if (!_igEvents.length) return igEventText(name);
+  const sel = document.createElement('select');
+  sel.className = 'ig-ev-name';
+  sel.dataset.search = '';
+  sel.setAttribute('aria-label', 'Event');
+  const yearOf = ev => String(ev.programme_year || String(ev.event_date || '').slice(0, 4) || '');
+  const years = new Map();
+  for (const ev of _igEvents) {
+    const y = yearOf(ev) || 'No date yet';
+    if (!years.has(y)) years.set(y, []);
+    years.get(y).push(ev);
+  }
+  const when = ev => (ev.date_tbc === 'date' || !ev.event_date) ? '9999' : String(ev.event_date).slice(0, 10);
+  const opt = ev => `<option value="${esc(ev.name)}" data-sub="${esc([fmtEventDate(ev, { long: true }), ev.location].filter(Boolean).join(' · '))}">${esc(ev.name)}</option>`;
+  let html = '<option value="">Choose an event</option>';
+  if (name && !_igEvents.some(ev => ev.name === name)) html += `<option value="${esc(name)}" data-sub="As written on this deal">${esc(name)}</option>`;
+  html += [...years.keys()].sort((a, b) => b.localeCompare(a)).map(y =>
+    `<optgroup label="${esc(y)}">${years.get(y).sort((a, b) => when(a).localeCompare(when(b)) || a.name.localeCompare(b.name)).map(opt).join('')}</optgroup>`).join('');
+  html += '<option value="__other__">+ Type a name not in the list…</option>';
+  sel.innerHTML = html;
+  sel.value = name || '';
+  sel.addEventListener('change', () => {
+    if (sel.value === '__other__') {
+      const input = igEventText('');
+      (sel.closest('.cbx') || sel).replaceWith(input);
+      input.focus();
+      return;
+    }
+    igFillFromDeal(sel.closest('.ig-event-card'), sel.value);
+  });
+  return sel;
+}
+
+function igEventText(name) {
+  const n = document.createElement('input');
+  n.type = 'text'; n.className = 'ig-ev-name';
+  n.placeholder = 'Event name as it should read on the invoice';
+  n.value = name || '';
+  return n;
+}
+
+// An event of the deal's own, picked again: its package and amount come with it
+// into any of those boxes that are still empty
+function igFillFromDeal(card, name) {
+  const e = card && _igLinked.find(x => x.event_name === name);
+  if (!e) return;
+  const sym = card.dataset.sym || '£';
+  const fill = (sel, v) => { const el = card.querySelector(sel); if (el && !el.value.trim() && v) el.value = v; };
+  const alloc = parseFloat(e.allocated_amount) || 0;
+  fill('.ig-ev-pkg', e.package_label || '');
+  fill('.ig-ev-amt', alloc > 0 ? sym + fmt(alloc) : '');
+  fill('.ig-ev-benefits', e.package_details || '');
+  igRecalcTotals(true);
+}
+
 function igAddEventRow(name, pkg, amount, benefits) {
   const wrap = document.getElementById('igEventsList');
   if (!wrap) return;
   const card = document.createElement('div');
   card.className = 'ig-event-card';
+  card.dataset.sym = wrap.dataset.sym || '£';
 
   // Row 1: full-width event name + remove button
   const row1 = document.createElement('div');
   row1.className = 'ig-event-row';
-  const n = document.createElement('input');
-  n.type = 'text'; n.className = 'ig-ev-name';
-  n.placeholder = 'Event — e.g. 4th Annual CFO Summit';
-  n.value = name || '';
+  const n = igEventField(name);
   const x = document.createElement('button');
   x.type = 'button'; x.className = 'ig-ev-del'; x.title = 'Remove event';
   x.textContent = '✕';
@@ -14056,12 +14206,17 @@ function igCollectEventObjs() {
     pkg: c.querySelector('.ig-ev-pkg').value.trim(),
     amount: c.querySelector('.ig-ev-amt').value.trim(),
     benefits: c.querySelector('.ig-ev-benefits').value.split('\n').map(s => s.trim()).filter(Boolean)
-  })).filter(e => e.name);
+  })).filter(e => e.name && e.name !== '__other__');
 }
 
-function openInvoiceGenModal(dealId) {
+async function openInvoiceGenModal(dealId) {
   const deal = dealsData.find(d => d.id === dealId);
   if (!deal) return;
+  try {
+    const r = await fetch('/api/portfolio-events');
+    const list = r.ok ? await r.json() : null;
+    if (Array.isArray(list)) _igEvents = list.filter(ev => ev && ev.name);
+  } catch { /* the list from last time, or a plain box */ }
   const sym = { GBP:'£', USD:'$', AED:'AED ', PHP:'₱', EUR:'€' }[deal.currency] || '£';
   const amtEx = deal.amount || '';
   const vatAmt = deal.tax_vat ? String(parseFloat(deal.tax_vat).toLocaleString('en-GB', { minimumFractionDigits: 0, maximumFractionDigits: 0 })) : '';
@@ -14079,7 +14234,9 @@ function openInvoiceGenModal(dealId) {
   // Pre-fill events from the deal's linked events, carrying over any
   // custom package allocation (label + per-event amount)
   document.getElementById('igEventsList').innerHTML = '';
+  document.getElementById('igEventsList').dataset.sym = sym;
   const linked = Array.isArray(deal.events) ? deal.events.filter(e => e.event_name) : [];
+  _igLinked = linked;
   if (linked.length) {
     linked.forEach(e => {
       const alloc = parseFloat(e.allocated_amount) || 0;

@@ -3854,7 +3854,7 @@ app.post('/api/deals/sheet/apply', requireAuth, requirePage('deals'), async (req
     const { rows: deals } = await q(`SELECT ${SHEET_DEAL_COLS} FROM deals`);
     const byId = new Map(deals.map((d) => [d.id, d]));
     const items = dealSheet.planSheet(rows, deals, year);
-    const out = { added: 0, updated: 0, unchanged: 0, skipped: 0, already: 0, errors: [] };
+    const out = { added: 0, no_events: 0, updated: 0, unchanged: 0, skipped: 0, already: 0, errors: [] };
     const touched = new Set();
 
     for (const it of items) {
@@ -3867,15 +3867,28 @@ app.post('/api/deals/sheet/apply', requireAuth, requirePage('deals'), async (req
           if (it.status === 'update' || it.status === 'same') { out.already += 1; continue; }
           const paidInFull = dec.paid_in_full && row.paid_inc_vat > 0;
           const amount = paidInFull ? Math.max(0, Math.round((row.paid_inc_vat - (row.tax_vat || 0)) * 100) / 100) : (row.amount || 0);
-          await q(
+          const { rows: made } = await q(
             `INSERT INTO deals (title, company, amount, currency, stage, notes, created_by,
               paid_inc_vat, tax_vat, invoice_date, paid_date, bank, invoice_number,
               invoice_agreement_sent, signature_received, initials, deal_month, fiscal_year)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
             [row.company, row.company, amount, row.currency || 'GBP', 'Prospect', row.notes || '', req.admin.id,
              row.paid_inc_vat, row.tax_vat, row.invoice_date, row.paid_date, row.bank || '', row.invoice_number || '',
              !!row.invoice_agreement_sent, !!row.signature_received, row.initials || '', row.deal_month || '', year]);
           out.added += 1;
+          // The events picked for it, if any (picking is optional). The amount is
+          // split evenly between them, as when events are ticked on a new deal.
+          const want = [...new Set((Array.isArray(dec.event_ids) ? dec.event_ids : [])
+            .map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 50);
+          let ids = [];
+          if (want.length) {
+            const { rows: known } = await q(`SELECT id FROM portfolio_events WHERE id IN (${want.map(() => '?').join(',')})`, want);
+            const ok = new Set(known.map((k) => Number(k.id)));
+            ids = want.filter((id) => ok.has(id));
+          }
+          if (!ids.length) { out.no_events += 1; continue; }
+          try { await insertDealEvents(made[0].id, amount, ids, null); }
+          catch (e) { out.no_events += 1; out.errors.push({ line: it.line, error: 'Added, but its events could not be saved: ' + e.message }); }
           continue;
         }
         if (dec.action !== 'update') { out.skipped += 1; continue; }
