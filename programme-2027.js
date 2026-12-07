@@ -8,6 +8,10 @@
  * of 26 October 2026. 25 events across 5 producer teams.
  * Five names were brought in line with the confirmed 2027 dates list in
  * December 2026 (edition numbers, and which CFO/COO conference two of them are).
+ * The 2027 Events Schedule of December 2026 then moved four dates (Private
+ * Debt New York and Chicago, both Sports Investing forums) and renamed five
+ * events (Private Debt Europe, the two Women in Private Debt partnerships,
+ * the Chicago edition number, and "Annual" for the Operational Fund Summit).
  * This is the list a deal is allocated against and the list the sales CRM
  * reads over the bridge; it is transcribed here once and nowhere else.
  *
@@ -64,8 +68,8 @@ const EVENTS = [
   { key: 'dt-new-york',         name: '2nd Annual AI, Data & Technology in Private Markets New York',         producer: 'Gio & Karam',   series: 'data-tech',           location: 'New York, USA',       date: '2027-05-20', tbc: '', was: ['3rd Annual AI, Data & Technology in Private Markets New York'] },
   { key: 'ops-west-coast',      name: '3rd Annual Operating Partners West Coast - Los Angeles',               producer: 'Gio & Karam',   series: 'operating-partners',  location: 'Los Angeles, USA',    date: '2027-09-23', tbc: '' },
   { key: 'dt-london',           name: '2nd Annual AI, Data & Technology in Private Markets London',           producer: 'Gio & Karam',   series: 'data-tech',           location: 'London, UK',          date: '2027-10-07', tbc: '', was: ['3rd Annual AI, Data & Technology in Private Markets London'] },
-  { key: 'sports-london',       name: '2nd Annual Sports Investing Forum London',                             producer: 'Gio & Karam',   series: 'sports-investing',    location: 'London, UK',          date: '2027-09-22',         tbc: '' },
-  { key: 'sports-new-york',     name: 'Sports Investing Forum New York',                                      producer: 'Gio & Karam',   series: 'sports-investing',    location: 'New York, USA',       date: '2027-04-14',         tbc: '' },
+  { key: 'sports-london',       name: '2nd Annual Sports Investing Forum London',                             producer: 'Gio & Karam',   series: 'sports-investing',    location: 'London, UK',          date: '2027-10-07', tbc: '' },
+  { key: 'sports-new-york',     name: 'Sports Investing Forum New York',                                      producer: 'Gio & Karam',   series: 'sports-investing',    location: 'New York, USA',       date: '2027-11-09', tbc: '' },
 
   // Tara & Maryam -- 5
   { key: 'dt-europe',           name: 'AI, Data & Technology in Private Markets Europe - Amsterdam',          producer: 'Tara & Maryam', series: 'data-tech',           location: 'Amsterdam, Netherlands', date: '2027-04-22', tbc: '' },
@@ -86,13 +90,13 @@ const EVENTS = [
   { key: 'cfo-pm-san-francisco',name: '5th Annual CFO/COO Private Equity San Francisco',                      producer: 'Santos',        series: 'cfo-coo', location: 'San Francisco, USA',  date: '2027-06-24', tbc: '', was: ['5th Annual CFO/COO Private Markets San Francisco'] },
   { key: 'cfo-pe-london',       name: '9th Annual CFO/COO Private Equity London',                             producer: 'Santos',        series: 'cfo-coo',                location: 'London, UK',          date: '2027-07-01', tbc: '' },
   { key: 'cfo-pe-new-york',     name: '8th Annual CFO/COO Private Equity New York',                           producer: 'Santos',        series: 'cfo-coo',                location: 'New York, USA',       date: '2027-11-09', tbc: '' },
-  { key: 'ofs-luxembourg',      name: '5th Operational Fund Summit Luxembourg',                               producer: 'Santos',        series: 'operational-fund',    location: 'Luxembourg',          date: '2027-11-17', tbc: '' },
+  { key: 'ofs-luxembourg',      name: '5th Annual Operational Fund Summit Luxembourg',                        producer: 'Santos',        series: 'operational-fund',    location: 'Luxembourg',          date: '2027-11-17', tbc: '', was: ['5th Operational Fund Summit Luxembourg'] },
 
   // Arj & Leena -- 4
-  { key: 'pd-berlin',           name: '11th Annual Private Debt Berlin',                                      producer: 'Arj & Leena',   series: 'private-debt',        location: 'Berlin, Germany',     date: '2027-03-18', tbc: '' },
-  { key: 'pd-new-york',         name: '13th Annual Private Debt New York',                                    producer: 'Arj & Leena',   series: 'private-debt',        location: 'New York, USA',       date: '2027-04-15', tbc: '' },
-  { key: 'pd-london',           name: '13th Annual Private Debt London',                                      producer: 'Arj & Leena',   series: 'private-debt',        location: 'London, UK',          date: '2027-09-23', tbc: '' },
-  { key: 'pd-chicago',          name: '12th Annual Private Debt Chicago',                                     producer: 'Arj & Leena',   series: 'private-debt',        location: 'Chicago, USA',        date: '2027-10-13', tbc: '' },
+  { key: 'pd-berlin',           name: '11th Annual Private Debt Europe - Berlin',                             producer: 'Arj & Leena',   series: 'private-debt',        location: 'Berlin, Germany',     date: '2027-03-18', tbc: '', was: ['11th Annual Private Debt Berlin'] },
+  { key: 'pd-new-york',         name: '13th Annual Private Debt New York, in partnership with Women in Private Debt', producer: 'Arj & Leena', series: 'private-debt',  location: 'New York, USA',       date: '2027-04-14', tbc: '', was: ['13th Annual Private Debt New York'] },
+  { key: 'pd-london',           name: '13th Annual Private Debt London, in partnership with Women in Private Debt', producer: 'Arj & Leena', series: 'private-debt',    location: 'London, UK',          date: '2027-09-23', tbc: '', was: ['13th Annual Private Debt London'] },
+  { key: 'pd-chicago',          name: '11th Annual Private Debt Chicago',                                     producer: 'Arj & Leena',   series: 'private-debt',        location: 'Chicago, USA',        date: '2027-10-14', tbc: '', was: ['12th Annual Private Debt Chicago'] },
 ];
 
 /** Not in next year's programme. Listed so nobody re-creates it by hand. */
