@@ -13,6 +13,7 @@ const { createBridgeRouter } = require('./bridge');
 const { createProgrammeRouter, leaveOutProgrammeEntry, applyConfirmedDates } = require('./programme-routes');
 const { createPortalRouter } = require('./portal-routes');
 const programmeSeries = require('./programme-2027');
+const brochurePackages = require('./packages-2027');
 
 // Email goes through mailer.js (the mailbox in the site's settings); with none set, nothing is sent
 const mailer = createMailer();
@@ -3247,9 +3248,24 @@ async function portfolioEventsWithTotals() {
     GROUP BY pe.id ORDER BY pe.event_date DESC NULLS LAST, pe.created_at DESC`);
   return rows;
 }
+// The series each event belongs to: from its programme entry when it is linked
+// to one, else from its name. It decides which brochure's packages it offers.
+const programmeSeriesByKey = new Map(programmeSeries.EVENTS.map((e) => [programmeSeries.programmeKey(e), e.series]));
+const eventSeries = (ev) => programmeSeriesByKey.get(ev.programme_key) || brochurePackages.guessSeries(ev.name);
+
+// The packages in the sponsorship brochures, by series (see packages-2027.js)
+app.get('/api/packages', requireAuth, (_req, res) => {
+  const series = {};
+  for (const [id, c] of Object.entries(brochurePackages.CATALOG)) {
+    const s = programmeSeries.SERIES[id] || {};
+    series[id] = { name: s.name || id, short: s.short || id, brochure: c.brochure, packages: c.packages };
+  }
+  res.json({ year: brochurePackages.CATALOG_YEAR, series });
+});
+
 app.get('/api/portfolio-events', requireAuth, async (req, res) => {
   try {
-    const rows = await portfolioEventsWithTotals();
+    const rows = (await portfolioEventsWithTotals()).map((ev) => ({ ...ev, series: eventSeries(ev) }));
     // The money on each event belongs to the Portfolio page. An office sign-in without that
     // page still gets the events themselves (other pages list them), with the figures left out.
     const office = req.admin.role === 'manager' || req.admin.role === 'accounts';

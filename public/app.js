@@ -11951,10 +11951,13 @@ async function openDealModal(id, defaultStage) {
   let _evs = [];
   let _selectedEvIds = [];
   try {
-    const evRes = await fetch('/api/portfolio-events');
+    const [evRes] = await Promise.all([fetch('/api/portfolio-events'), pkgLoad()]);
     _evs = await evRes.json();
   } catch { _evs = []; }
   _dealEvsCache = Array.isArray(_evs) ? _evs : [];
+  const brochureWrap = document.getElementById('dealBrochureWrap');
+  if (brochureWrap) { brochureWrap.dataset.series = ''; brochureWrap.hidden = true; document.getElementById('dealBrochureNote').textContent = ''; }
+  document.getElementById('dealAmount').dataset.auto = '';
 
   dealFillSoldBy(id ? (dealsData.find(x => x.id === id)?.sales_employee_id || null) : null);
   if (id) {
@@ -12083,6 +12086,7 @@ async function openDealModal(id, defaultStage) {
   updateDealSplitPreview();
   updateDealProgrammeYear();
   if (_dealPackageMode) { _dealPackageMode = false; toggleDealPackageMode(); }
+  dealSyncBrochure();
   updateDealMoneySummary();
   openModal('dealModal');
 }
@@ -12277,11 +12281,173 @@ function closeDealNotesPopup() {
   closeModal('dealNotesModal');
 }
 
+// ─── BROCHURE PACKAGES ─────────────────────────────────────────────────────────
+// The packages in each series' sponsorship brochure (packages-2027.js on the
+// server). Once an event is picked, its brochure's packages are offered; picking
+// one fills the package name, its bullet points and its price, all still editable.
+let _pkgCatalog = null;   // { year, series: { id: { name, brochure, packages } } }
+
+async function pkgLoad() {
+  if (_pkgCatalog) return _pkgCatalog;
+  try {
+    const r = await fetch('/api/packages');
+    const data = r.ok ? await r.json() : null;
+    if (data && data.series) _pkgCatalog = data;
+  } catch { /* no packages on offer: the boxes work as before */ }
+  return _pkgCatalog;
+}
+
+// The series whose brochure an event's packages come from, or null. An event
+// of an earlier year than the brochures keeps the prices it was sold at.
+function pkgSeriesId(ev) {
+  if (!_pkgCatalog || !ev) return null;
+  const id = ev.series || portGuessSeries(ev.name);
+  if (!id || !_pkgCatalog.series[id]) return null;
+  const y = portRowYear(ev);
+  return y && y < _pkgCatalog.year ? null : id;
+}
+
+function pkgFind(seriesId, pkgId) {
+  const s = _pkgCatalog && _pkgCatalog.series[seriesId];
+  return (s && s.packages.find(p => p.id === pkgId)) || null;
+}
+
+const pkgPrice = p => p.price ? '£' + Number(p.price).toLocaleString('en-GB') : (p.price_text || '');
+
+// The options of a package box: grouped as the brochure groups them, each with
+// its price; the package already named on the line is the one shown
+function pkgOptions(seriesId, current) {
+  const s = _pkgCatalog.series[seriesId];
+  const now = String(current || '').trim().toLowerCase();
+  const groups = [];
+  for (const p of s.packages) {
+    let g = groups.find(x => x.title === p.group);
+    if (!g) groups.push(g = { title: p.group, list: [] });
+    g.list.push(p);
+  }
+  return `<option value="">Choose a package from the ${esc(s.short)} brochure</option>` + groups.map(g =>
+    `<optgroup label="${esc(g.title)}">${g.list.map(p =>
+      `<option value="${esc(p.id)}" data-sub="${esc([pkgPrice(p) + ' + VAT', p.note].filter(Boolean).join(' · '))}"${p.name.toLowerCase() === now ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</optgroup>`).join('');
+}
+
 function onDealEventCheck(cb) {
   const item = cb.closest('.deal-event-check-item');
   if (item) item.classList.toggle('selected', cb.checked);
   updateDealSplitPreview();
   updateDealProgrammeYear();
+  dealSyncBrochure();
+}
+
+// ── The deal window: one package for every event ──
+// Offered when the events picked all come from one brochure. The price fills an
+// empty deal value (or one a package filled); a value typed by hand is kept.
+function dealBrochureState() {
+  const ids = Array.from(document.querySelectorAll('#dealEventsCheckboxes input[type="checkbox"]:checked')).map(cb => parseInt(cb.value, 10));
+  const evs = ids.map(id => _dealEvsCache.find(e => e.id === id)).filter(Boolean);
+  const series = [...new Set(evs.map(pkgSeriesId))];
+  if (!evs.length || (series.length === 1 && !series[0])) return { id: null, n: evs.length };
+  if (series.length === 1) return { id: series[0], n: evs.length };
+  return { id: null, n: evs.length, mixed: true };
+}
+
+function dealSyncBrochure() {
+  const wrap = document.getElementById('dealBrochureWrap');
+  const sel = document.getElementById('dealBrochurePkg');
+  if (!wrap || !sel) return;
+  const st = _pkgCatalog ? dealBrochureState() : { id: null };
+  const note = document.getElementById('dealBrochureNote');
+  wrap.hidden = !st.id && !st.mixed;
+  wrap.querySelector('.deal-brochure-pick').hidden = !st.id;
+  if (st.mixed) {
+    note.textContent = 'These events come from different brochures. To pick a package for each one, use Custom package split.';
+    wrap.dataset.series = '';
+    return;
+  }
+  if (!st.id) { wrap.dataset.series = ''; return; }
+  if (wrap.dataset.series !== st.id) {
+    wrap.dataset.series = st.id;
+    wrap.dataset.n = st.n;
+    sel.innerHTML = pkgOptions(st.id, document.getElementById('dealPackageLabel').value);
+    note.textContent = '';
+    return;
+  }
+  // Another event of the same brochure ticked or unticked: the price follows
+  // the number of events, while the package and its details stay as they are
+  if (String(st.n) !== wrap.dataset.n) {
+    wrap.dataset.n = st.n;
+    dealBrochureRecheck();
+  }
+}
+
+// The package picked from the brochure, while the Package box still names it
+function dealBrochureRecheck() {
+  const wrap = document.getElementById('dealBrochureWrap');
+  if (!wrap || wrap.hidden || !wrap.dataset.series) return;
+  const p = pkgFind(wrap.dataset.series, document.getElementById('dealBrochurePkg').value);
+  if (p && p.name === document.getElementById('dealPackageLabel').value.trim()) dealBrochurePrice(p);
+}
+
+function dealUseBrochurePackage(pkgId, force) {
+  const seriesId = document.getElementById('dealBrochureWrap').dataset.series;
+  const p = pkgFind(seriesId, pkgId);
+  if (!p) return;
+  if (!force) {
+    document.getElementById('dealPackageLabel').value = p.name;
+    document.getElementById('dealPackageDetails').value = p.bullets.join('\n');
+  }
+  dealBrochurePrice(p, force);
+}
+
+// The deal value from a brochure package: its price for each event ticked. It
+// fills an empty value or one it filled before; a value typed by hand is kept
+// and a button offers the brochure total instead.
+function dealBrochurePrice(p, force) {
+  const n = Math.max(1, dealBrochureState().n);
+  const amountEl = document.getElementById('dealAmount');
+  const cur = document.getElementById('dealCurrency').value;
+  const note = document.getElementById('dealBrochureNote');
+  const was = parseFloat(amountEl.value) || 0;
+  const autoNow = amountEl.dataset.auto && was === parseFloat(amountEl.dataset.auto);
+  note.innerHTML = '';
+  if (!p.price) {
+    if (autoNow) amountEl.value = '';
+    amountEl.dataset.auto = '';
+    note.textContent = `${p.price_text} + VAT per event: type the agreed price as the deal value.`;
+  } else if (cur !== 'GBP') {
+    // A price in pounds is not a value in another currency: one it filled goes
+    if (autoNow) amountEl.value = '';
+    amountEl.dataset.auto = '';
+    note.textContent = `The brochure price is ${pkgPrice(p)} per event, in pounds. Type the deal value in ${cur}.`;
+  } else {
+    const total = p.price * n;
+    if (force || !was || autoNow) {
+      amountEl.value = total;
+      amountEl.dataset.auto = String(total);
+      note.textContent = n > 1 ? `Deal value set to ${pkgPrice(p)} per event for ${n} events.` : '';
+    } else if (Math.abs(was - total) >= 0.005) {
+      note.innerHTML = `The brochure price is ${esc(pkgPrice(p))} per event${n > 1 ? esc(`, £${Number(total).toLocaleString('en-GB')} for ${n} events`) : ''}. The deal value you typed is kept. <button type="button" class="dm-link" onclick="dealUseBrochurePackage('${esc(p.id)}', true)">Use ${esc('£' + Number(total).toLocaleString('en-GB'))}</button>`;
+    }
+  }
+  updateDealSplitPreview();
+  updateDealMoneySummary();
+}
+
+// ── The deal window: a package for each event (Custom package split) ──
+function dealUseRowPackage(evId, seriesId, pkgId) {
+  const p = pkgFind(seriesId, pkgId);
+  if (!p) return;
+  const row = _dealPackages[evId] || (_dealPackages[evId] = {});
+  row.label = p.name;
+  row.details = p.bullets.join('\n');
+  // The price fills the amount in pounds; an amount an earlier pick filled goes
+  // when this package has no single price or the deal is in another currency
+  const filledBefore = row.auto != null && String(row.amount) === String(row.auto);
+  const gbp = document.getElementById('dealCurrency').value === 'GBP';
+  if (p.price && gbp) { row.amount = p.price; row.auto = p.price; }
+  else if (filledBefore) { row.amount = ''; row.auto = null; }
+  renderDealPackageRows();
+  if (!p.price) showToast(`${p.name} is ${p.price_text} + VAT: type the agreed amount for this event.`);
+  else if (!gbp) showToast(`The brochure price is ${pkgPrice(p)}, in pounds. Type the amount in this deal's currency.`);
 }
 
 function filterDealEvents() {
@@ -12394,6 +12560,9 @@ function toggleDealPackageMode() {
     preview.classList.remove('hidden');
     single.classList.remove('hidden');
     updateDealSplitPreview();
+    const wrap = document.getElementById('dealBrochureWrap');
+    if (wrap) wrap.dataset.series = '';
+    dealSyncBrochure();
   }
 }
 
@@ -12410,6 +12579,8 @@ function renderDealPackageRows() {
     const evId = parseInt(cb.value);
     const label = cb.closest('label')?.querySelector('span')?.textContent || '';
     const existing = _dealPackages[evId] || {};
+    const seriesId = pkgSeriesId(_dealEvsCache.find(e => e.id === evId));
+    const brochure = seriesId ? `<div class="dpr-brochure"><span class="pkg-pick-lbl" aria-hidden="true">Brochure package</span><select data-search aria-label="Package from the brochure for ${esc(label)}" onchange="dealUseRowPackage(${evId}, '${esc(seriesId)}', this.value)">${pkgOptions(seriesId, existing.label)}</select></div>` : '';
     return `<div class="deal-package-item"><div class="deal-package-row">
       <span class="dpr-name" title="${esc(label)}">${esc(label)}</span>
       <input type="text" placeholder="Package e.g. Exhibitor" value="${esc(existing.label || '')}"
@@ -12417,7 +12588,7 @@ function renderDealPackageRows() {
       <span style="font:600 12px/1 var(--font-mono);color:var(--muted)">${sym}</span>
       <input type="number" min="0" step="0.01" placeholder="0.00" value="${existing.amount != null ? existing.amount : ''}"
         style="width:100px" oninput="dealPackageEdit(${evId},'amount',this.value)">
-    </div>
+    </div>${brochure}
     <textarea class="dpr-details" rows="2" placeholder="Package details for this event, one per line (goes on the invoice)"
       oninput="dealPackageEdit(${evId},'details',this.value)">${esc(existing.details || '')}</textarea></div>`;
   }).join('');
@@ -14085,12 +14256,15 @@ function igEventField(name) {
   sel.value = name || '';
   sel.addEventListener('change', () => {
     if (sel.value === '__other__') {
+      const card = sel.closest('.ig-event-card');
       const input = igEventText('');
       (sel.closest('.cbx') || sel).replaceWith(input);
+      igSyncPackagePick(card);
       input.focus();
       return;
     }
     igFillFromDeal(sel.closest('.ig-event-card'), sel.value);
+    igSyncPackagePick(sel.closest('.ig-event-card'));
   });
   return sel;
 }
@@ -14114,6 +14288,55 @@ function igFillFromDeal(card, name) {
   fill('.ig-ev-pkg', e.package_label || '');
   fill('.ig-ev-amt', alloc > 0 ? sym + fmt(alloc) : '');
   fill('.ig-ev-benefits', e.package_details || '');
+  igRecalcTotals(true);
+}
+
+// The package box under an event: that event's brochure packages, if it has any
+function igSyncPackagePick(card) {
+  const row = card && card.querySelector('.ig-pkg-row');
+  if (!row) return;
+  const nameEl = card.querySelector('.ig-ev-name');
+  const ev = nameEl && nameEl.tagName === 'SELECT' ? _igEvents.find(e => e.name === nameEl.value) : null;
+  const seriesId = pkgSeriesId(ev);
+  if (row.dataset.series === (seriesId || '')) return;
+  row.dataset.series = seriesId || '';
+  row.innerHTML = '';
+  row.hidden = !seriesId;
+  if (!seriesId) return;
+  const sel = document.createElement('select');
+  sel.className = 'ig-ev-brochure';
+  sel.dataset.search = '';
+  sel.setAttribute('aria-label', 'Package from the brochure');
+  sel.innerHTML = pkgOptions(seriesId, card.querySelector('.ig-ev-pkg')?.value);
+  sel.addEventListener('change', () => igUsePackage(card, pkgFind(seriesId, sel.value)));
+  const lbl = document.createElement('span');
+  lbl.className = 'pkg-pick-lbl';
+  lbl.setAttribute('aria-hidden', 'true');
+  lbl.textContent = 'Brochure package';
+  row.append(lbl, sel);
+}
+
+// A package picked from the brochure: its name, bullet points and price go on the line
+function igUsePackage(card, p) {
+  if (!card || !p) return;
+  card.querySelector('.ig-ev-pkg').value = p.name;
+  card.querySelector('.ig-ev-benefits').value = p.bullets.join('\n');
+  const amt = card.querySelector('.ig-ev-amt');
+  const sym = card.dataset.sym || '£';
+  const filledBefore = amt.dataset.auto && amt.value === amt.dataset.auto;
+  if (!p.price) {
+    if (filledBefore) amt.value = '';
+    amt.dataset.auto = '';
+    amt.placeholder = p.price_text;
+    showToast(`${p.name} is ${p.price_text} + VAT: type the agreed amount.`);
+  } else if (sym !== '£') {
+    showToast(`The brochure price is ${pkgPrice(p)}, in pounds. Type the amount in this deal's currency.`);
+  } else {
+    const typed = amt.value.trim() && !filledBefore && amt.value !== sym + fmt(p.price);
+    amt.value = sym + fmt(p.price);
+    amt.dataset.auto = amt.value;
+    if (typed) showToast(`Amount set to the brochure price, ${pkgPrice(p)}. Change it if a different price was agreed.`);
+  }
   igRecalcTotals(true);
 }
 
@@ -14153,8 +14376,14 @@ function igAddEventRow(name, pkg, amount, benefits) {
   b.placeholder = 'Package details for this event, one per line — e.g.\nSpeaker on a Panel (subject to availability)\n2 delegate passes';
   b.value = benefits || '';
 
-  card.append(row1, row2, b);
+  // The brochure's packages for the event, between the event and its package
+  const pk = document.createElement('div');
+  pk.className = 'ig-event-row ig-pkg-row';
+  pk.hidden = true;
+
+  card.append(row1, pk, row2, b);
   wrap.appendChild(card);
+  igSyncPackagePick(card);
 }
 
 // Fill the generator's invoice number with the next in sequence,
@@ -14213,7 +14442,7 @@ async function openInvoiceGenModal(dealId) {
   const deal = dealsData.find(d => d.id === dealId);
   if (!deal) return;
   try {
-    const r = await fetch('/api/portfolio-events');
+    const [r] = await Promise.all([fetch('/api/portfolio-events'), pkgLoad()]);
     const list = r.ok ? await r.json() : null;
     if (Array.isArray(list)) _igEvents = list.filter(ev => ev && ev.name);
   } catch { /* the list from last time, or a plain box */ }

@@ -10180,3 +10180,18 @@ body.is-staff .topbar-date { display: none; }
   .ds-evs-split { grid-column: 1; }
   .ds-ev-when { display: none; }
 }
+
+/* Packages from the event brochures: a picker above the package fields. */
+.deal-brochure[hidden], .deal-brochure-pick[hidden], .ig-pkg-row[hidden] { display: none !important; }
+.deal-brochure { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+.deal-brochure .cbx { width: 100%; }
+.dpr-brochure { display: flex; align-items: center; gap: 10px; }
+.dpr-brochure .cbx, .ig-pkg-row .cbx { flex: 1 1 auto; min-width: 0; width: auto; }
+.dpr-brochure .cbx-input, :root .modal .ig-event-row.ig-pkg-row .cbx > .cbx-input { font-weight: 400; }
+.pkg-pick-lbl { flex-shrink: 0; font: 500 12px/1.2 var(--font-sans); color: var(--muted); white-space: nowrap; }
+.deal-brochure-note:empty { display: none; }
+.deal-brochure-note {
+  padding: 8px 12px; border-radius: 3px; border-left: 3px solid var(--accent);
+  background: var(--surface-2); color: var(--muted); font: 400 12.5px/1.45 var(--font-sans);
+}
+.deal-brochure-note .dm-link { margin-left: 6px; font-size: 12.5px; }

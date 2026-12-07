@@ -1777,7 +1777,7 @@
         <div class="dm-row dm-row--money">
           <div class="dm-field">
             <label for="dealCurrency">Currency</label>
-            <select id="dealCurrency" onchange="updateDealSplitPreview();updateDealMoneySummary()">
+            <select id="dealCurrency" onchange="updateDealSplitPreview();updateDealMoneySummary();dealBrochureRecheck()">
               <option value="GBP">£ GBP</option><option value="USD">$ USD</option>
               <option value="AED">AED</option><option value="PHP">₱ PHP</option><option value="EUR">€ EUR</option>
             </select>
@@ -1836,6 +1836,13 @@
         </div>
         <div id="dealSplitPreview" class="dm-hint"></div>
         <div id="dealPackageSingle" class="deal-package-single dm-field">
+          <div id="dealBrochureWrap" class="deal-brochure" hidden>
+            <div class="deal-brochure-pick">
+              <label for="dealBrochurePkg">Package from the brochure <span class="dm-opt">fills the package, its details and the price</span></label>
+              <select id="dealBrochurePkg" data-search onchange="dealUseBrochurePackage(this.value)"></select>
+            </div>
+            <div id="dealBrochureNote" class="deal-brochure-note" aria-live="polite"></div>
+          </div>
           <label for="dealPackageLabel">Package</label>
           <input type="text" id="dealPackageLabel" placeholder="e.g. Exhibitor, Speaker, Delegate tickets" maxlength="120">
           <label for="dealPackageDetails" class="deal-package-details-lbl">Package details <span class="dm-opt">one per line · goes on the invoice</span></label>
