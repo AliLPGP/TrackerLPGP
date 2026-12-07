@@ -325,6 +325,46 @@ const server = app.listen(0, async () => {
   const byCompany = await (await fetch(`${base}/deals?company=${encodeURIComponent('Barings LLC')}`, { headers: KEY })).json();
   check('company filter uses the match key', byCompany.length === 2, JSON.stringify(byCompany.map((d) => d.id)));
 
+  console.log('\nPaging and the portal flag');
+  {
+    const r = await fetch(`${base}/deals?include_cancelled=1&limit=2&offset=2`, { headers: KEY });
+    const page2 = await r.json();
+    check('offset pages through the list', page2.length === 2 && r.headers.get('x-total-count') === '4', `${page2.length} / ${r.headers.get('x-total-count')}`);
+    check('a deal says whether it came from the staff portal', live.every((d) => d.from_portal === false));
+  }
+
+  console.log('\nA key that reads deals and nothing else');
+  {
+    process.env.OPS_BRIDGE_DEALS_KEY = 'test-deals-key';
+    const DKEY = { 'x-ops-key': 'test-deals-key' };
+    const get = (path, headers = DKEY) => fetch(`${base}${path}`, { headers });
+    const ping = await (await get('/ping')).json();
+    check('handshake works and says it is deals only', ping.ok === true && ping.scope === 'deals' && ping.counts.deals === 4 && !('events' in ping.counts), JSON.stringify(ping));
+    check('...while the main key still says all', (await (await get('/ping', KEY)).json()).scope === 'all');
+    const list = await (await get('/deals?include_cancelled=1')).json();
+    check('reads every deal', Array.isArray(list) && list.length === 4, String(list.length));
+    check('reads one deal', (await (await get('/deals/1')).json()).invoice_number === 'INV-1042');
+    check('bearer form works too', (await get('/deals', { authorization: 'Bearer test-deals-key' })).status === 200);
+    for (const path of ['/events', '/events/10/sponsors', '/companies', '/match?name=Barings']) {
+      check(`cannot read ${path.split('?')[0]}`, (await get(path)).status === 403);
+    }
+    const before = DB.deals.length;
+    const asDeals = { 'x-ops-key': 'test-deals-key', 'x-ops-write-key': 'test-write-key', 'content-type': 'application/json' };
+    check('cannot create a deal, even holding the write key', (await post('/deals', { company: 'Nope Ltd', amount: 1 }, asDeals)).status === 403 && DB.deals.length === before);
+    check('cannot change a deal', (await fetch(`${base}/deals/1`, { method: 'PATCH', headers: asDeals, body: JSON.stringify({ amount: 1 }) })).status === 403 && DB.deals.find((d) => d.id === 1).amount === '4000.00');
+    check('a wrong key is still refused', (await get('/deals', { 'x-ops-key': 'test-deals-ke' })).status === 401);
+    process.env.OPS_BRIDGE_DEALS_KEY = 'test-write-key';
+    check('a deals key set to the write key is ignored', (await get('/deals', { 'x-ops-key': 'test-write-key' })).status === 401);
+    process.env.OPS_BRIDGE_DEALS_KEY = 'test-secret-key';
+    check('a deals key set to the main key gives no narrower access than the main key', (await (await get('/ping', KEY)).json()).scope === 'all');
+    const mainKey = process.env.OPS_BRIDGE_KEY;
+    delete process.env.OPS_BRIDGE_KEY; process.env.OPS_BRIDGE_DEALS_KEY = 'test-deals-key';
+    check('works on its own when the main key is not set', (await get('/deals')).status === 200 && (await get('/ping', KEY)).status === 401);
+    process.env.OPS_BRIDGE_KEY = mainKey;
+    delete process.env.OPS_BRIDGE_DEALS_KEY;
+    check('unset again, it opens nothing', (await get('/deals')).status === 401);
+  }
+
   console.log('\nWrite auth');
   check(
     'write with only the read key → 401',

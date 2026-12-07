@@ -19,12 +19,31 @@ openssl rand -hex 32     # generate each secret separately
 | --- | --- | --- |
 | `OPS_BRIDGE_KEY` | Reads | Yes — unset, every route returns `503` |
 | `OPS_BRIDGE_WRITE_KEY` | Writes | No — unset, every write returns `503` |
+| `OPS_BRIDGE_DEALS_KEY` | Reading deals only | No — for a CRM that may see deals and nothing else |
 
 Set the same values on the sales CRM. **Use two different secrets**: a leaked
 read key must never be able to create a financial record.
 
 Read-only is the default posture. You get the match notice, the account
 allocations and the Event Performance page without enabling writes at all.
+
+### A deals-only key
+
+`OPS_BRIDGE_DEALS_KEY` is for a CRM that should see the deals and nothing
+else. It is sent the same way as the read key (`x-ops-key`, or
+`Authorization: Bearer`) and opens three routes, for reading only:
+
+| Route | Returns |
+| --- | --- |
+| `GET /api/bridge/ping` | Handshake, `scope: "deals"`, and the deal count |
+| `GET /api/bridge/deals` | Every deal, with the same filters as the full read key, paged with `offset` |
+| `GET /api/bridge/deals/:id` | One deal in full |
+
+Anything else with this key -- events, companies, match, sponsors, and every
+write, even alongside the write key -- is refused with `403`. Give each such
+CRM its own value, different from the other two keys (a value equal to either
+of them is ignored), so it can be switched off by changing that one key
+without touching the apps that share the read key.
 
 ## Auth
 
@@ -44,7 +63,13 @@ browser.
 | `GET /api/bridge/companies[?slim=1]` | Every company with deals, grouped |
 | `GET /api/bridge/events` | Portfolio events with allocated and paid revenue |
 | `GET /api/bridge/events/:id/sponsors` | Who's sponsoring one event, for how much, and the signer's initials |
+| `GET /api/bridge/deals[?initials=&company=&status=&include_cancelled=1&limit=&offset=]` | Deals, newest first |
 | `GET /api/bridge/deals/:id` | One deal in full |
+
+`GET /deals` returns up to 500 deals at a time (`limit`, default 200); page on
+with `offset`, and `X-Total-Count` says how many match. Cancelled deals are
+left out unless `include_cancelled=1`. Each deal carries `from_portal`: true
+when a salesperson added it in the staff portal, false when the office did.
 
 Every event -- on `/events` and inside a deal's, a match's or a company's
 `events[]` -- carries the programme fields:

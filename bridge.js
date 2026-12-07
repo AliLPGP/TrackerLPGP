@@ -6,12 +6,17 @@
 // sponsoring?", and — when explicitly enabled — lets the CRM record deals
 // without the tracker ceasing to be the single source of truth for money.
 //
-// Two secrets, two postures:
+// Three secrets, three postures:
 //   OPS_BRIDGE_KEY        (x-ops-key)       reads. Always required.
 //   OPS_BRIDGE_WRITE_KEY  (x-ops-write-key) writes. Absent ⇒ every write 503s.
+//   OPS_BRIDGE_DEALS_KEY  (x-ops-key)       optional: a key of its own for a
+//                                           CRM that may read deals and nothing
+//                                           else (/ping, /deals, /deals/:id),
+//                                           and never write.
 //
 // They are deliberately separate: a leaked read key must never be able to
-// create a financial record. Neither is the admin session cookie, because the
+// create a financial record, and a deals-only CRM can be switched off by
+// changing its key without touching the apps that share the read key. Neither is the admin session cookie, because the
 // caller is another service rather than a logged-in browser.
 // ─────────────────────────────────────────────────────────────────────────────
 const express = require('express');
@@ -148,6 +153,8 @@ function shapeDeal(row) {
     agreement_file: row.invoice1_name || '',
     signed_file: row.invoice2_name || '',
     notes: row.notes || '',
+    // Added by a salesperson in the staff portal rather than by the office
+    from_portal: Boolean(row.from_portal),
     created_at: row.created_at,
     events: events
       .filter((e) => e && e.event_id != null)
@@ -227,7 +234,7 @@ const DEAL_SELECT = `
          d.notes, d.paid_inc_vat, d.tax_vat, d.invoice_date, d.paid_date, d.bank,
          d.invoice_number, d.invoice_agreement_sent, d.signature_received,
          d.initials, d.deal_month, d.fiscal_year, d.stage_cancelled, d.is_flagged,
-         d.created_at, d.invoice1_name, d.invoice2_name,
+         d.created_at, d.invoice1_name, d.invoice2_name, d.from_portal,
          COALESCE(json_agg(
            json_build_object(
              'event_id', pe.id,
@@ -274,9 +281,21 @@ function parseDate(v) {
 function createBridgeRouter({ q, ensureDb, insertDealEvents }) {
   const router = express.Router();
 
+  // What the deals-only key may open: reading deals, and the handshake.
+  const DEALS_ONLY_ROUTES = [/^\/ping\/?$/, /^\/deals\/?$/, /^\/deals\/[^/]+\/?$/];
+
+  // The deals-only key, unless it is set to the same value as one of the
+  // other two: then it would be no narrower than they are, so it is ignored.
+  function dealsOnlyKey() {
+    const k = process.env.OPS_BRIDGE_DEALS_KEY;
+    if (!k || k === process.env.OPS_BRIDGE_KEY || k === process.env.OPS_BRIDGE_WRITE_KEY) return null;
+    return k;
+  }
+
   function requireBridgeKey(req, res, next) {
     const expected = process.env.OPS_BRIDGE_KEY;
-    if (!expected) {
+    const dealsOnly = dealsOnlyKey();
+    if (!expected && !dealsOnly) {
       return res.status(503).json({
         error: 'Ops bridge is not configured. Set OPS_BRIDGE_KEY on the tracker.',
       });
@@ -284,10 +303,19 @@ function createBridgeRouter({ q, ensureDb, insertDealEvents }) {
     const header = req.get('x-ops-key') || '';
     const bearer = (req.get('authorization') || '').replace(/^Bearer\s+/i, '');
     const supplied = header || bearer;
-    if (!supplied || !timingSafeCompare(supplied, expected)) {
-      return res.status(401).json({ error: 'Invalid ops bridge key' });
+    if (supplied && expected && timingSafeCompare(supplied, expected)) {
+      req.bridgeScope = 'all';
+      return next();
     }
-    return next();
+    if (supplied && dealsOnly && timingSafeCompare(supplied, dealsOnly)) {
+      // Reading deals only: no events list, no company views, and never a write
+      if (req.method !== 'GET' || !DEALS_ONLY_ROUTES.some((re) => re.test(req.path))) {
+        return res.status(403).json({ error: 'This key can only read deals: GET /ping, /deals and /deals/:id.' });
+      }
+      req.bridgeScope = 'deals';
+      return next();
+    }
+    return res.status(401).json({ error: 'Invalid ops bridge key' });
   }
 
   // Wrap every handler so a DB cold start or query blow-up returns JSON rather
@@ -332,7 +360,11 @@ function createBridgeRouter({ q, ensureDb, insertDealEvents }) {
   // Health / handshake — lets the CRM settings page verify the key works.
   router.get(
     '/ping',
-    handle(async (_req, res) => {
+    handle(async (req, res) => {
+      if (req.bridgeScope === 'deals') {
+        const { rows } = await q(`SELECT (SELECT COUNT(*) FROM deals) AS deals`);
+        return res.json({ ok: true, service: 'trackerlpgp-ops-bridge', version: 1, scope: 'deals', counts: { deals: Number(rows[0].deals) } });
+      }
       const { rows } = await q(
         `SELECT
            (SELECT COUNT(*) FROM deals) AS deals,
@@ -343,6 +375,7 @@ function createBridgeRouter({ q, ensureDb, insertDealEvents }) {
         ok: true,
         service: 'trackerlpgp-ops-bridge',
         version: 1,
+        scope: 'all',
         counts: {
           deals: Number(rows[0].deals),
           events: Number(rows[0].events),
@@ -499,6 +532,8 @@ function createBridgeRouter({ q, ensureDb, insertDealEvents }) {
     '/deals',
     handle(async (req, res) => {
       const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 200, 1), 500);
+      // Paging past the first 500: ?offset=500&limit=500. X-Total-Count says how many match.
+      const offset = Math.max(parseInt(req.query.offset, 10) || 0, 0);
       const { rows } = await q(`${DEAL_SELECT} GROUP BY d.id ORDER BY d.created_at DESC`);
       let deals = rows.map(shapeDeal);
 
@@ -520,7 +555,8 @@ function createBridgeRouter({ q, ensureDb, insertDealEvents }) {
 
       if (req.query.include_cancelled !== '1') deals = deals.filter((d) => !d.cancelled);
 
-      res.json(deals.slice(0, limit));
+      res.set('X-Total-Count', String(deals.length));
+      res.json(deals.slice(offset, offset + limit));
     })
   );
 
