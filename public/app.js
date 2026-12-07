@@ -13965,19 +13965,79 @@ async function mdDelete() {
 // Add an event card to the invoice generator. Each event carries its own
 // package and its own benefit bullet points — mirroring the deal tracker's
 // custom package split (e.g. London = Exhibitor, Miami = Delegate Tickets).
+let _igEvents = [];   // the events to choose from, loaded when the window opens
+let _igLinked = [];   // the deal's own events, with its package and amount for each
+
+// The event is picked from the events list: type to search, newest year first.
+// A name that is not in the list (an older invoice's wording) is kept as it is,
+// and "+ Type a name not in the list" turns the box into a plain one.
+function igEventField(name) {
+  if (!_igEvents.length) return igEventText(name);
+  const sel = document.createElement('select');
+  sel.className = 'ig-ev-name';
+  sel.dataset.search = '';
+  sel.setAttribute('aria-label', 'Event');
+  const yearOf = ev => String(ev.programme_year || String(ev.event_date || '').slice(0, 4) || '');
+  const years = new Map();
+  for (const ev of _igEvents) {
+    const y = yearOf(ev) || 'No date yet';
+    if (!years.has(y)) years.set(y, []);
+    years.get(y).push(ev);
+  }
+  const when = ev => (ev.date_tbc === 'date' || !ev.event_date) ? '9999' : String(ev.event_date).slice(0, 10);
+  const opt = ev => `<option value="${esc(ev.name)}" data-sub="${esc([fmtEventDate(ev, { long: true }), ev.location].filter(Boolean).join(' · '))}">${esc(ev.name)}</option>`;
+  let html = '<option value="">Choose an event</option>';
+  if (name && !_igEvents.some(ev => ev.name === name)) html += `<option value="${esc(name)}" data-sub="As written on this deal">${esc(name)}</option>`;
+  html += [...years.keys()].sort((a, b) => b.localeCompare(a)).map(y =>
+    `<optgroup label="${esc(y)}">${years.get(y).sort((a, b) => when(a).localeCompare(when(b)) || a.name.localeCompare(b.name)).map(opt).join('')}</optgroup>`).join('');
+  html += '<option value="__other__">+ Type a name not in the list…</option>';
+  sel.innerHTML = html;
+  sel.value = name || '';
+  sel.addEventListener('change', () => {
+    if (sel.value === '__other__') {
+      const input = igEventText('');
+      (sel.closest('.cbx') || sel).replaceWith(input);
+      input.focus();
+      return;
+    }
+    igFillFromDeal(sel.closest('.ig-event-card'), sel.value);
+  });
+  return sel;
+}
+
+function igEventText(name) {
+  const n = document.createElement('input');
+  n.type = 'text'; n.className = 'ig-ev-name';
+  n.placeholder = 'Event name as it should read on the invoice';
+  n.value = name || '';
+  return n;
+}
+
+// An event of the deal's own, picked again: its package and amount come with it
+// into any of those boxes that are still empty
+function igFillFromDeal(card, name) {
+  const e = card && _igLinked.find(x => x.event_name === name);
+  if (!e) return;
+  const sym = card.dataset.sym || '£';
+  const fill = (sel, v) => { const el = card.querySelector(sel); if (el && !el.value.trim() && v) el.value = v; };
+  const alloc = parseFloat(e.allocated_amount) || 0;
+  fill('.ig-ev-pkg', e.package_label || '');
+  fill('.ig-ev-amt', alloc > 0 ? sym + fmt(alloc) : '');
+  fill('.ig-ev-benefits', e.package_details || '');
+  igRecalcTotals(true);
+}
+
 function igAddEventRow(name, pkg, amount, benefits) {
   const wrap = document.getElementById('igEventsList');
   if (!wrap) return;
   const card = document.createElement('div');
   card.className = 'ig-event-card';
+  card.dataset.sym = wrap.dataset.sym || '£';
 
   // Row 1: full-width event name + remove button
   const row1 = document.createElement('div');
   row1.className = 'ig-event-row';
-  const n = document.createElement('input');
-  n.type = 'text'; n.className = 'ig-ev-name';
-  n.placeholder = 'Event — e.g. 4th Annual CFO Summit';
-  n.value = name || '';
+  const n = igEventField(name);
   const x = document.createElement('button');
   x.type = 'button'; x.className = 'ig-ev-del'; x.title = 'Remove event';
   x.textContent = '✕';
@@ -14056,12 +14116,17 @@ function igCollectEventObjs() {
     pkg: c.querySelector('.ig-ev-pkg').value.trim(),
     amount: c.querySelector('.ig-ev-amt').value.trim(),
     benefits: c.querySelector('.ig-ev-benefits').value.split('\n').map(s => s.trim()).filter(Boolean)
-  })).filter(e => e.name);
+  })).filter(e => e.name && e.name !== '__other__');
 }
 
-function openInvoiceGenModal(dealId) {
+async function openInvoiceGenModal(dealId) {
   const deal = dealsData.find(d => d.id === dealId);
   if (!deal) return;
+  try {
+    const r = await fetch('/api/portfolio-events');
+    const list = r.ok ? await r.json() : null;
+    if (Array.isArray(list)) _igEvents = list.filter(ev => ev && ev.name);
+  } catch { /* the list from last time, or a plain box */ }
   const sym = { GBP:'£', USD:'$', AED:'AED ', PHP:'₱', EUR:'€' }[deal.currency] || '£';
   const amtEx = deal.amount || '';
   const vatAmt = deal.tax_vat ? String(parseFloat(deal.tax_vat).toLocaleString('en-GB', { minimumFractionDigits: 0, maximumFractionDigits: 0 })) : '';
@@ -14079,7 +14144,9 @@ function openInvoiceGenModal(dealId) {
   // Pre-fill events from the deal's linked events, carrying over any
   // custom package allocation (label + per-event amount)
   document.getElementById('igEventsList').innerHTML = '';
+  document.getElementById('igEventsList').dataset.sym = sym;
   const linked = Array.isArray(deal.events) ? deal.events.filter(e => e.event_name) : [];
+  _igLinked = linked;
   if (linked.length) {
     linked.forEach(e => {
       const alloc = parseFloat(e.allocated_amount) || 0;

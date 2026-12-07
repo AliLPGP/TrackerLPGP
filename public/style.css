@@ -10151,3 +10151,11 @@ body.is-staff .topbar-date { display: none; }
   .ds-foot-note { flex-basis: 100%; }
 }
 @media (prefers-reduced-motion: reduce) { .ds-busy { animation: none; } .ds-item { transition: none; } }
+
+/* Type-to-search boxes inside a window keep room for their arrow and clear button
+   (the window's own field padding would otherwise run the text under them) */
+:root .modal .cbx > .cbx-input { padding-right: 30px !important; }
+:root .modal .cbx.cbx--clearable > .cbx-input { padding-right: 52px !important; }
+/* Invoice: the event is picked from the list, the box as wide as the row */
+.ig-event-row .cbx { flex: 1 1 auto; min-width: 0; }
+:root .modal .ig-event-row .cbx > .cbx-input { font-weight: 600; }
