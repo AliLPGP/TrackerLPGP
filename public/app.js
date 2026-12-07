@@ -8678,7 +8678,6 @@ let _dealRangeTo   = '';  // YYYY-MM
 let _selectedDealIds = new Set();
 let _lastInvoiceId = null;
 let _nextInvoiceNum = null;
-let _importRows = [];
 
 /** Deals filed under a different year from their events, offered as one fix. */
 async function checkDealsToRefile() {
@@ -9014,7 +9013,7 @@ function renderDealsTable() {
     // Nothing matches the filters is not the same as no deals at all
     const narrowed = dealsData.length > 0;
     empty.querySelector('.empty-title').textContent = narrowed ? 'No deals match' : 'No deals here yet';
-    empty.querySelector('.empty-hint').textContent = narrowed ? 'Nothing fits the search and filters above. Clear them to see every deal.' : 'Add a deal, or bring them in from a spreadsheet with Import CSV.';
+    empty.querySelector('.empty-hint').textContent = narrowed ? 'Nothing fits the search and filters above. Clear them to see every deal.' : 'Add a deal, or bring them in with Update from spreadsheet.';
     empty.querySelector('[data-empty="add"]').hidden = narrowed;
     empty.querySelector('[data-empty="clear"]').hidden = !narrowed;
     empty.classList.remove('hidden');
@@ -12596,179 +12595,502 @@ async function deleteSelectedDeals() {
   loadPortfolio();
 }
 
-// ─── DEAL CSV IMPORT ──────────────────────────────────────────────────────────
+// ─── DEALS: UPDATE FROM SPREADSHEET ───────────────────────────────────────────
+// The office keeps its deals in a spreadsheet too. A newer copy is set beside the
+// Deals list: rows that are already here are matched to their deal (by invoice
+// number, else by name in the same year), so nothing is added twice. The window
+// shows what would be added and changed, and nothing is saved until the person
+// says so. A blank cell never wipes what the tracker holds.
+const DS_MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const DS_SYM = { GBP: '£', USD: '$', EUR: '€' };
+let _ds = null;
 
-function openDealImport() {
-  _importRows = [];
-  document.getElementById('dealImportFile').value = '';
-  document.getElementById('dealImportPreview').innerHTML = '';
-  document.getElementById('dealImportBtn').disabled = true;
-  openModal('dealImportModal');
+function loadSheetJS() {
+  if (window.XLSX) return Promise.resolve(window.XLSX);
+  if (window._sheetJSLoading) return window._sheetJSLoading;
+  window._sheetJSLoading = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
+    s.onload = () => resolve(window.XLSX);
+    s.onerror = () => { window._sheetJSLoading = null; s.remove(); reject(new Error('Could not load the spreadsheet reader')); };
+    document.head.appendChild(s);
+  });
+  return window._sheetJSLoading;
 }
 
-function previewDealImport(input) {
-  const file = input.files[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = e => {
-    const text = e.target.result;
-    _importRows = parseDealCSV(text);
-    const preview = document.getElementById('dealImportPreview');
-    const btn = document.getElementById('dealImportBtn');
-    if (!_importRows.length) {
-      preview.innerHTML = '<span style="color:var(--danger)">No valid rows found. Make sure the CSV has a Company or Title column.</span>';
-      btn.disabled = true;
-      return;
-    }
-    preview.innerHTML = `<div style="color:var(--success);margin-bottom:8px">✓ Found <strong>${_importRows.length}</strong> deals to import.</div>
-      <div style="max-height:160px;overflow-y:auto;border:1px solid var(--border);border-radius:3px;font-size:0.75rem">
-        <table style="width:100%"><thead><tr style="background:var(--bg-2)">
-          <th style="padding:4px 8px">Company</th><th style="padding:4px 8px">Amount</th>
-          <th style="padding:4px 8px">Invoice #</th><th style="padding:4px 8px">Invoice date</th><th style="padding:4px 8px">By</th>
-        </tr></thead><tbody>
-          ${_importRows.slice(0,20).map(r=>`<tr>
-            <td style="padding:3px 8px">${esc(r.company||'')}</td>
-            <td style="padding:3px 8px">${r.amount||'—'}</td>
-            <td style="padding:3px 8px;font-size:0.7rem;font-family:monospace">${esc(r.invoice_number||'')}</td>
-            <td style="padding:3px 8px">${r.invoice_date||'—'}</td>
-            <td style="padding:3px 8px">${esc(r.initials||'')}</td>
-          </tr>`).join('')}
-          ${_importRows.length > 20 ? `<tr><td colspan="5" style="padding:4px 8px;color:var(--muted)">...and ${_importRows.length-20} more</td></tr>` : ''}
-        </tbody></table>
-      </div>`;
-    btn.disabled = false;
-  };
-  reader.readAsText(file);
+function dsYears() {
+  const years = new Set([String(new Date().getFullYear()), ...dealExtraYears()]);
+  (dealsData || []).forEach(d => { const y = dealYearOf(d); if (y) years.add(String(y)); });
+  return [...years].sort((a, b) => b.localeCompare(a));
 }
 
-function parseDealCSV(text) {
-  const lines = text.split(/\r?\n/).filter(l => l.trim());
-  if (lines.length < 2) return [];
-  // Parse header row (handle quoted fields)
-  const parseRow = row => {
-    const cols = []; let cur = ''; let inQ = false;
-    for (let i = 0; i < row.length; i++) {
-      const c = row[i];
-      if (c === '"') { inQ = !inQ; }
-      else if (c === ',' && !inQ) { cols.push(cur.trim()); cur = ''; }
-      else cur += c;
-    }
-    cols.push(cur.trim());
-    return cols;
-  };
-  const headers = parseRow(lines[0]).map(h => h.toLowerCase().replace(/[^a-z0-9]/g,'_').replace(/_+/g,'_').replace(/^_|_$/g,''));
-  // Map known column names
-  const colMap = {
-    company: ['company','company_name','client','client_name'],
-    title: ['title','deal_title','deal','name','description'],
-    amount: ['amount','deal_value','value','deal_amount','contract_value'],
-    currency: ['currency','ccy'],
-    paid_inc_vat: ['paid_inc_vat','paid','paid_amount','payment','paid_inc_vat_'],
-    tax_vat: ['tax_vat','vat','tax','vat_amount','tax_amount'],
-    invoice_number: ['invoice_number','invoice_no','invoice','invoice_num','lpgp'],
-    invoice_date: ['invoice_date','date_invoice','inv_date','invoice_issued','date_invoice_issued'],
-    paid_date: ['paid_date','date_paid','payment_date'],
-    bank: ['bank','payment_method','method'],
-    invoice_agreement_sent: ['invoice_agreement_sent','sent','agreement_sent','inv_sent'],
-    signature_received: ['signature_received','signed','signature','sig'],
-    initials: ['initials','by','sales','rep'],
-    deal_month: ['month','deal_month','business_month','month_label'],
-    notes: ['notes','note','comments','comment']
-  };
-  const findCol = (aliases) => {
-    for (const a of aliases) {
-      const idx = headers.indexOf(a);
-      if (idx !== -1) return idx;
-    }
-    // Partial match
-    for (const a of aliases) {
-      const idx = headers.findIndex(h => h.includes(a) || a.includes(h));
-      if (idx !== -1) return idx;
-    }
-    return -1;
-  };
-  const idxMap = {};
-  for (const [field, aliases] of Object.entries(colMap)) idxMap[field] = findCol(aliases);
+function openDealSheet() {
+  const years = dsYears();
+  const withDeals = (dealsData || []).map(dealYearOf).filter(Boolean).map(String).sort().pop();
+  const year = _dealYearFilter !== 'all' ? _dealYearFilter : (withDeals || String(new Date().getFullYear()));
+  _ds = { year, book: null, tab: '', fileName: '', rows: [], items: null, dec: new Map(), busy: false, done: null };
+  const sel = document.getElementById('dsYear');
+  sel.innerHTML = (years.includes(year) ? years : [year, ...years]).map(y => `<option value="${y}"${y === year ? ' selected' : ''}>${y}</option>`).join('');
+  dsRender();
+  openModal('dealSheetModal');
+}
 
-  const results = [];
-  for (let i = 1; i < lines.length; i++) {
-    const cols = parseRow(lines[i]);
-    const get = field => (idxMap[field] >= 0 ? (cols[idxMap[field]] || '').trim() : '');
-    const company = get('company');
-    const title = get('title') || company;
-    if (!company && !title) continue;
-    const parseDate = s => {
-      if (!s) return null;
-      // Try DD/MM/YYYY or DD/MM/YY
-      const m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
-      if (m) {
-        const yr = m[3].length === 2 ? '20'+m[3] : m[3];
-        return `${yr}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`;
+function closeDealSheet() {
+  closeModal('dealSheetModal');
+  _ds = null;
+}
+
+function dsSetYear(y) {
+  if (!_ds) return;
+  _ds.year = y;
+  if (_ds.rows.length) dsPreview();
+}
+
+function dsSetTab(name) {
+  if (!_ds || !_ds.book) return;
+  _ds.tab = name;
+  dsReadTab();
+}
+
+async function dsPickFile(input) {
+  const file = input.files && input.files[0];
+  if (!file || !_ds) return;
+  try { if (input.tagName) input.value = ''; } catch {}
+  _ds.fileName = file.name; _ds.book = null;
+  _ds.items = null; _ds.rows = []; _ds.error = ''; _ds.busy = 'Reading the spreadsheet…';
+  dsRender();
+  // A CSV is read as the text it is: the spreadsheet reader would guess at its
+  // dates (month first) and misread a £ saved as UTF-8
+  const isCsv = /\.csv$/i.test(file.name) || file.type === 'text/csv';
+  try {
+    if (!isCsv) {
+      const XLSX = await loadSheetJS().catch(() => { throw new Error('The spreadsheet reader did not load. Check the connection, or save the sheet as CSV and try again.'); });
+      const buf = await file.arrayBuffer();
+      _ds.book = XLSX.read(buf, { type: 'array', cellStyles: true, cellNF: true, cellDates: false });
+      const names = _ds.book.SheetNames;
+      // The tab named after the year, if there is one; else the first
+      _ds.tab = names.find(n => n.includes(_ds.year)) || names[0];
+      const ym = _ds.tab.match(/\b(20\d{2})\b/);
+      if (ym && ym[1] !== _ds.year) dsUseYear(ym[1]);
+      dsReadTab();
+    } else {
+      _ds.book = null; _ds.tab = '';
+      _ds.rows = dsRowsFromGrid(dsCsvGrid((await file.text()).replace(/^\uFEFF/, '')));
+      dsAfterRead();
+    }
+  } catch (e) {
+    _ds.busy = false; _ds.error = e.message || 'Could not read this file.';
+    dsRender();
+  }
+}
+
+function dsUseYear(y) {
+  const sel = document.getElementById('dsYear');
+  if (![...sel.options].some(o => o.value === y)) sel.insertAdjacentHTML('afterbegin', `<option value="${y}">${y}</option>`);
+  sel.value = y; _ds.year = y;
+}
+
+function dsReadTab() {
+  const XLSX = window.XLSX;
+  const ws = _ds.book.Sheets[_ds.tab];
+  const grid = [];
+  if (ws && ws['!ref']) {
+    const r = XLSX.utils.decode_range(ws['!ref']);
+    for (let R = r.s.r; R <= Math.min(r.e.r, r.s.r + 5000); R++) {
+      const line = [];
+      for (let C = r.s.c; C <= Math.min(r.e.c, r.s.c + 60); C++) line.push(ws[XLSX.utils.encode_cell({ r: R, c: C })] || null);
+      grid.push({ n: R + 1, cells: line });
+    }
+    // A merged block (a month written once for several rows) reads as its top-left
+    // cell's value; its fill stays with the row it is on
+    for (const m of ws['!merges'] || []) {
+      const cell = ws[XLSX.utils.encode_cell(m.s)];
+      if (!cell) continue;
+      const top = { t: cell.t, v: cell.v, w: cell.w, z: cell.z };
+      for (let R = m.s.r; R <= m.e.r; R++) for (let C = m.s.c; C <= m.e.c; C++) {
+        const g = grid[R - r.s.r];
+        if (g && C - r.s.c < g.cells.length && !g.cells[C - r.s.c]) g.cells[C - r.s.c] = top;
       }
-      // Try YYYY-MM-DD
-      if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0,10);
-      return null;
-    };
-    const parseBool = s => ['yes','true','1','y','✓','✅'].includes((s||'').toLowerCase());
-    results.push({
-      company, title,
-      amount: get('amount').replace(/[£$€,\s]/g,'') || '0',
-      currency: get('currency').toUpperCase() || 'GBP',
-      paid_inc_vat: get('paid_inc_vat').replace(/[£$€,\s]/g,'') || null,
-      tax_vat: get('tax_vat').replace(/[£$€,\s]/g,'') || null,
-      invoice_number: get('invoice_number'),
-      invoice_date: parseDate(get('invoice_date')),
-      paid_date: parseDate(get('paid_date')),
-      bank: get('bank'),
-      invoice_agreement_sent: parseBool(get('invoice_agreement_sent')),
-      signature_received: parseBool(get('signature_received')),
-      initials: get('initials').toUpperCase(),
-      deal_month: get('deal_month'),
-      notes: get('notes')
-    });
+    }
   }
-  return results;
+  _ds.rows = dsRowsFromGrid(grid);
+  dsAfterRead();
 }
 
-async function runDealImport() {
-  if (!_importRows.length) return;
-  const importYear = document.getElementById('dealImportYear')?.value;
-  if (!importYear) { showToast('Please select a fiscal year first', 'error'); return; }
-  const btn = document.getElementById('dealImportBtn');
-  btn.disabled = true;
-  btn.textContent = 'Importing…';
-  let ok = 0, fail = 0;
-  for (const row of _importRows) {
-    const body = {
-      title: row.title || row.company,
-      company: row.company,
-      contact_name: '',
-      initials: row.initials || '',
-      stage: 'Prospect',
-      fiscal_year: parseInt(importYear),
-      currency: row.currency || 'GBP',
-      amount: parseFloat(row.amount) || 0,
-      paid_inc_vat: row.paid_inc_vat ? parseFloat(row.paid_inc_vat) : null,
-      tax_vat: row.tax_vat ? parseFloat(row.tax_vat) : null,
-      invoice_number: row.invoice_number || '',
-      invoice_date: row.invoice_date || null,
-      paid_date: row.paid_date || null,
-      bank: row.bank || '',
-      invoice_agreement_sent: !!row.invoice_agreement_sent,
-      signature_received: !!row.signature_received,
-      deal_month: row.deal_month || '',
-      notes: row.notes || '',
-      event_ids: []
-    };
-    try {
-      const res = await fetch('/api/deals', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
-      if (res.ok) ok++; else fail++;
-    } catch { fail++; }
+function dsAfterRead() {
+  _ds.busy = false;
+  if (!_ds.rows.length) {
+    _ds.error = _ds.headerFound
+      ? 'The sheet has a Company column, but no rows with a company in them.'
+      : 'No “Company” column was found. The first rows of the sheet need a heading row with Company in it.';
+    dsRender();
+    return;
   }
-  btn.textContent = 'Import';
-  closeModal('dealImportModal');
-  showToast(`Imported ${ok} deal${ok !== 1 ? 's' : ''}${fail ? ` (${fail} failed)` : ''}`, ok > 0 ? 'success' : 'error');
-  if (ok > 0) loadDeals();
+  dsPreview();
+}
+
+// A plain CSV, for when the spreadsheet reader cannot load: every cell is text
+function dsCsvGrid(text) {
+  const out = []; let row = [], cur = '', q = false, n = 1;
+  const push = () => { row.push(cur.trim() ? { t: 's', v: cur.trim(), w: cur.trim() } : null); cur = ''; };
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"' && text[i + 1] === '"') { cur += '"'; i++; } else if (c === '"') q = false; else cur += c; continue; }
+    if (c === '"') q = true;
+    else if (c === ',') push();
+    else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; push(); out.push({ n: n++, cells: row }); row = []; }
+    else cur += c;
+  }
+  if (cur || row.length) { push(); out.push({ n: n++, cells: row }); }
+  return out;
+}
+
+// Which tracker field a column heading is
+function dsField(head) {
+  const h = String(head || '').toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]/g, '');
+  if (!h) return null;
+  if (h.includes('month')) return 'deal_month';
+  if (h.includes('company') || h === 'client' || h === 'clientname') return 'company';
+  if (h.includes('signature') || h === 'signed') return 'signature_received';
+  if (h.includes('agreement') || h === 'sent' || h === 'invoicesent') return 'invoice_agreement_sent';
+  if ((h.includes('paid') && h.includes('date')) || h === 'paymentdate') return 'paid_date';
+  if (h.includes('invoice') && (h.includes('date') || h.includes('issued'))) return 'invoice_date';
+  if (h.includes('invoice') && (h.includes('number') || h.includes('num') || h.endsWith('no') || h === 'invoice')) return 'invoice_number';
+  if (h.includes('paid')) return 'paid_inc_vat';
+  if (h.includes('vat') || h === 'tax') return 'tax_vat';
+  if (h.startsWith('deal') || h.includes('amount') || h === 'net' || h === 'value') return 'amount';
+  if (h.includes('bank') || h === 'paymentvia' || h === 'bari' || h === 'method') return 'bank';
+  if (h.startsWith('note') || h.startsWith('comment')) return 'notes';
+  if (h.startsWith('initial') || h === 'by' || h === 'rep') return 'initials';
+  if (h === 'currency' || h === 'ccy') return 'currency';
+  return null;
+}
+
+const dsText = c => (c == null ? '' : String(c.w != null ? c.w : c.v == null ? '' : c.v)).replace(/\s+/g, ' ').trim();
+const dsIsDate = c => c && c.t === 'n' && window.XLSX && c.z && window.XLSX.SSF.is_date(c.z);
+const dsPad = n => String(n).padStart(2, '0');
+
+function dsMoney(c) {
+  if (!c) return null;
+  if (c.t === 'n' && !dsIsDate(c)) return Math.round(c.v * 100) / 100;
+  const s = dsText(c).replace(/[^0-9.()\-]/g, '');
+  if (!s || s === '-') return null;
+  const n = parseFloat(s.replace(/^\((.*)\)$/, '-$1'));
+  return Number.isFinite(n) ? Math.round(n * 100) / 100 : null;
+}
+
+function dsCurrency(...cells) {
+  for (const c of cells) {
+    const s = c ? `${c.z || ''} ${dsText(c)}` : '';
+    if (s.includes('£') || /GBP/i.test(s)) return 'GBP';
+    if (s.includes('€') || /EUR/i.test(s)) return 'EUR';
+    if (s.includes('$') || /USD/i.test(s)) return 'USD';
+  }
+  return '';
+}
+
+// A real date cell is read exactly; a date typed as text is read day first
+// unless it cannot be (13/..), and is flagged when the sheet mixes both ways.
+function dsDateParts(c) {
+  if (!c) return null;
+  if (dsIsDate(c)) { const p = window.XLSX.SSF.parse_date_code(c.v); return p ? { y: p.y, m: p.m, d: p.d, exact: true } : null; }
+  const s = dsText(c);
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return { y: +m[1], m: +m[2], d: +m[3], exact: true };
+  m = s.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2}|\d{4})$/);
+  if (m) return { a: +m[1], b: +m[2], y: m[3].length === 2 ? 2000 + +m[3] : +m[3], text: s };
+  m = s.match(/^(\d{1,2})(?:st|nd|rd|th)?[\s\-]+([A-Za-z]{3})[a-z]*\.?,?[\s\-]+(\d{2}|\d{4})$/);
+  if (m) { const i = DS_MON.findIndex(x => x.toLowerCase() === m[2].toLowerCase()); if (i >= 0) return { y: m[3].length === 2 ? 2000 + +m[3] : +m[3], m: i + 1, d: +m[1], exact: true }; }
+  m = s.match(/^([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})$/);
+  if (m) { const i = DS_MON.findIndex(x => x.toLowerCase() === m[1].toLowerCase()); if (i >= 0) return { y: +m[3], m: i + 1, d: +m[2], exact: true }; }
+  return null;
+}
+
+function dsMonthOf(c) {
+  if (!c) return '';
+  const s = dsText(c);
+  // "26-Oct", "26 - Oct", "Oct-26", "October 2026": the server reads these
+  if (/^\d{2}\s*[-–/ ]\s*[A-Za-z]{3}/.test(s) || /^[A-Za-z]{3}/.test(s)) return s;
+  if (dsIsDate(c)) { const p = window.XLSX.SSF.parse_date_code(c.v); if (p) return `${String(p.y).slice(2)} - ${DS_MON[p.m - 1]}`; }
+  return s;
+}
+
+// A fill colour is green when its hue is green and it has some colour in it:
+// Excel's light and dark greens, its "Good" style and Google's pale greens all are
+function dsIsGreenHex(hex) {
+  if (!/^[0-9a-f]{6}$/i.test(hex || '')) return false;
+  const r = parseInt(hex.slice(0, 2), 16) / 255, g = parseInt(hex.slice(2, 4), 16) / 255, b = parseInt(hex.slice(4, 6), 16) / 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2;
+  if (max === min || max !== g) return false;
+  const sat = (max - min) / (l > 0.5 ? 2 - max - min : max + min);
+  const hue = 60 * ((b - r) / (max - min) + 2);
+  return hue >= 75 && hue <= 165 && sat >= 0.15 && l <= 0.96;
+}
+
+// A theme colour, looked up in the workbook's own theme (the reader lists it in
+// Excel's order: light 1, dark 1, light 2, dark 2, then the six accents)
+function dsThemeHex(i) {
+  const scheme = _ds.book && _ds.book.Themes && _ds.book.Themes.themeElements && _ds.book.Themes.themeElements.clrScheme;
+  const fromBook = scheme && scheme[i] && scheme[i].rgb;
+  if (fromBook) return String(fromBook).slice(-6);
+  return ['FFFFFF', '000000', 'E7E6E6', '44546A', '4472C4', 'ED7D31', 'A5A5A5', 'FFC000', '5B9BD5', '70AD47'][i] || '';
+}
+
+function dsGreen(c) {
+  const s = c && c.s;
+  if (!s || (s.patternType && s.patternType === 'none')) return false;
+  const fg = s.fgColor || (s.fill && s.fill.fgColor) || null;
+  if (!fg) return false;
+  if (fg.rgb) return dsIsGreenHex(String(fg.rgb).slice(-6));
+  if (fg.theme != null) return dsIsGreenHex(dsThemeHex(+fg.theme));
+  return false;
+}
+
+function dsYes(c) {
+  const s = dsText(c).toLowerCase();
+  return /^(y|yes|true|done|sent|signed|received|x)$/.test(s) || s.startsWith('yes') || /^[✓✔✅☑]/.test(s);
+}
+
+function dsRowsFromGrid(grid) {
+  _ds.headerFound = false;
+  const hi = grid.slice(0, 25).findIndex(r => r.cells.some(c => dsField(dsText(c)) === 'company'));
+  if (hi < 0) return [];
+  _ds.headerFound = true;
+  const cols = {};
+  grid[hi].cells.forEach((c, i) => { const f = dsField(dsText(c)); if (f && !(f in cols)) cols[f] = i; });
+  const rows = [];
+  const dateCells = [];
+  for (const r of grid.slice(hi + 1)) {
+    const cell = f => (f in cols ? r.cells[cols[f]] : null);
+    const company = dsText(cell('company'));
+    if (!company || /^(total|totals|remaining|grand total)$/i.test(company)) continue;
+    const row = {
+      line: r.n, company,
+      deal_month: dsMonthOf(cell('deal_month')),
+      amount: dsMoney(cell('amount')),
+      tax_vat: dsMoney(cell('tax_vat')),
+      paid_inc_vat: dsMoney(cell('paid_inc_vat')),
+      bank: dsText(cell('bank')),
+      invoice_number: dsText(cell('invoice_number')),
+      notes: dsText(cell('notes')),
+      invoice_agreement_sent: dsYes(cell('invoice_agreement_sent')),
+      signature_received: dsYes(cell('signature_received')),
+      initials: dsText(cell('initials')),
+      currency: dsText(cell('currency')).toUpperCase() || dsCurrency(cell('amount'), cell('paid_inc_vat'), cell('tax_vat')),
+      green: [cell('company'), cell('paid_inc_vat'), r.cells[0]].some(dsGreen),
+      unclear_dates: [],
+    };
+    for (const f of ['invoice_date', 'paid_date']) {
+      const p = dsDateParts(cell(f));
+      if (p) dateCells.push({ row, f, p });
+    }
+    rows.push(row);
+  }
+  // Day first or month first: what the sheet's own unambiguous dates say
+  const dmy = dateCells.some(x => x.p.a > 12), mdy = dateCells.some(x => x.p.b > 12);
+  for (const { row, f, p } of dateCells) {
+    let y = p.y, m = p.m, d = p.d;
+    if (!p.exact) {
+      if (p.a > 12) { d = p.a; m = p.b; } else if (p.b > 12) { m = p.a; d = p.b; } else if (mdy && !dmy) { m = p.a; d = p.b; } else { d = p.a; m = p.b; }
+      if (dmy && mdy && p.a <= 12 && p.b <= 12 && p.a !== p.b) row.unclear_dates.push(`“${p.text}” read as ${d} ${DS_MON[m - 1]} ${y}`);
+    }
+    if (m >= 1 && m <= 12 && d >= 1 && d <= 31) row[f] = `${y}-${dsPad(m)}-${dsPad(d)}`;
+  }
+  return rows;
+}
+
+async function dsPreview() {
+  _ds.busy = 'Comparing with the deals already here…'; _ds.error = ''; _ds.items = null;
+  dsRender();
+  try {
+    const res = await fetch('/api/deals/sheet/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ year: _ds.year, rows: _ds.rows }) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Could not compare the sheet');
+    _ds.items = data.items; _ds.counts = data.counts;
+    _ds.dec = new Map();
+    for (const it of data.items) {
+      if (it.status === 'new') _ds.dec.set(it.line, { action: 'new' });
+      else if (it.status === 'update') _ds.dec.set(it.line, { action: 'update', deal_id: it.deal.id });
+      else if (it.status === 'check') _ds.dec.set(it.line, it.suggest ? { action: 'update', deal_id: it.suggest } : { action: 'new' });
+    }
+    _ds.busy = false;
+  } catch (e) { _ds.busy = false; _ds.error = e.message; }
+  dsRender();
+}
+
+const dsFmtMoney = (n, cur) => n == null ? '—' : (DS_SYM[cur] || (cur ? cur + ' ' : '£')) + Number(n).toLocaleString('en-GB', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
+const dsFmtDate = s => { const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${+m[3]} ${DS_MON[+m[2] - 1]} ${m[1]}` : '—'; };
+function dsFmtValue(field, v, cur) {
+  if (['amount', 'tax_vat', 'paid_inc_vat'].includes(field)) return dsFmtMoney(v, cur);
+  if (['paid_date', 'invoice_date'].includes(field)) return dsFmtDate(v);
+  if (typeof v === 'boolean') return v ? 'Yes' : 'No';
+  const s = String(v == null ? '' : v);
+  return s ? (s.length > 90 ? s.slice(0, 88) + '…' : s) : '—';
+}
+
+function dsChangeList(changes, cur) {
+  if (!changes.length) return '<p class="ds-quiet">Nothing in this row differs from the deal.</p>';
+  return '<ul class="ds-changes">' + changes.map(c =>
+    `<li><span class="ds-k">${esc(c.label)}</span><span class="ds-from">${esc(dsFmtValue(c.field, c.from, cur))}</span><span class="ds-arrow" aria-hidden="true">→</span><b>${esc(dsFmtValue(c.field, c.to, cur))}</b></li>`).join('') + '</ul>';
+}
+
+function dsWarnings(it, warnings, cur) {
+  const dec = _ds.dec.get(it.line) || {};
+  return warnings.map(w => {
+    if (w.kind === 'short') {
+      const lower = Math.max(0, Math.round((w.paid - (w.vat || 0)) * 100) / 100);
+      return `<div class="ds-warn">
+        <p>Paid ${dsFmtMoney(w.paid, cur)} of ${dsFmtMoney(w.due, cur)} with VAT, so ${dsFmtMoney(w.left, cur)} would still show as owed.${w.green ? ' The sheet marks it as paid.' : ''}</p>
+        <label class="ds-tick"><input type="checkbox" ${dec.paid_in_full ? 'checked' : ''} onchange="dsPaidInFull(${it.line}, this.checked)"> They have paid in full: lower the deal to ${dsFmtMoney(lower, cur)}</label>
+      </div>`;
+    }
+    const msg = {
+      over: `Paid ${dsFmtMoney(w.paid, cur)}, more than the ${dsFmtMoney(w.due, cur)} due with VAT.`,
+      'green-unpaid': 'Green in the sheet, but the row has no amount paid, so it will not show as paid.',
+      cancelled: 'This deal is cancelled in the tracker.',
+      'unclear-date': `Date ${w.text}. Check it is right.`,
+    }[w.kind];
+    return msg ? `<div class="ds-warn"><p>${esc(msg)}</p></div>` : '';
+  }).join('');
+}
+
+function dsRowMeta(r) {
+  return [r.deal_month, r.amount != null ? dsFmtMoney(r.amount, r.currency || 'GBP') : '', r.invoice_number, `row ${r.line}`].filter(Boolean).map(esc).join(' · ');
+}
+
+function dsItem(it) {
+  const r = it.row, dec = _ds.dec.get(it.line) || { action: 'skip' };
+  const on = dec.action !== 'skip';
+  if (it.status === 'check') {
+    const opts = it.candidates.map(c => `<option value="u${c.id}"${dec.action === 'update' && dec.deal_id === c.id ? ' selected' : ''}>Same as: ${esc(c.company)} · ${esc(dsFmtMoney(c.amount, c.currency))}${c.deal_month ? ' · ' + esc(c.deal_month) : ''}${c.year ? ' · filed under ' + c.year : ''}${c.cancelled ? ' · cancelled' : ''}</option>`).join('');
+    const picked = dec.action === 'update' ? it.candidates.find(c => c.id === dec.deal_id) : null;
+    return `<div class="ds-item ds-item--check${on ? '' : ' is-off'}">
+      <div class="ds-main">
+        <div class="ds-top"><b>${esc(r.company)}</b><span class="ds-meta">${dsRowMeta(r)}</span></div>
+        <label class="ds-choose"><span>Is this a deal that is already here?</span>
+          <select onchange="dsChoose(${it.line}, this.value)">
+            ${opts}
+            <option value="new"${dec.action === 'new' ? ' selected' : ''}>No, add it as a new deal</option>
+            <option value="skip"${dec.action === 'skip' ? ' selected' : ''}>Leave this row out</option>
+          </select></label>
+        ${picked ? dsChangeList(picked.changes, picked.currency) + dsWarnings(it, picked.warnings, picked.currency) : dec.action === 'new' ? dsWarnings(it, it.warnings, r.currency || 'GBP') : ''}
+      </div></div>`;
+  }
+  const cur = it.deal ? it.deal.currency : (r.currency || 'GBP');
+  const head = it.status === 'new'
+    ? `<div class="ds-top"><b>${esc(r.company)}</b><span class="ds-meta">${dsRowMeta(r)}</span></div>
+       <p class="ds-quiet">${[r.paid_inc_vat ? `Paid ${dsFmtMoney(r.paid_inc_vat, cur)}${r.paid_date ? ' on ' + dsFmtDate(r.paid_date) : ''}` : 'Not paid yet', r.invoice_date ? 'invoiced ' + dsFmtDate(r.invoice_date) : '', r.initials ? 'by ' + esc(r.initials) : ''].filter(Boolean).join(' · ')}</p>`
+    : `<div class="ds-top"><b>${esc(it.deal.company)}</b><span class="ds-meta">${it.how === 'invoice' ? 'Matched by invoice number' : 'Matched by name'} · row ${r.line}</span></div>${dsChangeList(it.changes, cur)}`;
+  return `<div class="ds-item${on ? '' : ' is-off'}">
+    <label class="ds-inc" title="Include this row"><input type="checkbox" ${on ? 'checked' : ''} onchange="dsInclude(${it.line}, this.checked)" aria-label="Include ${esc(r.company)}"></label>
+    <div class="ds-main">${head}${dsWarnings(it, it.warnings, cur)}</div></div>`;
+}
+
+function dsInclude(line, on) {
+  const it = _ds.items.find(x => x.line === line);
+  if (!it) return;
+  const keep = _ds.dec.get(line) || {};
+  _ds.dec.set(line, on ? (it.status === 'new' ? { action: 'new', paid_in_full: keep.paid_in_full } : { action: 'update', deal_id: it.deal.id, paid_in_full: keep.paid_in_full }) : { action: 'skip', paid_in_full: keep.paid_in_full });
+  dsRender();
+}
+
+function dsChoose(line, v) {
+  const keep = _ds.dec.get(line) || {};
+  _ds.dec.set(line, v === 'new' ? { action: 'new', paid_in_full: keep.paid_in_full } : v === 'skip' ? { action: 'skip' } : { action: 'update', deal_id: parseInt(v.slice(1), 10), paid_in_full: keep.paid_in_full });
+  dsRender();
+}
+
+function dsPaidInFull(line, on) {
+  const d = _ds.dec.get(line);
+  if (d) { d.paid_in_full = on; dsRender(); }
+}
+
+function dsToApply() {
+  if (!_ds || !_ds.items) return 0;
+  return _ds.items.filter(it => { const d = _ds.dec.get(it.line); return d && d.action !== 'skip' && it.status !== 'same'; }).length;
+}
+
+function dsRender() {
+  const body = document.getElementById('dsResult');
+  const drop = document.getElementById('dsDrop');
+  const btn = document.getElementById('dsApply');
+  const note = document.getElementById('dsFootNote');
+  const cancel = document.getElementById('dsCancel');
+  if (!body || !_ds) return;
+  document.getElementById('dsPick').style.display = _ds.done ? 'none' : '';
+  drop.classList.toggle('is-busy', !!_ds.busy);
+  drop.querySelector('h3').textContent = _ds.fileName ? _ds.fileName : 'Drop the deals spreadsheet here';
+  drop.querySelector('p').textContent = _ds.fileName
+    ? 'Choose another file to compare that one instead.'
+    : 'Excel or CSV, with a heading row that has Company in it. Rows already here are matched to their deal, so nothing is added twice.';
+  drop.querySelector('.btn').textContent = _ds.fileName ? 'Choose another' : 'Choose file';
+  cancel.textContent = _ds.done ? 'Close' : 'Cancel';
+
+  if (_ds.done) {
+    const d = _ds.done;
+    const bits = [d.added && `${d.added} deal${d.added === 1 ? '' : 's'} added`, d.updated && `${d.updated} updated`, d.already && `${d.already} already here, not added again`].filter(Boolean);
+    body.innerHTML = `<div class="ds-done">
+      <h3>${bits.length ? esc(bits.join(' · ')) : 'Nothing was changed'}</h3>
+      ${d.added ? '<p>New deals have no events yet. Open each one in the list to pick the events it is for.</p>' : ''}
+      ${d.errors && d.errors.length ? `<p class="ds-err">${d.errors.length} row${d.errors.length === 1 ? '' : 's'} could not be saved: ${d.errors.map(e => 'row ' + e.line + ' (' + esc(e.error) + ')').join(', ')}</p>` : ''}
+    </div>`;
+    btn.style.display = 'none'; note.textContent = '';
+    return;
+  }
+  btn.style.display = '';
+  if (_ds.busy) { body.innerHTML = `<p class="ds-quiet ds-busy">${esc(_ds.busy)}</p>`; btn.disabled = true; note.textContent = ''; return; }
+  if (_ds.error) { body.innerHTML = `<div class="ds-warn ds-warn--err"><p>${esc(_ds.error)}</p></div>`; btn.disabled = true; note.textContent = ''; return; }
+  if (!_ds.items) { body.innerHTML = ''; btn.disabled = true; note.textContent = 'Nothing is saved until you confirm.'; btn.textContent = 'Apply changes'; return; }
+
+  const by = s => _ds.items.filter(it => it.status === s);
+  const check = by('check'), add = by('new'), upd = by('update'), same = by('same');
+  const tabs = _ds.book && _ds.book.SheetNames.length > 1
+    ? `<label class="ds-tab"><span>Tab</span><select onchange="dsSetTab(this.value)">${_ds.book.SheetNames.map(n => `<option${n === _ds.tab ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>` : '';
+  const chip = (n, label, mod) => `<span class="ds-chip${mod ? ' ds-chip--' + mod : ''}"><b>${n}</b> ${label}</span>`;
+  const section = (title, hint, list) => list.length ? `<section class="ds-sec"><h3>${title}</h3>${hint ? `<p class="ds-hint">${hint}</p>` : ''}${list.map(dsItem).join('')}</section>` : '';
+  body.innerHTML = `
+    <div class="ds-sum">
+      ${chip(add.length, 'to add')}${chip(upd.length, 'to update')}${check.length ? chip(check.length, 'to check', 'check') : ''}${chip(same.length, 'already up to date', 'quiet')}
+      ${tabs}
+    </div>
+    ${section('Check these', 'A deal with this name is already here, but it is not certain it is the same one. Pick what each row is.', check)}
+    ${section('New deals', 'Not in the tracker yet. They are added under ' + esc(_ds.year) + '.', add)}
+    ${section('Changes to deals already here', 'Only what the sheet fills in or corrects. A blank cell never clears anything.', upd)}
+    ${same.length ? `<details class="ds-same"><summary>${same.length} row${same.length === 1 ? '' : 's'} already up to date</summary><p>${same.map(it => esc(it.deal.company)).join(', ')}</p></details>` : ''}
+    ${!check.length && !add.length && !upd.length ? '<p class="ds-quiet">Everything in the sheet is already in the tracker.</p>' : ''}`;
+  const n = dsToApply();
+  btn.disabled = !n;
+  btn.textContent = n ? `Apply ${n} change${n === 1 ? '' : 's'}` : 'Apply changes';
+  note.textContent = n ? 'Nothing is saved until you click Apply.' : '';
+}
+
+async function dsApply() {
+  if (!_ds || !_ds.items || _ds.busy) return;
+  const decisions = [..._ds.dec.entries()].map(([line, d]) => ({ line, ...d }));
+  const btn = document.getElementById('dsApply');
+  btn.disabled = true; btn.textContent = 'Saving…';
+  try {
+    const res = await fetch('/api/deals/sheet/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ year: _ds.year, rows: _ds.rows, decisions }) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Could not save');
+    _ds.done = data;
+    dsRender();
+    showToast(`Deals updated from the spreadsheet${data.added ? ` · ${data.added} added` : ''}${data.updated ? ` · ${data.updated} updated` : ''}`, 'success');
+    loadDeals();
+  } catch (e) {
+    showToast('Could not save: ' + e.message, 'error');
+    dsRender();
+  }
+}
+
+function dsDrag(e, over) {
+  e.preventDefault();
+  document.getElementById('dsDrop').classList.toggle('is-over', over);
+}
+function dsDropFile(e) {
+  dsDrag(e, false);
+  const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  if (f) dsPickFile({ files: [f] });
 }
 
 let _portfolioEvents = [];

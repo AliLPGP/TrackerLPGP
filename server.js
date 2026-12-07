@@ -3822,6 +3822,96 @@ app.patch('/api/deals/:id/uncancel', requireAuth, requirePage('deals'), async (r
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// ─── DEALS SPREADSHEET ────────────────────────────────────────────────────────
+// The office keeps its deals in a spreadsheet as well. A newer copy of it is set
+// beside the Deals list (deal-sheet.js) and nothing is written until a person
+// has seen what would change and said yes, row by row.
+const dealSheet = require('./deal-sheet');
+const SHEET_DEAL_COLS = `id, title, company, amount, currency, tax_vat, paid_inc_vat, paid_date, bank, invoice_number,
+  invoice_date, notes, invoice_agreement_sent, signature_received, initials, deal_month, fiscal_year, stage_cancelled`;
+const sheetYear = (v) => { const y = parseInt(v, 10); return y >= 2000 && y <= 2100 ? y : null; };
+const SHEET_MAX_ROWS = 2000;
+
+app.post('/api/deals/sheet/preview', requireAuth, requirePage('deals'), async (req, res) => {
+  try {
+    const rows = Array.isArray(req.body.rows) ? req.body.rows.slice(0, SHEET_MAX_ROWS) : [];
+    const { rows: deals } = await q(`SELECT ${SHEET_DEAL_COLS} FROM deals`);
+    const items = dealSheet.planSheet(rows, deals, sheetYear(req.body.year));
+    res.json({ items, counts: dealSheet.countPlan(items) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// Body: { year, rows, decisions: [{ line, action: 'new'|'update'|'skip', deal_id, paid_in_full }] }.
+// The plan is worked out again here rather than trusted from the page, so a row
+// can only update its own deal or one it was offered, and bringing the same
+// sheet in twice never adds a deal twice.
+app.post('/api/deals/sheet/apply', requireAuth, requirePage('deals'), async (req, res) => {
+  try {
+    const year = sheetYear(req.body.year);
+    const rows = Array.isArray(req.body.rows) ? req.body.rows.slice(0, SHEET_MAX_ROWS) : [];
+    const decisions = new Map((Array.isArray(req.body.decisions) ? req.body.decisions : [])
+      .filter((x) => x && Number.isInteger(x.line)).map((x) => [x.line, x]));
+    const { rows: deals } = await q(`SELECT ${SHEET_DEAL_COLS} FROM deals`);
+    const byId = new Map(deals.map((d) => [d.id, d]));
+    const items = dealSheet.planSheet(rows, deals, year);
+    const out = { added: 0, updated: 0, unchanged: 0, skipped: 0, already: 0, errors: [] };
+    const touched = new Set();
+
+    for (const it of items) {
+      const dec = decisions.get(it.line);
+      if (!dec || dec.action === 'skip') { out.skipped += 1; continue; }
+      const row = it.row;
+      try {
+        if (dec.action === 'new') {
+          // Already here (brought in a moment ago, or added by hand since): never twice
+          if (it.status === 'update' || it.status === 'same') { out.already += 1; continue; }
+          const paidInFull = dec.paid_in_full && row.paid_inc_vat > 0;
+          const amount = paidInFull ? Math.max(0, Math.round((row.paid_inc_vat - (row.tax_vat || 0)) * 100) / 100) : (row.amount || 0);
+          await q(
+            `INSERT INTO deals (title, company, amount, currency, stage, notes, created_by,
+              paid_inc_vat, tax_vat, invoice_date, paid_date, bank, invoice_number,
+              invoice_agreement_sent, signature_received, initials, deal_month, fiscal_year)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+            [row.company, row.company, amount, row.currency || 'GBP', 'Prospect', row.notes || '', req.admin.id,
+             row.paid_inc_vat, row.tax_vat, row.invoice_date, row.paid_date, row.bank || '', row.invoice_number || '',
+             !!row.invoice_agreement_sent, !!row.signature_received, row.initials || '', row.deal_month || '', year]);
+          out.added += 1;
+          continue;
+        }
+        if (dec.action !== 'update') { out.skipped += 1; continue; }
+        const id = parseInt(dec.deal_id, 10);
+        let changes = null;
+        if (it.deal && it.deal.id === id) changes = it.changes;
+        else if (it.candidates) { const c = it.candidates.find((x) => x.id === id); if (c) changes = c.changes; }
+        if (!changes || touched.has(id)) { out.errors.push({ line: it.line, error: 'That deal was not offered for this row' }); continue; }
+        touched.add(id);
+        const d = byId.get(id);
+        const set = {};
+        for (const c of changes) set[c.field] = c.to;
+        if (dec.paid_in_full) {
+          const paid = set.paid_inc_vat != null ? set.paid_inc_vat : parseFloat(d.paid_inc_vat) || 0;
+          const vat = set.tax_vat != null ? set.tax_vat : parseFloat(d.tax_vat) || 0;
+          if (paid > 0) set.amount = Math.max(0, Math.round((paid - vat) * 100) / 100);
+          if (set.amount != null && Math.abs(set.amount - (parseFloat(d.amount) || 0)) < 0.005) delete set.amount;
+        }
+        const fields = Object.keys(set);
+        if (!fields.length) { out.unchanged += 1; continue; }
+        await q(`UPDATE deals SET ${fields.map((f) => `${f}=?`).join(', ')} WHERE id=?`, [...fields.map((f) => set[f]), id]);
+        // A new amount keeps the split between its events, as when it is changed by hand
+        if ('amount' in set) {
+          const was = parseFloat(d.amount) || 0, now = set.amount;
+          if (was > 0) await q('UPDATE deal_events SET allocated_amount = ROUND(allocated_amount * ? / ?, 2) WHERE deal_id = ?', [now, was, id]);
+          else await q(`UPDATE deal_events SET allocated_amount = ROUND(?::numeric / (SELECT COUNT(*) FROM deal_events x WHERE x.deal_id = ?), 2) WHERE deal_id = ?`, [now, id, id]);
+        }
+        out.updated += 1;
+      } catch (e) {
+        out.errors.push({ line: it.line, error: e.message });
+      }
+    }
+    res.json(out);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 // ─── SALES PORTAL DEALS ───────────────────────────────────────────────────────
 // The sales team adds the deals they sign from the staff portal. Each one goes
 // straight into the main Deal Tracker under their name, and the office gets a
