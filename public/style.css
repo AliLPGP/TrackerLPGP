@@ -1332,8 +1332,15 @@ tbody tr:last-child td { border-bottom: none; }
 .ig-doc-title { font: 700 20.5px/1.2 Arial, 'Helvetica Neue', Helvetica, sans-serif; color: var(--ig-black); margin: 0 0 4px; }
 .ig-doc-title--rule { font-size: 16.5px; padding-bottom: 8px; border-bottom: 1.5px solid var(--ig-black); margin-bottom: 0; }
 .ig-doc-meta { padding-bottom: 8px; border-bottom: 1.5px solid var(--ig-black); color: var(--ig-muted); font-size: 8.8px; }
-.ig-h { margin: 22px 0 6px; font-size: 10.9px; font-weight: 700; color: var(--ig-black); }
-.ig-h + .ig-h { margin-top: 14px; }
+/* Each package in its own box: the package and its events on a black bar, the benefits underneath */
+.ig-pkg-h { display: flex; align-items: center; gap: 8px; margin: 22px 0 8px; font-size: 9.6px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--ig-black); }
+.ig-pkg-h::before { content: ''; width: 5px; height: 5px; background: var(--ig-blue); }
+.ig-pkg-h.ig-muted { color: var(--ig-muted); }
+.ig-pkg { border: 1px solid var(--ig-black); margin-bottom: 11px; }
+.ig-pkg-title { padding: 8px 11px; background: var(--ig-black); color: #fff; line-height: 1.35; }
+.ig-pkg-title b { display: block; font-size: 10px; font-weight: 700; }
+.ig-pkg-title span { display: block; margin-top: 3px; font-size: 7.8px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #9daeff; }
+.ig-pkg .ig-bul { padding: 9px 11px 6px; }
 .ig-bul { list-style: none; margin: 0; padding: 0; font-size: 9.8px; }
 .ig-bul li { position: relative; padding-left: 17px; margin-bottom: 3px; }
 .ig-bul li::before { content: ''; position: absolute; left: 1px; top: .5em; width: 4px; height: 4px; background: var(--ig-blue); }

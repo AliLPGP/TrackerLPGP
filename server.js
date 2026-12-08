@@ -4588,6 +4588,28 @@ function invoiceDueText(v) {
   return `${d} ${INVOICE_MONTHS[m - 1]} ${y}`;
 }
 
+// The boxes on the agreement's Sponsorship & benefits page, one per package:
+// a black bar with the event (one line per event when several share the
+// package) and the package name underneath, then the benefits. There is no
+// separate list of events, so an event no package covers gets a box of its own.
+// Older callers send no events per package: the events are read from the title
+// ("Lead Sponsor (A, B):"), and a lone "Lead Sponsor:" covers them all.
+function invoiceBoxes(packages, events) {
+  const boxes = packages.map(p => {
+    let name = p.title.replace(/:\s*$/, '').trim();
+    const evs = p.events || events.filter(ev => name.includes(ev));
+    if (!p.events) name = name.replace(/\s*\(([^()]*)\)$/, (m, inner) => inner.split(', ').every(x => evs.includes(x)) ? '' : m);
+    return { name, events: evs, items: p.items };
+  });
+  const missing = events.filter(ev => !boxes.some(b => b.events.includes(ev)));
+  if (missing.length && boxes.length === 1 && !boxes[0].events.length) boxes[0].events = missing;
+  else boxes.push(...missing.map(ev => ({ name: '', events: [ev], items: [] })));
+  return boxes.map(b => {
+    const event = b.events.join('\n');
+    return { event: event || b.name || 'Package', name: event ? b.name : '', pkg: b.name, items: b.items, has_items: b.items.length > 0 };
+  });
+}
+
 app.post('/api/generate-invoice', requireAuth, requirePage('deals'), async (req, res) => {
   try {
     const templatePath = path.join(__dirname, 'public', 'invoice_template.docx');
@@ -4610,8 +4632,9 @@ app.post('/api/generate-invoice', requireAuth, requirePage('deals'), async (req,
     // Older callers send one flat benefits list under package_name.
     const clean = v => String(v == null ? '' : v).trim();
     const packages = Array.isArray(req.body.packages)
-      ? req.body.packages.map(p => ({ title: clean(p && p.title), items: (Array.isArray(p && p.items) ? p.items : []).map(clean).filter(Boolean) }))
-          .filter(p => p.title || p.items.length)
+      ? req.body.packages.map(p => ({ title: clean(p && p.title), items: (Array.isArray(p && p.items) ? p.items : []).map(clean).filter(Boolean),
+                                      events: Array.isArray(p && p.events) ? p.events.map(clean).filter(Boolean) : null }))
+          .filter(p => p.title || p.items.length || (p.events && p.events.length))
       : (package_name || benefitsArr.length ? [{ title: clean(package_name), items: benefitsArr.map(clean).filter(Boolean) }] : []);
     const notesText = String(additional_notes || '').trim();
     const has_vat = parseFloat(String(vat_amount).replace(/[^0-9.]/g, '')) > 0;
@@ -4620,10 +4643,11 @@ app.post('/api/generate-invoice', requireAuth, requirePage('deals'), async (req,
     const kind = ['invoice', 'agreement'].includes(req.body.doc_kind) ? req.body.doc_kind : 'both';
     const show_invoice = kind !== 'agreement', show_agreement = kind !== 'invoice';
     const events = String(event_name || '').split('\n').map(clean).filter(Boolean);
+    const boxes = invoiceBoxes(packages, events);
     // Under "Sponsorship & benefits" on the invoice: a pointer to page 2, or
     // with no agreement attached, the events and packages themselves.
     const items_note = show_agreement ? 'Please refer to your sponsorship & benefits on page 2'
-      : [events.join(' · '), packages.map(p => p.title.replace(/:\s*$/, '')).filter(Boolean).join(' · ')].filter(Boolean).join('\n');
+      : [events.join(' · '), boxes.map(b => b.pkg).filter(Boolean).join(' · ')].filter(Boolean).join('\n');
     // Paid copy: the same invoice marked PAID, for clients who need a receipt
     // (Stripe bookings get none from us otherwise). Only the invoice says so.
     const paid = req.body.paid === true && show_invoice;
@@ -4635,7 +4659,8 @@ app.post('/api/generate-invoice', requireAuth, requirePage('deals'), async (req,
     const terms_extra = paid ? ['This invoice is your receipt.']
       : due ? [] : ['Immediate payment is due if booking has been made 30 days prior to the start of the conference date.'];
     doc.render({ contact_name, company_name, address, email, invoice_number, date,
-      events, show_invoice, show_agreement, items_note,
+      events, show_invoice, show_agreement, items_note, boxes,
+      package_heading: boxes.length > 1 ? 'Your packages' : boxes.length ? 'Your package' : '',
       page_count: (show_invoice ? 1 : 0) + (show_agreement ? 2 : 0),
       amount_ex_vat, vat_amount, total_due, client_name,
       packages, additional_notes: notesText,
