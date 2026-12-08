@@ -2148,9 +2148,10 @@
     </div>
     <div class="ig-preview-footer">
       <span class="ig-preview-note">Preview mirrors the Word template — check every detail before generating</span>
-      <div style="display:flex;gap:10px;flex-shrink:0">
+      <div style="display:flex;gap:10px;flex-shrink:0;flex-wrap:wrap">
         <button class="btn btn-ghost" onclick="closeModal('invoicePreviewModal')">Back to edit</button>
-        <button class="btn btn-primary" onclick="closeModal('invoicePreviewModal');generateInvoice()">Generate and download</button>
+        <button class="btn btn-ghost" id="igPreviewGenBtn" onclick="closeModal('invoicePreviewModal');generateInvoice(false)">Generate only</button>
+        <button class="btn btn-primary" onclick="closeModal('invoicePreviewModal');generateInvoice(true)">Save &amp; generate</button>
       </div>
     </div>
   </div>

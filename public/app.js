@@ -14863,106 +14863,119 @@ function igDueHint() {
 function previewInvoice() {
   const p = igCollectPayload();
   const amt = esc(p.amount_ex_vat || '—');
+  const hasVat = igParseMoney(p.vat_amount) > 0;
+  const due = p.payment_due ? igLongDate(p.payment_due) : '';
+  const lines = v => esc(v).replace(/\n/g, '<br>');
+  const missing = t => `<div class="ig-party-missing">${t}</div>`;
 
-  // Each page carries the template's diagonal header (logo top right) and
-  // footer (logo bottom left).
-  const head = '<div class="ig-head"><img src="/invoice_logo.png" alt="LPGP"></div>';
-  const foot = '<div class="ig-foot"><img src="/invoice_logo.png" alt=""></div>';
-  const rows = [
-    ['Contact', p.contact_name], ['Company', p.company_name], ['Address', p.address],
-    ['Email', p.email], ['Invoice Number', p.invoice_number],
-  ];
+  // Each page has the template's header (logo, company) and footer (address, page number)
+  const head = `<div class="ig-head"><img src="/logo-mark.png" alt="LPGP">
+    <div class="ig-head-co"><b>LPGP CONNECT LIMITED</b>lpgpconnect.com</div></div>`;
+  const foot = n => `<div class="ig-foot"><span>LPGPCONNECT.COM LTD · 1 Oakcroft Road, Trident Court, Studio 111, KT9 1BD · accounts@lpgpconnect.com</span><span>Page ${n} of 3</span></div>`;
 
   const page1 = `<div class="ig-page">
     ${head}
     <div class="ig-body">
-      <div class="ig-inv-title">INVOICE</div>
-      <div class="ig-from">${p.paid ? '<div class="ig-paid-stamp">PAID</div>' : ''}
-        <div>LPGPCONNECT.COM LTD</div>
-        <div>1 Oakcroft Road</div><div>Trident Court</div><div>Studio 111</div><div>KT9 1BD</div>
-        <div class="ig-date"><strong>Date</strong>: ${esc(p.date || '—')}</div>
+      <div class="ig-top">
+        <div class="ig-inv-title">INVOICE${p.paid ? '<span class="ig-paid-stamp">PAID</span>' : ''}</div>
+        <table class="ig-facts"><tbody>
+          <tr><td>Invoice number</td><td>${esc(p.invoice_number || '—')}</td></tr>
+          <tr><td>Invoice date</td><td>${esc(p.date || '—')}</td></tr>
+          <tr>${p.paid ? `<td>Paid</td><td>${esc(p.paid_date || 'In full')}</td>` : `<td>Payment due</td><td>${esc(due || 'Within 7 days')}</td>`}</tr>
+        </tbody></table>
       </div>
-      <div class="ig-client">
-        <div class="ig-client-hd">CLIENT</div>
-        ${rows.map(([k, v], i) => `<div class="ig-client-row${i % 2 === 0 && i < 3 ? ' is-band' : ''}">${k}: ${esc(v || '—')}</div>`).join('')}
+      <div class="ig-parties">
+        <div class="ig-party"><div class="ig-lbl">Billed to</div>
+          ${p.contact_name ? `<b>${esc(p.contact_name)}</b>` : missing('No contact name')}
+          ${p.company_name ? `<div>${esc(p.company_name)}</div>` : missing('No company')}
+          ${p.address ? `<div>${lines(p.address)}</div>` : ''}
+          ${p.email ? `<div>${esc(p.email)}</div>` : ''}
+        </div>
+        <div class="ig-party"><div class="ig-lbl">From</div>
+          <b>LPGPCONNECT.COM LTD</b><div>1 Oakcroft Road</div><div>Trident Court</div><div>Studio 111</div><div>KT9 1BD</div>
+        </div>
       </div>
       <table class="ig-items">
-        <colgroup><col style="width:49.5%"><col style="width:18.5%"><col style="width:32%"></colgroup>
-        <thead><tr><th>Description</th><th>Unit price</th><th>Total</th></tr></thead>
+        <colgroup><col style="width:59.5%"><col style="width:20.3%"><col style="width:20.2%"></colgroup>
+        <thead><tr><th>DESCRIPTION</th><th>UNIT PRICE</th><th>TOTAL</th></tr></thead>
         <tbody>
           <tr class="ig-line">
-            <td><em>Please refer to your sponsorship &amp; benefits in Page 2</em></td>
-            <td>£ ${amt}</td><td>£ ${amt}</td>
+            <td><b>Sponsorship &amp; benefits</b><small>Please refer to your sponsorship &amp; benefits on page 2</small></td>
+            <td>£${amt}</td><td>£${amt}</td>
           </tr>
-          <tr class="ig-sum ig-sum--first"><td class="ig-gap"></td><td class="ig-sum-lbl">SUBTOTAL</td><td>£ ${amt}</td></tr>
-          ${igParseMoney(p.vat_amount) > 0 ? `<tr class="ig-sum"><td class="ig-gap"></td><td class="ig-sum-lbl">VAT 20%</td><td>£${esc(p.vat_amount)}</td></tr>` : ''}
-          <tr class="ig-sum"><td class="ig-gap"></td><td class="ig-sum-lbl">${p.paid ? 'TOTAL PAID' : 'TOTAL DUE'}</td><td>£${esc(p.total_due || '—')}</td></tr>
+          <tr class="ig-sum"><td class="ig-gap"></td><td class="ig-sum-lbl">SUBTOTAL</td><td>£${amt}</td></tr>
+          ${hasVat ? `<tr class="ig-sum"><td class="ig-gap"></td><td class="ig-sum-lbl">VAT 20%</td><td>£${esc(p.vat_amount)}</td></tr>` : ''}
+          <tr class="ig-sum ig-sum--total"><td class="ig-gap"></td><td class="ig-sum-lbl">${p.paid ? 'TOTAL PAID' : 'TOTAL DUE'}</td><td>£${esc(p.total_due || '—')}</td></tr>
         </tbody>
       </table>
-      <div class="ig-paybox">
-        <div class="ig-paybox-main">
-          <div>If you have any questions concerning this invoice, contact <span class="ig-link">accounts@lpgpconnect.com</span></div>
-          <div>LPGPCONNECT.COM LTD</div>
-          <div>Account number: 42247054</div>
-          <div>Sort code: 40-26-12</div>
-          <div>Swift/BIC: HBUKGB4B</div>
-          <div>IBAN: GB32 HBUK40261242247054</div>
-          <div>Payment Reference: Company Name</div>
-          <div>VAT Number: 371409111</div>
+      <div class="ig-pay">
+        <div class="ig-bank"><div class="ig-lbl">Payment details</div>
+          <dl>
+            <dt>Account name</dt><dd>LPGPCONNECT.COM LTD</dd>
+            <dt>Account number</dt><dd>42247054</dd>
+            <dt>Sort code</dt><dd>40-26-12</dd>
+            <dt>Swift/BIC</dt><dd>HBUKGB4B</dd>
+            <dt>IBAN</dt><dd>GB32 HBUK40261242247054</dd>
+            <dt>Payment reference</dt><dd>Your company name</dd>
+            <dt>VAT number</dt><dd>371409111</dd>
+          </dl>
         </div>
-        <div class="ig-paybox-terms">
+        <div class="ig-terms"><div class="ig-lbl">Payment terms</div>
           ${p.paid
-            ? `<div><strong>Paid in full${p.paid_date ? ` on ${esc(p.paid_date)}` : ''}${p.paid_method ? ` by ${esc(p.paid_method)}` : ''}. Thank you.</strong></div><div>This invoice is your receipt.</div>`
-            : p.payment_due
-            ? `<div><strong>Payment is due by ${esc(igLongDate(p.payment_due))}</strong></div>`
-            : `<div><strong>Payment is due within 7 days from invoice date</strong></div>
-          <div>Immediate payment is due if booking has been made 30 days prior to the start of the conference date.</div>`}
+            ? `<p class="ig-terms-main">Paid in full${p.paid_date ? ` on ${esc(p.paid_date)}` : ''}${p.paid_method ? ` by ${esc(p.paid_method)}` : ''}. Thank you.</p><p>This invoice is your receipt.</p>`
+            : due
+            ? `<p class="ig-terms-main">Payment is due by ${esc(due)}</p>`
+            : `<p class="ig-terms-main">Payment is due within 7 days from invoice date</p>
+               <p>Immediate payment is due if booking has been made 30 days prior to the start of the conference date.</p>`}
+          <p class="ig-ask">If you have any questions concerning this invoice, contact <b>accounts@lpgpconnect.com</b></p>
         </div>
       </div>
     </div>
-    ${foot}
+    ${foot(1)}
   </div>`;
 
+  const events = String(p.event_name || '').split('\n').map(s => s.trim()).filter(Boolean);
   const page2 = `<div class="ig-page">
     ${head}
-    <div class="ig-body ig-body--doc">
-      <div class="ig-agree-title">LPGP Connect Agreement 2026</div>
-      <div class="ig-sec-hd">Sponsorship &amp; Benefits</div>
-      <div class="ig-events-lbl">Events:</div>
-      <ul class="ig-events">${p.event_name ? p.event_name.split('\n').filter(Boolean).map(l => `<li>${esc(l)}</li>`).join('') : '<li>—</li>'}</ul>
+    <div class="ig-body">
+      <div class="ig-lbl">Agreement · Sponsorship &amp; benefits</div>
+      <div class="ig-doc-title">LPGP Connect Agreement 2026</div>
+      <div class="ig-doc-meta">${p.company_name ? `Prepared for ${esc(p.company_name)} · ` : ''}Invoice ${esc(p.invoice_number || '—')} · ${esc(p.date || '—')}</div>
+      <div class="ig-h">Events</div>
+      ${events.length ? `<ul class="ig-bul">${events.map(l => `<li>${esc(l)}</li>`).join('')}</ul>` : '<div class="ig-muted">No events picked</div>'}
       ${p.packages.length
-        ? p.packages.map(g => `<div class="ig-pkg-title">${esc(g.title)}</div>` +
-            (g.items.length ? `<ul class="ig-benefits">${g.items.map(b => `<li>${esc(b)}</li>`).join('')}</ul>` : '')).join('')
-        : '<div class="ig-muted">No package details listed</div>'}
-      <div class="ig-total-cost">Total Cost - £${amt}${igParseMoney(p.vat_amount) > 0 ? ' plus VAT' : ''}</div>
+        ? p.packages.map(g => `<div class="ig-h">${esc(g.title)}</div>` +
+            (g.items.length ? `<ul class="ig-bul">${g.items.map(b => `<li>${esc(b)}</li>`).join('')}</ul>` : '')).join('')
+        : '<div class="ig-h ig-muted">No package details listed</div>'}
+      <div class="ig-total-cost"><span>TOTAL COST</span><strong>£${amt}${hasVat ? ' plus VAT' : ''}</strong></div>
       ${p.additional_notes
-        ? `<div class="ig-sec-hd" style="margin-top:22px">Additional Comments:</div>
-           <div class="ig-comments">${esc(p.additional_notes)}</div>`
+        ? `<div class="ig-notes"><div class="ig-lbl">Additional comments</div><div class="ig-comments">${esc(p.additional_notes)}</div></div>`
         : ''}
     </div>
-    ${foot}
+    ${foot(2)}
   </div>`;
 
   // The full Terms & Conditions, word for word as in invoice_template.docx
   // (test/invoice-terms.test.js fails if the two drift apart).
   const page3 = `<div class="ig-page">
     ${head}
-    <div class="ig-body ig-body--doc">
-      <div class="ig-agree-title">LPGP Connect Limited Terms &amp; Conditions</div>
+    <div class="ig-body">
+      <div class="ig-lbl">Agreement · Terms</div>
+      <div class="ig-doc-title ig-doc-title--rule">LPGP Connect Limited Terms &amp; Conditions</div>
       <ol class="ig-tc">
-        <li><div>Scope of Agreement</div><p>These are the conditions of the contract between you, the Sponsoring Client and LPGP Connect Limited. The above package includes the benefits to each event you are solicitated to (listed above)</p><p>This agreement constitutes the entire agreement between LPGP Connect Limited and you</p></li>
-        <li><div>Cancellations</div><p>Subject to the terms hereof, in the event of your cancellation 100% of the Total Fee is payable and non-refundable unless otherwise agreed to by LPGP Connect Limited. All cancellation requests must be submitted to us in writing. If we agree to your cancellation then all cancellation fees, if any, are payable immediately after the acceptance of your cancellation in writing by us. Note, that your package/price reflects scheduled in-person events. If such events are not held in person, you have the right to cancel its attendance and receive a full refund for amounts paid or the agreed upon allocation of amounts paid with respect to any specific cancelled event.</p></li>
-        <li><div>Force Majeure</div>
-          <p class="ig-tc-sub"><span>3.1)</span>In the event that a party is prevented, hindered or delayed in or from performing any of its obligations under this agreement (the “Affected Party”) for any reason beyond its reasonable control, including without limitation by acts of God, flood, drought, earthquake or other natural disaster, epidemic or pandemic or any other widespread disease, terrorist attack, civil war, civil commotion or riots, war, threat of or preparation for war, armed conflict, imposition of sanctions, embargo, or breaking off of diplomatic relations, nuclear, chemical or biological contamination or sonic boom, any law or any action taken by a government or public authority, including without limitation imposing an export or import restriction, quota or prohibition, or failing to grant a necessary license or consent, collapse of buildings, fire, explosion or accident (“Force Majeure Event”), the Affected Party shall not be in breach of this agreement.</p>
-          <p class="ig-tc-sub"><span>3.2)</span>If the Force Majeure Event prevents, hinders or delays the Affected Party’s performance of its obligations for a continuous period of more than 365 days, the other party not affected by the Force Majeure Event may terminate this agreement by giving written notice to the Affected Party at the end of that period, and such party shall be entitled to a full refund of the fees paid to the Affected Party under this agreement.  Client may cancel its attendance at any specific event as a result of a Force Majeure Event, and Client shall be entitled to either attend another event within a one-year period of such cancelled event, or a full refund of the fees paid with respect to such event promptly after any such cancellation.</p></li>
+        <li><div class="ig-tc-hd"><span>1.</span>Scope of Agreement</div><p>These are the conditions of the contract between you, the Sponsoring Client and LPGP Connect Limited. The above package includes the benefits to each event you are solicitated to (listed above)</p><p>This agreement constitutes the entire agreement between LPGP Connect Limited and you</p></li>
+        <li><div class="ig-tc-hd"><span>2.</span>Cancellations</div><p>Subject to the terms hereof, in the event of your cancellation 100% of the Total Fee is payable and non-refundable unless otherwise agreed to by LPGP Connect Limited. All cancellation requests must be submitted to us in writing. If we agree to your cancellation then all cancellation fees, if any, are payable immediately after the acceptance of your cancellation in writing by us. Note, that your package/price reflects scheduled in-person events. If such events are not held in person, you have the right to cancel its attendance and receive a full refund for amounts paid or the agreed upon allocation of amounts paid with respect to any specific cancelled event.</p></li>
+        <li><div class="ig-tc-hd"><span>3.</span>Force Majeure</div>
+          <p class="ig-tc-sub"><span>3.1</span>In the event that a party is prevented, hindered or delayed in or from performing any of its obligations under this agreement (the “Affected Party”) for any reason beyond its reasonable control, including without limitation by acts of God, flood, drought, earthquake or other natural disaster, epidemic or pandemic or any other widespread disease, terrorist attack, civil war, civil commotion or riots, war, threat of or preparation for war, armed conflict, imposition of sanctions, embargo, or breaking off of diplomatic relations, nuclear, chemical or biological contamination or sonic boom, any law or any action taken by a government or public authority, including without limitation imposing an export or import restriction, quota or prohibition, or failing to grant a necessary license or consent, collapse of buildings, fire, explosion or accident (“Force Majeure Event”), the Affected Party shall not be in breach of this agreement.</p>
+          <p class="ig-tc-sub"><span>3.2</span>If the Force Majeure Event prevents, hinders or delays the Affected Party’s performance of its obligations for a continuous period of more than 365 days, the other party not affected by the Force Majeure Event may terminate this agreement by giving written notice to the Affected Party at the end of that period, and such party shall be entitled to a full refund of the fees paid to the Affected Party under this agreement.  Client may cancel its attendance at any specific event as a result of a Force Majeure Event, and Client shall be entitled to either attend another event within a one-year period of such cancelled event, or a full refund of the fees paid with respect to such event promptly after any such cancellation.</p></li>
       </ol>
       <div class="ig-sig">
+        <div class="ig-lbl">Signed on behalf of</div>
         <div class="ig-sig-name">${esc(p.client_name || '—')}</div>
-        <div>Name</div>
-        <div>Signature</div>
+        <div class="ig-sig-lines"><div>Name</div><div>Signature</div><div>Date</div></div>
       </div>
     </div>
-    ${foot}
+    ${foot(3)}
   </div>`;
 
   document.getElementById('igPreviewSheet').innerHTML =
@@ -14979,6 +14992,8 @@ function igPaidChanged() {
   if (on && !document.getElementById('igPaidDate').value) document.getElementById('igPaidDate').value = today();
   const btn = document.getElementById('igGenerateBtn');
   if (btn && !btn.disabled) btn.textContent = on ? 'Paid copy only' : 'Generate only';
+  const pbtn = document.getElementById('igPreviewGenBtn');
+  if (pbtn) pbtn.textContent = on ? 'Paid copy only' : 'Generate only';
   igDueHint();
 }
 

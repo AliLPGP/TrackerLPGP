@@ -4573,59 +4573,9 @@ app.put('/api/holiday-requests/:id/deny', requireAuth, async (req, res) => {
 // ─── START ────────────────────────────────────────────────────────────────────
 
 // ─── INVOICE GENERATOR ───────────────────────────────────────────────────────
-// Removes the table row whose text contains `label` from the rendered
-// document (the row's own <w:tr> … </w:tr>, nothing else).
-function dropInvoiceRow(zip, label) {
-  const file = 'word/document.xml';
-  const xml = zip.file(file).asText();
-  const at = xml.indexOf(`>${label}<`);
-  if (at === -1) return;
-  let start = -1;
-  for (const m of xml.slice(0, at).matchAll(/<w:tr[ >]/g)) start = m.index;
-  const end = xml.indexOf('</w:tr>', at);
-  if (start === -1 || end === -1) return;
-  zip.file(file, xml.slice(0, start) + xml.slice(end + '</w:tr>'.length));
-}
-
-const xmlText = v => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-
-// Turns the rendered invoice into its paid copy: a large bold red PAID in
-// the empty left half of the green box under the INVOICE title, TOTAL DUE
-// reads TOTAL PAID, and the payment terms become a paid-in-full line. If the
-// template ever loses that empty cell, PAID goes beside the title instead.
-const PAID_RUN = sz => `<w:r><w:rPr><w:b/><w:bCs/><w:color w:val="FF0000"/>${sz ? `<w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/>` : ''}</w:rPr><w:t>PAID</w:t></w:r>`;
-function markInvoicePaid(zip, paidDate, method) {
-  const file = 'word/document.xml';
-  let xml = zip.file(file).asText();
-
-  let placed = false;
-  const title = xml.indexOf('<w:t>INVOICE</w:t>');
-  const rowStart = title === -1 ? -1 : xml.slice(title).search(/<w:tr[ >]/);
-  if (rowStart !== -1) {
-    const cellStart = xml.indexOf('<w:tc>', title + rowStart);
-    const cellEnd = xml.indexOf('</w:tc>', cellStart);
-    const cell = xml.slice(cellStart, cellEnd);
-    const firstP = cell.search(/<w:p[ >]/);
-    // Only an empty cell: no text of its own.
-    if (cellStart !== -1 && firstP !== -1 && !/<w:t[ >]/.test(cell)) {
-      const tcPr = cell.slice(0, firstP).replace('</w:tcPr>', '<w:vAlign w:val="center"/></w:tcPr>');
-      const para = `<w:p><w:pPr><w:spacing w:before="0" w:after="0"/><w:jc w:val="left"/></w:pPr>${PAID_RUN(80)}</w:p>`;
-      xml = xml.slice(0, cellStart) + tcPr + para + xml.slice(cellEnd);
-      placed = true;
-    }
-  }
-  if (!placed) {
-    xml = xml.replace('<w:t>INVOICE</w:t></w:r>',
-      `<w:t>INVOICE</w:t></w:r><w:r><w:t xml:space="preserve">   </w:t></w:r>${PAID_RUN()}`);
-  }
-
-  xml = xml.replace('<w:t>TOTAL DUE</w:t>', '<w:t>TOTAL PAID</w:t>');
-  const line = `Paid in full${paidDate ? ` on ${paidDate}` : ''}${method ? ` by ${method}` : ''}. Thank you.`;
-  xml = xml.replace('<w:t>Payment is due within 7 days from invoice date</w:t>', `<w:t>${xmlText(line)}</w:t>`);
-  xml = xml.replace('<w:t>Immediate payment is due if booking has been made 30 days prior to the start of the conference date.</w:t>',
-    '<w:t>This invoice is your receipt.</w:t>');
-  zip.file(file, xml);
-}
+// public/invoice_template.docx is filled by Docxtemplater. Everything that
+// changes between copies (the PAID stamp, the due date wording, the VAT row,
+// "plus VAT") is data for the template, so the file itself is never patched.
 
 // A payment due date agreed with the client replaces the usual "within 7 days"
 // line, spelt out ("15 January 2027") so no one reads the day and month the
@@ -4636,13 +4586,6 @@ function invoiceDueText(v) {
   if (!iso) return '';
   const [y, m, d] = iso.split('-').map(Number);
   return `${d} ${INVOICE_MONTHS[m - 1]} ${y}`;
-}
-function setInvoiceDue(zip, due) {
-  const file = 'word/document.xml';
-  let xml = zip.file(file).asText();
-  xml = xml.replace('<w:t>Payment is due within 7 days from invoice date</w:t>', `<w:t>${xmlText('Payment is due by ' + due)}</w:t>`);
-  xml = xml.replace('<w:t>Immediate payment is due if booking has been made 30 days prior to the start of the conference date.</w:t>', '<w:t></w:t>');
-  zip.file(file, xml);
 }
 
 app.post('/api/generate-invoice', requireAuth, requirePage('deals'), async (req, res) => {
@@ -4670,25 +4613,30 @@ app.post('/api/generate-invoice', requireAuth, requirePage('deals'), async (req,
       ? req.body.packages.map(p => ({ title: clean(p && p.title), items: (Array.isArray(p && p.items) ? p.items : []).map(clean).filter(Boolean) }))
           .filter(p => p.title || p.items.length)
       : (package_name || benefitsArr.length ? [{ title: clean(package_name), items: benefitsArr.map(clean).filter(Boolean) }] : []);
-    // The template wraps the "Additional Comments:" label and its value in a
-    // paragraph loop — an empty array drops the whole section from the document.
     const notesText = String(additional_notes || '').trim();
-    doc.render({ contact_name, company_name, address, email, invoice_number, date,
-      event_name, package_name, amount_ex_vat, vat_amount, total_due, client_name,
-      packages, additional_notes: notesText,
-      notes_block: notesText ? [notesText] : [] });
-    // No VAT: leave the VAT row out of the totals entirely.
-    if (!(parseFloat(String(vat_amount).replace(/[^0-9.]/g, '')) > 0)) {
-      dropInvoiceRow(doc.getZip(), 'VAT 20%');
-      // and the agreement's Total Cost line says no "plus VAT"
-      const zip = doc.getZip(), file = 'word/document.xml';
-      zip.file(file, zip.file(file).asText().replace(/(Total Cost - [^<]*?) plus VAT</, '$1<'));
-    }
+    const has_vat = parseFloat(String(vat_amount).replace(/[^0-9.]/g, '')) > 0;
     // Paid copy: the same invoice marked PAID, for clients who need a receipt
     // (Stripe bookings get none from us otherwise).
     const paid = req.body.paid === true;
-    if (paid) markInvoicePaid(doc.getZip(), String(req.body.paid_date || '').trim(), String(req.body.paid_method || '').trim());
-    else if (invoiceDueText(req.body.payment_due)) setInvoiceDue(doc.getZip(), invoiceDueText(req.body.payment_due));
+    const paidDate = clean(req.body.paid_date), paidMethod = clean(req.body.paid_method);
+    const due = paid ? '' : invoiceDueText(req.body.payment_due);
+    const terms_main = paid
+      ? `Paid in full${paidDate ? ` on ${paidDate}` : ''}${paidMethod ? ` by ${paidMethod}` : ''}. Thank you.`
+      : due ? `Payment is due by ${due}` : 'Payment is due within 7 days from invoice date';
+    const terms_extra = paid ? ['This invoice is your receipt.']
+      : due ? [] : ['Immediate payment is due if booking has been made 30 days prior to the start of the conference date.'];
+    doc.render({ contact_name, company_name, address, email, invoice_number, date,
+      events: String(event_name || '').split('\n').map(clean).filter(Boolean),
+      amount_ex_vat, vat_amount, total_due, client_name,
+      packages, additional_notes: notesText,
+      // The template wraps the "Additional comments" label and its text in a
+      // loop: an empty list leaves the whole section out.
+      notes_block: notesText ? [notesText] : [],
+      has_vat, paid,
+      total_label: paid ? 'TOTAL PAID' : 'TOTAL DUE',
+      due_label: paid ? 'Paid' : 'Payment due',
+      due_value: paid ? (paidDate || 'In full') : (due || 'Within 7 days'),
+      terms_main, terms_extra });
     const buf = doc.getZip().generate({ type: 'nodebuffer', compression: 'DEFLATE' });
     const filename = `LPGPCONNECTCOMLTD${invoice_number || 'DRAFT'}${paid ? '-PAID' : ''}.docx`;
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
