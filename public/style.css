@@ -6047,32 +6047,89 @@ tbody tr { transition: background .14s var(--ease); }
 
 /* Row actions live on hover. */
 #dealsTable td.deal-act-cell { text-align: right; padding-right: 8px; white-space: nowrap; overflow: visible; }
-.deal-act-invoice, .deal-act-del {
+.deal-act-invoice, .deal-act-add, .deal-act-del {
   display: inline-flex; align-items: center; justify-content: center; vertical-align: middle;
   width: 26px; height: 26px; padding: 0; margin-left: 2px; border-radius: 3px; cursor: pointer;
   background: transparent; border: 1px solid transparent; color: var(--muted);
   opacity: 0; transition: opacity .1s, color .12s, border-color .12s, background .12s;
 }
-#dealsTable tbody tr:hover .deal-act-invoice, #dealsTable tbody tr:hover .deal-act-del,
-.deal-act-invoice:focus-visible, .deal-act-del:focus-visible { opacity: 1; }
+#dealsTable tbody tr:hover .deal-act-invoice, #dealsTable tbody tr:hover .deal-act-add, #dealsTable tbody tr:hover .deal-act-del,
+.deal-act-invoice:focus-visible, .deal-act-add:focus-visible, .deal-act-del:focus-visible { opacity: 1; }
 .deal-act-invoice:hover { color: var(--text); border-color: var(--border); background: var(--surface); }
-/* Generate invoice: a labelled button that shows on the row you point at,
-   over the end of the notes. On touch screens, where nothing is pointed at,
-   it stays a small icon that is always there. */
+/* Add deal and Generate invoice: labelled buttons that show on the row you
+   point at, over the end of the notes. On touch screens, where nothing is
+   pointed at, they stay small icons that are always there. */
 #dealsTable td.deal-act-cell { position: relative; }
-#dealsTable .deal-act-invoice {
+#dealsTable .deal-act-float {
   position: absolute; right: 40px; top: 50%; transform: translateY(-50%); z-index: 2;
+  display: inline-flex; align-items: center; gap: 6px;
+}
+#dealsTable .deal-act-invoice, #dealsTable .deal-act-add {
   width: auto; height: 28px; padding: 0 11px 0 9px; margin: 0; gap: 6px;
-  background: var(--accent); border-color: var(--accent); color: #fff;
   font: 600 12px/1 var(--font-sans); white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,.18);
 }
-#dealsTable .deal-act-invoice svg { width: 13px; height: 13px; flex: none; }
+#dealsTable .deal-act-invoice { background: var(--accent); border-color: var(--accent); color: #fff; }
+#dealsTable .deal-act-add { background: var(--surface); border-color: var(--border-bright); color: var(--text); }
+#dealsTable .deal-act-invoice svg, #dealsTable .deal-act-add svg { width: 13px; height: 13px; flex: none; }
 #dealsTable .deal-act-invoice:hover { background: var(--accent); border-color: var(--accent); color: #fff; filter: brightness(.92); }
+#dealsTable .deal-act-add:hover { background: var(--surface-2); border-color: var(--text); color: var(--text); }
 @media (hover: none) {
-  #dealsTable .deal-act-invoice { position: static; transform: none; opacity: 1; width: 26px; height: 26px; padding: 0; box-shadow: none; }
-  #dealsTable .deal-act-invoice span { display: none; }
+  #dealsTable .deal-act-float { position: static; transform: none; gap: 2px; vertical-align: middle; }
+  #dealsTable .deal-act-invoice, #dealsTable .deal-act-add { opacity: 1; width: 26px; height: 26px; padding: 0; box-shadow: none; }
+  #dealsTable .deal-act-invoice span, #dealsTable .deal-act-add span { display: none; }
   #dealsTable .deal-act-del { opacity: 1; }
 }
+
+/* A new deal typed straight into the table: a box in every column */
+#dealsTable tr.deal-draft td { background: var(--accent-soft); padding: 5px 3px; height: auto; overflow: visible; }
+#dealsTable tr.deal-draft:hover td { background: var(--accent-soft); }
+#dealsTable tr.deal-draft td:first-child { box-shadow: inset 3px 0 0 var(--accent); padding-left: 10px; }
+.deal-draft-tag { font: 700 9.5px/1 var(--font-sans); letter-spacing: .07em; text-transform: uppercase; color: var(--accent); }
+:root #dealsTable tr.deal-draft .deal-inline-input,
+:root #dealsTable tr.deal-draft .deal-inline-select {
+  width: 100%; min-width: 0; height: 28px; padding: 3px 5px; font-size: 12px;
+  border: 1px solid var(--border-bright); background: var(--bg); box-shadow: none;
+}
+:root #dealsTable tr.deal-draft .deal-inline-input:focus,
+:root #dealsTable tr.deal-draft .deal-inline-select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+:root #dealsTable tr.deal-draft .deal-inline-input.is-bad { border-color: var(--negative); box-shadow: 0 0 0 2px var(--negative-soft); }
+#dealsTable tr.deal-draft [data-k="amount"], #dealsTable tr.deal-draft [data-k="paid"], #dealsTable tr.deal-draft [data-k="vat"] { text-align: right; font-variant-numeric: tabular-nums; }
+/* Dropdowns with a slim arrow, so short columns keep room for the words */
+:root #dealsTable tr.deal-draft select.deal-inline-select {
+  appearance: none; -webkit-appearance: none; padding: 3px 13px 3px 5px; cursor: pointer;
+  background: var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%237a8294' stroke-width='1.6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 4px center;
+}
+#dealsTable tr.deal-draft .deal-inline-period { display: flex; }
+:root #dealsTable tr.deal-draft .deal-inline-period select { font-family: var(--font-sans); }
+.deal-draft-money { display: flex; gap: 2px; }
+:root #dealsTable tr.deal-draft .deal-draft-money select.deal-inline-select { flex: none; width: 27px; padding: 3px 8px 3px 2px; background-position: right 1px center; }
+:root #dealsTable tr.deal-draft .deal-draft-money .deal-inline-input,
+:root #dealsTable tr.deal-draft [data-k="paid"], :root #dealsTable tr.deal-draft [data-k="vat"] { padding: 3px 4px; font-size: 11.5px; }
+/* Dates: the whole box opens the calendar, so the small icon makes way for the date */
+:root #dealsTable tr.deal-draft input[type="date"] { padding: 3px 3px; font-size: 11.5px; cursor: pointer; }
+#dealsTable tr.deal-draft input[type="date"]::-webkit-calendar-picker-indicator { display: none; }
+#dealsTable tr.deal-draft input[type="checkbox"] { width: 15px; height: 15px; margin: 0; cursor: pointer; accent-color: var(--accent); vertical-align: middle; }
+/* Sold by: a narrow box that widens over its neighbours while a name is typed */
+#dealsTable tr.deal-draft td.deal-td-by { position: relative; }
+#dealsTable tr.deal-draft td.deal-td-by .cbx { position: static; transform: none; width: 100%; min-width: 0; }
+#dealsTable tr.deal-draft td.deal-td-by .cbx:focus-within { position: absolute; right: 3px; top: 50%; transform: translateY(-50%); width: 200px; z-index: 6; }
+:root #dealsTable tr.deal-draft td.deal-td-by .cbx > .cbx-input { height: 28px; padding: 0 16px 0 5px; font-size: 12px; background-color: var(--bg); }
+#dealsTable tr.deal-draft td.deal-td-by .cbx-caret {
+  right: 1px; width: 14px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%237a8294' stroke-width='1.6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat center;
+}
+#dealsTable tr.deal-draft td.deal-td-by .cbx-clear { display: none; }
+#dealsTable tr.deal-draft td.deal-act-cell { text-align: right; padding-right: 8px; }
+.deal-draft-acts { display: inline-flex; gap: 4px; vertical-align: middle; }
+.deal-draft-save, .deal-draft-cancel {
+  display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0;
+  border-radius: 3px; cursor: pointer; font: 600 12px/1 var(--font-sans);
+}
+.deal-draft-save { background: var(--accent); border: 1px solid var(--accent); color: #fff; }
+.deal-draft-save:hover { filter: brightness(.92); }
+.deal-draft-save:disabled { opacity: .5; cursor: wait; }
+.deal-draft-cancel { background: var(--surface); border: 1px solid var(--border-bright); color: var(--muted); }
+.deal-draft-cancel:hover { color: var(--text); border-color: var(--text); }
 .deal-act-del:hover { color: var(--negative); border-color: var(--negative-soft); background: var(--negative-soft); }
 
 .deal-totals-row td {

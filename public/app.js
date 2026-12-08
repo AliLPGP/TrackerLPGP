@@ -9052,8 +9052,10 @@ function renderDealsTable() {
   const empty = document.getElementById('dealsEmpty');
   const tfoot = document.getElementById('dealsTfoot');
 
+  dealDraftDetach();
   if (!filtered.length) {
     tbody.innerHTML = ''; tfoot.innerHTML = '';
+    dealDraftAttach(tbody);
     window._dealCurrentFiltered = [];
     // Nothing matches the filters is not the same as no deals at all
     const narrowed = dealsData.length > 0;
@@ -9098,6 +9100,7 @@ function renderDealsTable() {
   const CLIP_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>';
   const TICK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
   const DOC_SVG  = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>';
+  const PLUS_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>';
   const TRASH_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>';
 
   tbody.innerHTML = filtered.map(d => {
@@ -9165,11 +9168,15 @@ function renderDealsTable() {
       ${ec('sales_employee_id', 'person', d.sales_employee_id || '', dealSoldByShort(d) ? `<span class="deal-by${d.sales_employee_id ? '' : ' is-loose'}">${esc(dealSoldByShort(d))}</span>` : dash, 'dt-c deal-td-by', `title="${esc(dealSoldByTitle(d))}"`)}
       ${ec('notes', 'textarea', d.notes || '', notesDisplay, 'deal-td-notes')}
       <td class="deal-act-cell">
-        <button class="deal-act-invoice" onclick="event.stopPropagation();openInvoiceGenModal(${d.id})" title="Make the invoice for this deal">${DOC_SVG}<span>Generate invoice</span></button>
+        <span class="deal-act-float">
+          <button class="deal-act-add" onclick="event.stopPropagation();dealDraftOpen(${d.id})" title="Add a deal on a new row under this one, typed straight into the table">${PLUS_SVG}<span>Add deal</span></button>
+          <button class="deal-act-invoice" onclick="event.stopPropagation();openInvoiceGenModal(${d.id})" title="Make the invoice for this deal">${DOC_SVG}<span>Generate invoice</span></button>
+        </span>
         <button class="deal-act-del" onclick="event.stopPropagation();deleteDeal(${d.id})" title="Delete deal">${TRASH_SVG}</button>
       </td>
     </tr>`;
   }).join('');
+  dealDraftAttach(tbody);
 
   window._dealCurrentFiltered = filtered;
   // Totals for one event count only its share of split deals
@@ -9177,6 +9184,182 @@ function renderDealsTable() {
   renderDealsByInitials(filtered);
   renderDealShown(filtered);
   updateDealSelectionUI();
+}
+
+// ── A new deal typed straight into the table ────────────────────────────────
+// "Add deal" on a row opens a blank row under it with a box in every column,
+// like a spreadsheet. Enter (or the tick) saves it as a new deal; Escape drops
+// it. The "+ Add deal" button at the top still opens the full deal window.
+let _dealDraft = null;   // { row, after, startYear, nearYear, focus, saving }
+const DEAL_DRAFT_CURRENCIES = [['GBP', '£'], ['USD', '$'], ['EUR', '€'], ['AED', 'AED'], ['PHP', '₱']];
+
+// The table is redrawn often (any cell edit, any filter); the new row is taken
+// out first and put back after, with what is typed in it and where the cursor was.
+function dealDraftDetach() {
+  if (!_dealDraft) return;
+  const a = document.activeElement;
+  _dealDraft.focus = _dealDraft.row.contains(a) ? a : null;
+  _dealDraft.row.remove();
+}
+function dealDraftAttach(tbody) {
+  if (!_dealDraft) return;
+  const anchor = document.getElementById(`deal-row-${_dealDraft.after}`);
+  if (anchor && anchor.parentNode === tbody) anchor.after(_dealDraft.row); else tbody.prepend(_dealDraft.row);
+  const f = _dealDraft.focus;
+  _dealDraft.focus = null;
+  if (f && _dealDraft.row.contains(f)) f.focus({ preventScroll: true });
+}
+
+async function dealDraftOpen(afterId) {
+  const anchor = document.getElementById(`deal-row-${afterId}`);
+  if (!anchor) return;
+  // One new row at a time: an open one moves here, keeping what is typed in it
+  if (_dealDraft) {
+    _dealDraft.after = afterId;
+    anchor.after(_dealDraft.row);
+    _dealDraft.row.querySelector('[data-k="company"]').focus();
+    return;
+  }
+  const near = dealsData.find(d => d.id === afterId) || {};
+  const now = new Date();
+  const parsed = parseDealMonth(near.deal_month);
+  const month = parsed ? parsed.month : now.getMonth() + 1;
+  const year = parsed ? parsed.year : now.getFullYear();
+  const cur = near.currency || 'GBP';
+  const opt = (v, label, sel) => `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(label)}</option>`;
+  const tr = document.createElement('tr');
+  tr.id = 'deal-draft';
+  tr.className = 'deal-row deal-draft';
+  tr.innerHTML = `
+    <td class="deal-td-mark"><span class="deal-draft-tag">New</span></td>
+    <td class="deal-td-month"><span class="deal-inline-period"><select class="deal-inline-select" data-k="month" aria-label="Month"></select><select class="deal-inline-select" data-k="year" aria-label="Year"></select></span></td>
+    <td><input class="deal-inline-input" data-k="company" placeholder="Company · Enter saves" aria-label="Company" maxlength="200" autocomplete="off"></td>
+    <td><span class="deal-draft-money"><select class="deal-inline-select" data-k="currency" aria-label="Currency">${DEAL_DRAFT_CURRENCIES.map(([c, s]) => opt(c, s, cur)).join('')}</select><input class="deal-inline-input" data-k="amount" inputmode="decimal" placeholder="0" aria-label="Deal value" autocomplete="off"></span></td>
+    <td><input class="deal-inline-input" data-k="paid" inputmode="decimal" placeholder="—" aria-label="Paid" autocomplete="off"></td>
+    <td><input class="deal-inline-input" data-k="vat" inputmode="decimal" placeholder="—" aria-label="VAT" autocomplete="off"></td>
+    <td><input class="deal-inline-input" type="date" data-k="invoice_date" aria-label="Invoiced"></td>
+    <td><input class="deal-inline-input" type="date" data-k="paid_date" aria-label="Paid on"></td>
+    <td><select class="deal-inline-select" data-k="bank" aria-label="Bank">${['', 'HSBC', 'Stripe'].map(b => opt(b, b || '—', '')).join('')}</select></td>
+    <td><input class="deal-inline-input" data-k="invoice_number" placeholder="—" aria-label="Invoice number" maxlength="60" autocomplete="off"></td>
+    <td class="dt-c"><span class="deal-muted">—</span></td>
+    <td class="dt-c"><input type="checkbox" data-k="signed" aria-label="Signed copy received" title="Signed copy received"></td>
+    <td class="deal-td-by"><select data-search="person" data-k="sold_by" aria-label="Sold by"></select></td>
+    <td class="deal-td-notes"><input class="deal-inline-input" data-k="notes" placeholder="Notes" aria-label="Notes" autocomplete="off"></td>
+    <td class="deal-act-cell"><span class="deal-draft-acts">
+      <button type="button" class="deal-draft-save" title="Save this deal (Enter)" aria-label="Save this deal"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></button>
+      <button type="button" class="deal-draft-cancel" title="Cancel (Esc)" aria-label="Cancel">✕</button>
+    </span></td>`;
+  const k = key => tr.querySelector(`[data-k="${key}"]`);
+  fillPeriodSelects(k('month'), k('year'), month, year);
+  _dealDraft = { row: tr, after: afterId, startYear: year, nearYear: parseInt(near.fiscal_year, 10) || null, focus: null, saving: false };
+  anchor.after(tr);
+
+  // Dates: the field shows the date, a click anywhere on it opens the calendar
+  tr.querySelectorAll('input[type="date"]').forEach(inp => inp.addEventListener('click', () => { try { inp.showPicker(); } catch {} }));
+  // A box marked wrong clears as soon as it is typed in
+  tr.addEventListener('input', e => e.target.classList.remove('is-bad'));
+  // An amount reads like the table once you move on: "£12500.5" becomes "12,500.50"
+  ['amount', 'paid', 'vat'].forEach(key => k(key).addEventListener('blur', e => {
+    const n = dealDraftMoney(e.target.value);
+    if (n != null && !Number.isNaN(n)) e.target.value = n % 1 ? n.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : n.toLocaleString('en-GB');
+  }));
+  tr.querySelector('.deal-draft-save').addEventListener('click', e => { e.stopPropagation(); dealDraftSave(); });
+  tr.querySelector('.deal-draft-cancel').addEventListener('click', e => { e.stopPropagation(); dealDraftClose(); });
+  // The person box handles its own Enter and Escape while its list is open
+  tr.addEventListener('keydown', e => {
+    if (e.isComposing) return;
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); dealDraftSave(); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); dealDraftClose(); }
+  });
+  k('company').focus();
+  tr.scrollIntoView({ block: 'nearest' });
+
+  await dealStaffLoad();
+  const sel = k('sold_by');
+  if (!sel || _dealDraft?.row !== tr) return;   // cancelled while the staff list loaded
+  sel.innerHTML = dealSoldByOptions(null);
+  cbxEnhance(sel);
+  sel.value = '';
+}
+
+function dealDraftClose() {
+  if (!_dealDraft) return;
+  const sel = _dealDraft.row.querySelector('[data-k="sold_by"]');
+  const st = sel && _cbxOf.get(sel);
+  if (st && _cbxOpen === st) cbxHide(st);
+  _dealDraft.row.remove();
+  _dealDraft = null;
+}
+
+// Amounts typed the spreadsheet way: "£12,500.50" → 12500.5; blank → null;
+// anything that is not a number → NaN
+function dealDraftMoney(text) {
+  const t = String(text || '').trim();
+  if (!t) return null;
+  const clean = t.replace(/[£$€₱,\s]|AED|GBP|USD|EUR|PHP/gi, '');
+  return /^\d*\.?\d+$|^\d+\.$/.test(clean) ? parseFloat(clean) : NaN;
+}
+
+async function dealDraftSave() {
+  if (!_dealDraft || _dealDraft.saving) return;
+  const draft = _dealDraft;
+  const row = draft.row;
+  const k = key => row.querySelector(`[data-k="${key}"]`);
+  const company = k('company').value.trim();
+  const amounts = { amount: dealDraftMoney(k('amount').value), paid: dealDraftMoney(k('paid').value), vat: dealDraftMoney(k('vat').value) };
+  const bad = [];
+  if (!company) bad.push('company');
+  Object.entries(amounts).forEach(([key, v]) => { if (Number.isNaN(v)) bad.push(key); });
+  row.querySelectorAll('.is-bad').forEach(el => el.classList.remove('is-bad'));
+  if (bad.length) {
+    bad.forEach(key => k(key).classList.add('is-bad'));
+    k(bad[0]).focus();
+    showToast(bad[0] === 'company' ? 'Type the company name first' : 'That amount is not a number', 'error');
+    return;
+  }
+  const month = parseInt(k('month').value, 10), year = parseInt(k('year').value, 10);
+  // The year tab being looked at, so the deal lands where it was typed; else the
+  // programme year of the row it was added under, unless another year was picked
+  const tabYear = _dealYearFilter !== 'all' ? parseInt(_dealYearFilter, 10) : null;
+  const soldId = parseInt(k('sold_by').value, 10) || null;
+  const who = soldId ? (_dealStaffCache || []).find(e => e.id === soldId) : null;
+  const body = {
+    title: company, company,
+    amount: amounts.amount || 0, currency: k('currency').value, stage: 'Prospect',
+    paid_inc_vat: amounts.paid, tax_vat: amounts.vat,
+    invoice_date: k('invoice_date').value || null, paid_date: k('paid_date').value || null,
+    bank: k('bank').value, invoice_number: k('invoice_number').value.trim(),
+    signature_received: k('signed').checked,
+    notes: k('notes').value.trim(),
+    deal_month: dealMonthText(month, year),
+    fiscal_year: tabYear || (year === draft.startYear && draft.nearYear ? draft.nearYear : year),
+  };
+  if (soldId) { body.sales_employee_id = soldId; body.initials = dealNameInitials(who ? who.name : ''); }
+
+  draft.saving = true;
+  const btn = row.querySelector('.deal-draft-save');
+  btn.disabled = true;
+  try {
+    const r = await fetch('/api/deals', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const out = await r.json().catch(() => ({}));
+    if (!r.ok || !out.id) throw new Error(out.error || 'Could not add the deal');
+    dealDraftClose();
+    await loadDeals();
+    loadPortfolio();
+    const added = document.getElementById(`deal-row-${out.id}`);
+    if (added) {
+      added.classList.add('deal-row-highlight');
+      added.scrollIntoView({ block: 'nearest' });
+      setTimeout(() => added.classList.remove('deal-row-highlight'), 2000);
+      showToast(`Added ${company}`, 'success');
+    } else {
+      showToast(`Added ${company}. The filters above hide it: clear them to see it.`, 'success');
+    }
+  } catch (e) {
+    showToast(e.message, 'error');
+    draft.saving = false;
+    btn.disabled = false;
+  }
 }
 
 let _dealCellMenuTd = null;
