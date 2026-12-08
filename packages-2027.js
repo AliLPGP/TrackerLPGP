@@ -308,6 +308,7 @@ const OPERATING_PARTNERS = [
       '4 delegate passes with full access to the event and networking sessions',
       'A minimum of 5 one-to-one meeting introductions through the LPGP pre-event format',
       '10-minute standalone showcase presentation',
+      '3×3 metre exhibition space with table and chairs in the networking area',
       'Delegate list supplied 4 weeks before the conference',
       '4 LinkedIn advert posts prior to the conference',
       '4 passes to the LPGP drinks and canapés reception',
@@ -324,6 +325,8 @@ const OPERATING_PARTNERS = [
     bullets: [
       'Moderator or speaker on a panel',
       '3 delegate passes with full access to the event and networking sessions',
+      '10-minute standalone showcase presentation',
+      '3×3 metre exhibition space with table and chairs in the networking area',
       'Delegate list supplied 3 weeks before the conference',
       '4 LinkedIn advert posts prior to the conference',
       'Dedicated on-site account manager',
@@ -336,6 +339,7 @@ const OPERATING_PARTNERS = [
     bullets: [
       'Speaker on a panel, subject to availability',
       '2 delegate passes with full access to the event and networking sessions',
+      '3×3 metre exhibition space with table and chairs in the networking area',
       'Delegate list supplied 2 weeks before the conference',
       '3 LinkedIn advert posts prior to the conference',
       'Dedicated on-site account manager',

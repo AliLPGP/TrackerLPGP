@@ -39,6 +39,16 @@ assert.strictEqual(price('operating-partners', 'Headline Sponsor'), 55000);
 assert.strictEqual(price('operational-fund', 'Exhibitor'), 5950);
 assert.strictEqual(CATALOG['private-debt'].packages.find((p) => p.name === 'Meetings Package').price, null);
 
+// Operating Partners: as the summary table has it, Headline, Lead and Co-sponsor
+// have an exhibition space; Headline and Lead a 10-minute presentation, and
+// Spotlight a 15-minute case study
+const ops = (name) => CATALOG['operating-partners'].packages.find((p) => p.name === name).bullets;
+for (const name of ['Headline Sponsor', 'Lead Sponsor', 'Co-sponsor', 'Exhibitor']) assert.ok(ops(name).some((b) => /exhibition space/.test(b)), name + ': exhibition space');
+for (const name of ['Spotlight Presentation', 'Event Partner']) assert.ok(!ops(name).some((b) => /exhibition space/.test(b)), name + ': no exhibition space');
+for (const name of ['Headline Sponsor', 'Lead Sponsor']) assert.ok(ops(name).includes('10-minute standalone showcase presentation'), name + ': 10-minute presentation');
+assert.ok(!ops('Co-sponsor').some((b) => /minute/.test(b)), 'Co-sponsor: no presentation');
+assert.ok(ops('Spotlight Presentation').includes('15-minute case study presentation'));
+
 // Every 2027 programme event either has a brochure or is a series without one
 const noBrochure = new Set(['data-tech', 'sports-investing']);
 for (const e of programme.EVENTS) {
