@@ -14850,19 +14850,18 @@ function igCollectPayload() {
   // Total Cost line, not beside each event
   const eventLines = evs.map(e => e.name);
 
-  // Packages: "Event Partner:" with its bullet points underneath. Events on the
-  // same package with the same details share one block; the events are only
-  // named beside a package when the invoice has more than one, so each block
-  // says which events it covers.
+  // Packages: the events it covers, the package name and its bullet points.
+  // Events on the same package with the same details share one box. The
+  // agreement has no separate list of events, so an event with no package or
+  // details still gets a box of its own (with no package name).
   const groups = [];
-  evs.filter(e => e.pkg || e.benefits.length).forEach(e => {
-    const g = groups.find(x => x.pkg === e.pkg && x.benefits.join('\n') === e.benefits.join('\n'));
-    if (g) g.names.push(e.name); else groups.push({ pkg: e.pkg, benefits: e.benefits, names: [e.name] });
+  evs.forEach(e => {
+    const bare = !e.pkg && !e.benefits.length;
+    const g = !bare && groups.find(x => !x.bare && x.pkg === e.pkg && x.benefits.join('\n') === e.benefits.join('\n'));
+    if (g) g.names.push(e.name); else groups.push({ pkg: e.pkg, benefits: e.benefits, names: [e.name], bare });
   });
-  const packages = groups.map(g => {
-    const label = g.pkg || 'Package';
-    return { title: groups.length > 1 ? `${label} (${g.names.join(', ')}):` : `${label}:`, items: g.benefits };
-  });
+  const packages = groups.map(g => ({ title: g.bare ? '' : g.pkg || 'Package', events: g.names.filter(Boolean), items: g.benefits }))
+    .filter(g => g.title || g.events.length || g.items.length);
 
   return {
     contact_name:   document.getElementById('igContact').value.trim(),
@@ -14907,6 +14906,22 @@ function igDueHint() {
 
 // On-screen replica of invoice_template.docx populated with the exact values
 // that will be sent to it, so details can be checked before generating.
+// The agreement's package boxes, worked out as the server does
+// (invoiceBoxes in server.js): the events on the black bar, the package name
+// under them, and every event in some box.
+function igBoxes(packages, events) {
+  const boxes = packages.map(p => {
+    let name = p.title.replace(/:\s*$/, '').trim();
+    const evs = p.events || events.filter(ev => name.includes(ev));
+    if (!p.events) name = name.replace(/\s*\(([^()]*)\)$/, (m, inner) => inner.split(', ').every(x => evs.includes(x)) ? '' : m);
+    return { name, events: evs, items: p.items };
+  });
+  const missing = events.filter(ev => !boxes.some(b => b.events.includes(ev)));
+  if (missing.length && boxes.length === 1 && !boxes[0].events.length) boxes[0].events = missing;
+  else boxes.push(...missing.map(ev => ({ name: '', events: [ev], items: [] })));
+  return boxes.map(b => ({ events: b.events.length ? b.events : [b.name || 'Package'], name: b.events.length ? b.name : '', pkg: b.name, items: b.items }));
+}
+
 function previewInvoice() {
   const p = igCollectPayload();
   const amt = esc(p.amount_ex_vat || '—');
@@ -14922,10 +14937,11 @@ function previewInvoice() {
   const pageCount = (withInv ? 1 : 0) + (withAgr ? 2 : 0), first = withInv ? 1 : 0;
   const foot = n => `<div class="ig-foot"><span>LPGPCONNECT.COM LTD · 1 Oakcroft Road, Trident Court, Studio 111, KT9 1BD · accounts@lpgpconnect.com</span><span>Page ${n} of ${pageCount}</span></div>`;
   const events = String(p.event_name || '').split('\n').map(s => s.trim()).filter(Boolean);
+  const boxes = igBoxes(p.packages, events);
   // Under "Sponsorship & benefits": a pointer to page 2, or with no agreement
   // attached, the events and packages themselves (as the server writes it)
   const itemsNote = withAgr ? ['Please refer to your sponsorship & benefits on page 2']
-    : [events.join(' · '), p.packages.map(g => g.title.replace(/:\s*$/, '')).filter(Boolean).join(' · ')].filter(Boolean);
+    : [events.join(' · '), boxes.map(b => b.pkg).filter(Boolean).join(' · ')].filter(Boolean);
 
   const page1 = `<div class="ig-page">
     ${head}
@@ -14994,12 +15010,12 @@ function previewInvoice() {
       <div class="ig-lbl">Agreement · Sponsorship &amp; benefits</div>
       <div class="ig-doc-title">LPGP Connect Agreement</div>
       <div class="ig-doc-meta">${p.company_name ? `Prepared for ${esc(p.company_name)} · ` : ''}Invoice ${esc(p.invoice_number || '—')} · ${esc(p.date || '—')}</div>
-      <div class="ig-h">Events</div>
-      ${events.length ? `<ul class="ig-bul">${events.map(l => `<li>${esc(l)}</li>`).join('')}</ul>` : '<div class="ig-muted">No events picked</div>'}
-      ${p.packages.length
-        ? p.packages.map(g => `<div class="ig-h">${esc(g.title)}</div>` +
-            (g.items.length ? `<ul class="ig-bul">${g.items.map(b => `<li>${esc(b)}</li>`).join('')}</ul>` : '')).join('')
-        : '<div class="ig-h ig-muted">No package details listed</div>'}
+      ${boxes.length
+        ? `<div class="ig-pkg-h">${boxes.length > 1 ? 'Your packages' : 'Your package'}</div>` +
+          boxes.map(b => `<div class="ig-pkg"><div class="ig-pkg-title">${b.events.map(e => `<b>${esc(e)}</b>`).join('')}` +
+              `${b.name ? `<span>${esc(b.name)}</span>` : ''}</div>` +
+            (b.items.length ? `<ul class="ig-bul">${b.items.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '') + '</div>').join('')
+        : '<div class="ig-pkg-h ig-muted">No events or package picked</div>'}
       <div class="ig-total-cost"><span>TOTAL COST</span><strong>£${amt}${hasVat ? ' plus VAT' : ''}</strong></div>
       ${p.additional_notes
         ? `<div class="ig-notes"><div class="ig-lbl">Additional comments</div><div class="ig-comments">${esc(p.additional_notes)}</div></div>`
