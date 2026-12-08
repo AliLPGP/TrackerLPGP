@@ -3609,6 +3609,44 @@ function nameInitials(name) {
   return String(name || '').split(/\s+/).filter(Boolean).map(w => w[0]).join('').slice(0, 3).toUpperCase();
 }
 
+// Who a deal's typed initials clearly point to: the one person on the staff
+// list with those initials, or, when several share them, the one in sales.
+// Anything less clear-cut is left for someone to choose.
+function sellerFromInitials(initials, staff) {
+  const key = String(initials || '').toUpperCase().replace(/[^A-Z]/g, '');
+  if (!key) return null;
+  const all = staff.filter(e => nameInitials(e.name) === key);
+  if (all.length === 1) return all[0];
+  const sales = all.filter(e => /sales/i.test(e.department || ''));
+  return sales.length === 1 ? sales[0] : null;
+}
+
+// Deals with only initials typed in (older ones, or from a spreadsheet) are
+// linked to the person those initials clearly belong to. Returns what changed.
+async function linkDealsByInitials() {
+  const { rows: deals } = await q(
+    `SELECT id, initials FROM deals WHERE sales_employee_id IS NULL AND TRIM(COALESCE(initials, '')) <> ''`);
+  if (!deals.length) return [];
+  const { rows: staff } = await q('SELECT id, name, department FROM employees');
+  const byPerson = new Map();
+  for (const d of deals) {
+    const emp = sellerFromInitials(d.initials, staff);
+    if (!emp) continue;
+    if (!byPerson.has(emp.id)) byPerson.set(emp.id, { emp, ids: [] });
+    byPerson.get(emp.id).ids.push(d.id);
+  }
+  const linked = [];
+  for (const { emp, ids } of byPerson.values()) {
+    const ini = nameInitials(emp.name);
+    // Still unlinked: someone may have chosen a person in the meantime
+    const { rows } = await q(
+      `UPDATE deals SET sales_employee_id=?, initials=? WHERE sales_employee_id IS NULL AND id IN (${ids.map(() => '?').join(',')}) RETURNING id`,
+      [emp.id, ini, ...ids]);
+    rows.forEach(r => linked.push({ id: r.id, sales_employee_id: emp.id, sales_name: emp.name, initials: ini }));
+  }
+  return linked;
+}
+
 // Links a deal to the employee who sold it (null clears it). Unknown ids are ignored.
 async function setDealSalesPerson(dealId, empId) {
   const id = parseInt(empId, 10);
@@ -3712,6 +3750,9 @@ app.patch('/api/deals/:id/sold-by', requireAuth, requirePage('deals'), async (re
     if (!rows.length) return res.status(404).json({ error: 'Not found' });
     res.json({ sales_employee_id: emp ? emp.id : null, sales_name: emp ? emp.name : null, initials: emp ? nameInitials(emp.name) : '' });
   } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/deals/link-sellers', requireAuth, requirePage('deals'), async (_req, res) => {
+  try { res.json({ linked: await linkDealsByInitials() }); } catch (e) { res.status(500).json({ error: e.message }); }
 });
 app.patch('/api/deals/:id/stage', requireAuth, requirePage('deals'), async (req, res) => {
   try {

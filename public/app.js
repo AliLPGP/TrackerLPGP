@@ -8746,6 +8746,7 @@ async function loadDeals() {
     renderDealYears();
     renderDealMonths();
     renderDealsTable();
+    dealAutoLinkSellers();
   } catch { showToast('Failed to load deals', 'error'); }
 }
 
@@ -12100,18 +12101,53 @@ function dealSoldByChanged() {
   document.getElementById('dealInitials').value = e ? dealNameInitials(e.name) : '';
   dealSoldByHint();
 }
-// A deal with only initials typed in (from the spreadsheet, say) keeps them
-// until someone is picked; the hint says so, and names the likely person
+// Who typed initials clearly point to: the one person on the staff list with
+// them, or, when several share them, the one in sales (the server's rule too)
+function dealSellerGuess(initials) {
+  const key = String(initials || '').toUpperCase().replace(/[^A-Z]/g, '');
+  if (!key) return { guess: null, count: 0 };
+  const all = (_dealStaffCache || []).filter(e => dealNameInitials(e.name) === key);
+  const sales = all.filter(e => /sales/i.test(e.department || ''));
+  return { guess: all.length === 1 ? all[0] : sales.length === 1 ? sales[0] : null, count: all.length };
+}
+// A deal with only initials typed in keeps them until someone is picked; the
+// hint says why it could not be linked on its own
 function dealSoldByHint() {
   const hint = document.getElementById('dealSoldByHint');
   if (!hint) return;
   const ini = document.getElementById('dealInitials').value.trim().toUpperCase();
   if (document.getElementById('dealSoldBy').value || !ini) { hint.innerHTML = ''; return; }
-  const active = (_dealStaffCache || []).filter(e => e.active && dealNameInitials(e.name) === ini);
-  const sales = active.filter(e => /sales/i.test(e.department || ''));
-  const guess = active.length === 1 ? active[0] : sales.length === 1 ? sales[0] : null;
-  hint.innerHTML = `Marked ${esc(ini)}, not linked to anyone yet.`
-    + (guess ? ` <button type="button" class="dm-link" onclick="dealSoldByUse(${guess.id})">It was ${esc(guess.name)}</button>` : '');
+  const { guess, count } = dealSellerGuess(ini);
+  hint.innerHTML = guess
+    ? `Marked ${esc(ini)}, not linked to anyone yet. <button type="button" class="dm-link" onclick="dealSoldByUse(${guess.id})">It was ${esc(guess.name)}</button>`
+    : count > 1 ? `Marked ${esc(ini)}. More than one person has these initials, so choose who it was.`
+    : `Marked ${esc(ini)}. No one on the staff list has these initials, so choose who it was.`;
+}
+// Deals with only initials typed in (older ones, or from a spreadsheet) are
+// linked to the person they clearly belong to. Unclear ones are left alone.
+let _dealLinking = false;
+async function dealAutoLinkSellers() {
+  const loose = () => dealsData.filter(d => !d.sales_employee_id && String(d.initials || '').trim());
+  if (_dealLinking || !loose().length) return;
+  await dealStaffLoad();
+  if (!loose().some(d => dealSellerGuess(d.initials).guess)) return;
+  _dealLinking = true;
+  try {
+    const r = await fetch('/api/deals/link-sellers', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const out = await r.json().catch(() => ({}));
+    const linked = r.ok && Array.isArray(out.linked) ? out.linked : [];
+    linked.forEach(l => {
+      const d = dealsData.find(x => x.id === l.id);
+      if (d) Object.assign(d, { sales_employee_id: l.sales_employee_id, sales_name: l.sales_name, initials: l.initials });
+    });
+    if (linked.length) {
+      renderDealsTable();
+      showToast(linked.length === 1
+        ? `Linked 1 deal to ${linked[0].sales_name} from its initials`
+        : `Linked ${linked.length} deals to who sold them, going by their initials`, 'success');
+    }
+  } catch { /* stays as it was; tried again next time */ }
+  finally { _dealLinking = false; }
 }
 function dealSoldByUse(id) {
   document.getElementById('dealSoldBy').value = String(id);
