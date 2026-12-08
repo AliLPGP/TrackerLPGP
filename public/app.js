@@ -9268,7 +9268,8 @@ async function dealDraftOpen(afterId) {
   // The person box handles its own Enter and Escape while its list is open
   tr.addEventListener('keydown', e => {
     if (e.isComposing) return;
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); dealDraftSave(); }
+    // Enter on the tick or the cross does what that button says
+    if (e.key === 'Enter' && !e.shiftKey && e.target.tagName !== 'BUTTON') { e.preventDefault(); dealDraftSave(); }
     else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); dealDraftClose(); }
   });
   k('company').focus();
