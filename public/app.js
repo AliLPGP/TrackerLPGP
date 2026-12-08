@@ -12154,6 +12154,63 @@ function dealSoldByUse(id) {
   dealSoldByChanged();
 }
 
+// The events to tick, in date order and grouped by month, as in the deal
+// window and the invoice window. onchange names the function a tick calls.
+function eventChecklistHtml(evs, selectedIds, onchange) {
+  // Date order, grouped by month, so the list reads like
+  // a calendar. The producer team rides along on each row (and search still
+  // matches it). Events whose day is TBC sit at the end of their month; events
+  // with no usable date at all sit together at the very end under "Date TBC".
+  // A "date TBC" event's stored date is a placeholder, so it has no month.
+  const evMonthKey = (ev) => {
+    const m = ev.date_tbc === 'date' ? null : String(ev.event_date || '').match(/^(\d{4})-(\d{2})/);
+    return m ? `${m[1]}-${m[2]}` : '';
+  };
+  const byMonth = new Map();
+  for (const ev of evs) {
+    const key = evMonthKey(ev);
+    if (!byMonth.has(key)) byMonth.set(key, []);
+    byMonth.get(key).push(ev);
+  }
+  const monthOrder = [...byMonth.keys()].sort((a, b) => {
+    if (!a) return 1; if (!b) return -1;             // undated group last
+    return a.localeCompare(b);
+  });
+  const byDate = (a, b) => {
+    const ad = a.date_tbc === 'day' ? '9' : String(a.event_date || '');
+    const bd = b.date_tbc === 'day' ? '9' : String(b.event_date || '');
+    return ad.localeCompare(bd) || a.name.localeCompare(b.name);
+  };
+  const undatedOrder = (a, b) =>
+    (a.programme_year || 9999) - (b.programme_year || 9999) || a.name.localeCompare(b.name);
+  const monthLabel = (key) => {
+    if (!key) return 'Date TBC';
+    const [y, m] = key.split('-');
+    return `${EVENT_MONTHS_SHORT[parseInt(m, 10) - 1] || ''} ${y}`;
+  };
+  // The first <span> inside each label is the event's name. The package
+  // rows and the split preview read it, so the team and date come after.
+  const item = (ev) => {
+    const on = selectedIds.includes(ev.id);
+    return `<label class="deal-event-check-item${on ? ' selected' : ''}" data-name="${esc(ev.name.toLowerCase())}" data-producer="${esc((ev.producer || '').toLowerCase())}">
+      <input type="checkbox" value="${ev.id}" ${on ? 'checked' : ''} onchange="${onchange}(this)">
+      <span>${esc(ev.name)}</span>
+      ${ev.producer ? `<span class="deal-event-team">${esc(ev.producer)}</span>` : ''}
+      <span class="deal-event-when${ev.date_tbc ? ' deal-event-when--tbc' : ''}">${esc(fmtEventDate(ev, { long: true }))}</span>
+    </label>`;
+  };
+  return monthOrder.map(key => {
+    const evs = byMonth.get(key).sort(key ? byDate : undatedOrder);
+    return `<div class="deal-event-group">
+      <div class="deal-event-group-hd">
+        <span>${monthLabel(key)}</span>
+        <span class="deal-event-group-n">${evs.length}</span>
+      </div>
+      ${evs.map(item).join('')}
+    </div>`;
+  }).join('') || '<div style="padding:12px;font:500 12px/1 var(--font-mono);color:var(--muted)">No events yet — add one in Portfolio first.</div>';
+}
+
 async function openDealModal(id, defaultStage) {
   _dealInv1 = null; _dealInv2 = null;
   _dealPeriodTouched = false;
@@ -12198,7 +12255,6 @@ async function openDealModal(id, defaultStage) {
     document.getElementById('dealStage').value = d.stage || 'Prospect';
     document.getElementById('dealCurrency').value = d.currency || 'GBP';
     document.getElementById('dealAmount').value = d.amount;
-    document.getElementById('dealPaidIncVat').value = d.paid_inc_vat || '';
     document.getElementById('dealTaxVat').value = d.tax_vat || '';
     document.getElementById('dealInvoiceNumber').value = d.invoice_number || '';
     document.getElementById('dealInvoiceDate').value = d.invoice_date ? d.invoice_date.split('T')[0] : '';
@@ -12237,7 +12293,6 @@ async function openDealModal(id, defaultStage) {
     document.getElementById('dealStage').value = defaultStage || 'Prospect';
     document.getElementById('dealCurrency').value = 'GBP';
     document.getElementById('dealAmount').value = '';
-    document.getElementById('dealPaidIncVat').value = '';
     document.getElementById('dealTaxVat').value = '';
     document.getElementById('dealInvoiceNumber').value = '';
     document.getElementById('dealInvoiceDate').value = '';
@@ -12256,61 +12311,8 @@ async function openDealModal(id, defaultStage) {
     setDealPayment('');
   }
 
-  // Render the picker in date order, grouped by month, so the list reads like
-  // a calendar. The producer team rides along on each row (and search still
-  // matches it). Events whose day is TBC sit at the end of their month; events
-  // with no usable date at all sit together at the very end under "Date TBC".
   const container = document.getElementById('dealEventsCheckboxes');
-  if (container) {
-    // A "date TBC" event's stored date is a placeholder, so it has no month.
-    const evMonthKey = (ev) => {
-      const m = ev.date_tbc === 'date' ? null : String(ev.event_date || '').match(/^(\d{4})-(\d{2})/);
-      return m ? `${m[1]}-${m[2]}` : '';
-    };
-    const byMonth = new Map();
-    for (const ev of _evs) {
-      const key = evMonthKey(ev);
-      if (!byMonth.has(key)) byMonth.set(key, []);
-      byMonth.get(key).push(ev);
-    }
-    const monthOrder = [...byMonth.keys()].sort((a, b) => {
-      if (!a) return 1; if (!b) return -1;             // undated group last
-      return a.localeCompare(b);
-    });
-    const byDate = (a, b) => {
-      const ad = a.date_tbc === 'day' ? '9' : String(a.event_date || '');
-      const bd = b.date_tbc === 'day' ? '9' : String(b.event_date || '');
-      return ad.localeCompare(bd) || a.name.localeCompare(b.name);
-    };
-    const undatedOrder = (a, b) =>
-      (a.programme_year || 9999) - (b.programme_year || 9999) || a.name.localeCompare(b.name);
-    const monthLabel = (key) => {
-      if (!key) return 'Date TBC';
-      const [y, m] = key.split('-');
-      return `${EVENT_MONTHS_SHORT[parseInt(m, 10) - 1] || ''} ${y}`;
-    };
-    // The first <span> inside each label is the event's name. The package
-    // rows and the split preview read it, so the team and date come after.
-    const item = (ev) => {
-      const on = _selectedEvIds.includes(ev.id);
-      return `<label class="deal-event-check-item${on ? ' selected' : ''}" data-name="${esc(ev.name.toLowerCase())}" data-producer="${esc((ev.producer || '').toLowerCase())}">
-        <input type="checkbox" value="${ev.id}" ${on ? 'checked' : ''} onchange="onDealEventCheck(this)">
-        <span>${esc(ev.name)}</span>
-        ${ev.producer ? `<span class="deal-event-team">${esc(ev.producer)}</span>` : ''}
-        <span class="deal-event-when${ev.date_tbc ? ' deal-event-when--tbc' : ''}">${esc(fmtEventDate(ev, { long: true }))}</span>
-      </label>`;
-    };
-    container.innerHTML = monthOrder.map(key => {
-      const evs = byMonth.get(key).sort(key ? byDate : undatedOrder);
-      return `<div class="deal-event-group">
-        <div class="deal-event-group-hd">
-          <span>${monthLabel(key)}</span>
-          <span class="deal-event-group-n">${evs.length}</span>
-        </div>
-        ${evs.map(item).join('')}
-      </div>`;
-    }).join('') || '<div style="padding:12px;font:500 12px/1 var(--font-mono);color:var(--muted)">No events yet — add one in Portfolio first.</div>';
-  }
+  if (container) container.innerHTML = eventChecklistHtml(_evs, _selectedEvIds, 'onDealEventCheck');
   const searchEl = document.getElementById('dealEventsSearch');
   if (searchEl) searchEl.value = '';
   updateDealSplitPreview();
@@ -12681,8 +12683,11 @@ function dealUseRowPackage(evId, seriesId, pkgId) {
 }
 
 function filterDealEvents() {
-  const q = (document.getElementById('dealEventsSearch')?.value || '').toLowerCase().trim();
-  document.querySelectorAll('#dealEventsCheckboxes .deal-event-group').forEach(group => {
+  filterEventChecks('#dealEventsCheckboxes', document.getElementById('dealEventsSearch')?.value);
+}
+function filterEventChecks(listSel, text) {
+  const q = String(text || '').toLowerCase().trim();
+  document.querySelectorAll(`${listSel} .deal-event-group`).forEach(group => {
     let shown = 0;
     group.querySelectorAll('.deal-event-check-item').forEach(item => {
       // Matches on the event's name or its producer team, so "fidak" lists
@@ -12738,8 +12743,10 @@ function updateDealMoneySummary() {
   if (!el) return;
   const amount = parseFloat(document.getElementById('dealAmount').value) || 0;
   const vat    = parseFloat(document.getElementById('dealTaxVat').value) || 0;
-  const paid   = parseFloat(document.getElementById('dealPaidIncVat').value) || 0;
   if (amount <= 0) { el.innerHTML = ''; return; }
+  // What has come in is recorded in the table's Paid column
+  const editId = document.getElementById('dealEditId').value;
+  const paid = parseFloat(editId ? dealsData.find(x => String(x.id) === editId)?.paid_inc_vat : 0) || 0;
   const sym = { GBP:'£', USD:'$', AED:'AED ', PHP:'₱', EUR:'€' }[document.getElementById('dealCurrency').value] || '';
   const total = amount + vat;
   const left  = total - paid;
@@ -12869,7 +12876,6 @@ async function saveDeal() {
   if (isNaN(amount) || amount < 0) { showToast('Enter a valid deal value', 'error'); return; }
   const event_ids = Array.from(document.querySelectorAll('#dealEventsCheckboxes input[type="checkbox"]:checked'))
     .map(cb => parseInt(cb.value)).filter(Boolean);
-  const paidIncVat = document.getElementById('dealPaidIncVat').value;
   const taxVat = document.getElementById('dealTaxVat').value;
   // Use company as title if no explicit title stored
   const existingTitle = document.getElementById('dealTitle').value.trim();
@@ -12879,7 +12885,6 @@ async function saveDeal() {
     contact_name: '', initials: document.getElementById('dealInitials').value.trim().toUpperCase(),
     currency: document.getElementById('dealCurrency').value,
     amount, stage: document.getElementById('dealStage').value || 'Prospect',
-    paid_inc_vat: paidIncVat ? parseFloat(paidIncVat) : null,
     tax_vat: taxVat ? parseFloat(taxVat) : null,
     invoice_number: document.getElementById('dealInvoiceNumber').value.trim(),
     invoice_date: document.getElementById('dealInvoiceDate').value || null,
@@ -14457,164 +14462,215 @@ async function mdDelete() {
 // Add an event card to the invoice generator. Each event carries its own
 // package and its own benefit bullet points — mirroring the deal tracker's
 // custom package split (e.g. London = Exhibitor, Miami = Delegate Tickets).
+// ── The invoice window's events and package, laid out as in the deal window ──
+// Tick the events; one package and its details cover them all, or Custom
+// package split gives each event its own package, amount and details.
 let _igEvents = [];   // the events to choose from, loaded when the window opens
-let _igLinked = [];   // the deal's own events, with its package and amount for each
+let _igSplit = false; // a package for each event
+let _igRows = {};     // in a split, per event: { label, details, amount, auto }
+let _igOther = 0;     // numbers the events typed in by hand
+let _igEventsLoaded = false; // the events list came in, so the ticks can be saved
 
-// The event is picked from the events list: type to search, newest year first.
-// A name that is not in the list (an older invoice's wording) is kept as it is,
-// and "+ Type a name not in the list" turns the box into a plain one.
-function igEventField(name) {
-  if (!_igEvents.length) return igEventText(name);
-  const sel = document.createElement('select');
-  sel.className = 'ig-ev-name';
-  sel.dataset.search = '';
-  sel.setAttribute('aria-label', 'Event');
-  const yearOf = ev => String(ev.programme_year || String(ev.event_date || '').slice(0, 4) || '');
-  const years = new Map();
-  for (const ev of _igEvents) {
-    const y = yearOf(ev) || 'No date yet';
-    if (!years.has(y)) years.set(y, []);
-    years.get(y).push(ev);
-  }
-  const when = ev => (ev.date_tbc === 'date' || !ev.event_date) ? '9999' : String(ev.event_date).slice(0, 10);
-  const opt = ev => `<option value="${esc(ev.name)}" data-sub="${esc([fmtEventDate(ev, { long: true }), ev.location].filter(Boolean).join(' · '))}">${esc(ev.name)}</option>`;
-  let html = '<option value="">Choose an event</option>';
-  if (name && !_igEvents.some(ev => ev.name === name)) html += `<option value="${esc(name)}" data-sub="As written on this deal">${esc(name)}</option>`;
-  html += [...years.keys()].sort((a, b) => b.localeCompare(a)).map(y =>
-    `<optgroup label="${esc(y)}">${years.get(y).sort((a, b) => when(a).localeCompare(when(b)) || a.name.localeCompare(b.name)).map(opt).join('')}</optgroup>`).join('');
-  html += '<option value="__other__">+ Type a name not in the list…</option>';
-  sel.innerHTML = html;
-  sel.value = name || '';
-  sel.addEventListener('change', () => {
-    if (sel.value === '__other__') {
-      const card = sel.closest('.ig-event-card');
-      const input = igEventText('');
-      (sel.closest('.cbx') || sel).replaceWith(input);
-      igSyncPackagePick(card);
-      input.focus();
-      return;
-    }
-    igFillFromDeal(sel.closest('.ig-event-card'), sel.value);
-    igSyncPackagePick(sel.closest('.ig-event-card'));
+const igSym = () => document.getElementById('igEventsChecks')?.dataset.sym || '£';
+const igLines = v => String(v || '').split('\n').map(x => x.trim()).filter(Boolean);
+const igMoney = n => Number(n).toLocaleString('en-GB', { maximumFractionDigits: 2 });
+
+// The events on the invoice: those ticked, in date order, then any typed in
+function igSelected() {
+  const out = Array.from(document.querySelectorAll('#igEventsChecks input[type="checkbox"]:checked')).map(cb => {
+    const ev = _igEvents.find(e => e.id === parseInt(cb.value, 10));
+    return { key: 'e' + cb.value, name: ev ? ev.name : '', ev };
   });
-  return sel;
+  document.querySelectorAll('#igOtherEvents input').forEach(i => {
+    if (i.value.trim()) out.push({ key: i.dataset.key, name: i.value.trim(), ev: null });
+  });
+  return out;
 }
 
-function igEventText(name) {
-  const n = document.createElement('input');
-  n.type = 'text'; n.className = 'ig-ev-name';
-  n.placeholder = 'Event name as it should read on the invoice';
-  n.value = name || '';
-  return n;
+function igOnEventCheck(cb) {
+  const item = cb.closest('.deal-event-check-item');
+  if (item) item.classList.toggle('selected', cb.checked);
+  igEventsChanged();
 }
 
-// An event of the deal's own, picked again: its package and amount come with it
-// into any of those boxes that are still empty
-function igFillFromDeal(card, name) {
-  const e = card && _igLinked.find(x => x.event_name === name);
-  if (!e) return;
-  const sym = card.dataset.sym || '£';
-  const fill = (sel, v) => { const el = card.querySelector(sel); if (el && !el.value.trim() && v) el.value = v; };
-  const alloc = parseFloat(e.allocated_amount) || 0;
-  fill('.ig-ev-pkg', e.package_label || '');
-  fill('.ig-ev-amt', alloc > 0 ? sym + fmt(alloc) : '');
-  fill('.ig-ev-benefits', e.package_details || '');
+function igEventsChanged() {
+  const n = igSelected().length;
+  document.getElementById('igEventsCount').textContent = n ? `${n} selected` : '';
+  if (_igSplit) igRenderRows(); else igSyncBrochure();
   igRecalcTotals(true);
 }
 
-// The package box under an event: that event's brochure packages, if it has any
-function igSyncPackagePick(card) {
-  const row = card && card.querySelector('.ig-pkg-row');
-  if (!row) return;
-  const nameEl = card.querySelector('.ig-ev-name');
-  const ev = nameEl && nameEl.tagName === 'SELECT' ? _igEvents.find(e => e.name === nameEl.value) : null;
-  const seriesId = pkgSeriesId(ev);
-  if (row.dataset.series === (seriesId || '')) return;
-  row.dataset.series = seriesId || '';
-  row.innerHTML = '';
-  row.hidden = !seriesId;
-  if (!seriesId) return;
-  const sel = document.createElement('select');
-  sel.className = 'ig-ev-brochure';
-  sel.dataset.search = '';
-  sel.setAttribute('aria-label', 'Package from the brochure');
-  sel.innerHTML = pkgOptions(seriesId, card.querySelector('.ig-ev-pkg')?.value);
-  sel.addEventListener('change', () => igUsePackage(card, pkgFind(seriesId, sel.value)));
-  const lbl = document.createElement('span');
-  lbl.className = 'pkg-pick-lbl';
-  lbl.setAttribute('aria-hidden', 'true');
-  lbl.textContent = 'Brochure package';
-  row.append(lbl, sel);
-}
-
-// A package picked from the brochure: its name, bullet points and price go on the line
-function igUsePackage(card, p) {
-  if (!card || !p) return;
-  card.querySelector('.ig-ev-pkg').value = p.name;
-  card.querySelector('.ig-ev-benefits').value = p.bullets.join('\n');
-  const amt = card.querySelector('.ig-ev-amt');
-  const sym = card.dataset.sym || '£';
-  const filledBefore = amt.dataset.auto && amt.value === amt.dataset.auto;
-  if (!p.price) {
-    if (filledBefore) amt.value = '';
-    amt.dataset.auto = '';
-    amt.placeholder = p.price_text;
-    showToast(`${p.name} is ${p.price_text} + VAT: type the agreed amount.`);
-  } else if (sym !== '£') {
-    showToast(`The brochure price is ${pkgPrice(p)}, in pounds. Type the amount in this deal's currency.`);
-  } else {
-    const typed = amt.value.trim() && !filledBefore && amt.value !== sym + fmt(p.price);
-    amt.value = sym + fmt(p.price);
-    amt.dataset.auto = amt.value;
-    if (typed) showToast(`Amount set to the brochure price, ${pkgPrice(p)}. Change it if a different price was agreed.`);
-  }
-  igRecalcTotals(true);
-}
-
-function igAddEventRow(name, pkg, amount, benefits) {
-  const wrap = document.getElementById('igEventsList');
-  if (!wrap) return;
-  const card = document.createElement('div');
-  card.className = 'ig-event-card';
-  card.dataset.sym = wrap.dataset.sym || '£';
-
-  // Row 1: full-width event name + remove button
-  const row1 = document.createElement('div');
-  row1.className = 'ig-event-row';
-  const n = igEventField(name);
+// An event the list does not have (an older invoice's wording, say)
+function igAddOtherEvent(name) {
+  const key = 'o' + (++_igOther);
+  const row = document.createElement('div');
+  row.className = 'ig-other';
+  const input = document.createElement('input');
+  input.type = 'text'; input.dataset.key = key; input.value = name || '';
+  input.placeholder = 'Event name as it should read on the invoice';
+  input.setAttribute('aria-label', 'Event not in the list');
+  input.addEventListener('input', igEventsChanged);
   const x = document.createElement('button');
-  x.type = 'button'; x.className = 'ig-ev-del'; x.title = 'Remove event';
-  x.textContent = '✕';
-  x.onclick = () => { card.remove(); igRecalcTotals(true); };
-  row1.append(n, x);
+  x.type = 'button'; x.className = 'ig-ev-del'; x.title = 'Remove event'; x.textContent = '✕';
+  x.onclick = () => { row.remove(); delete _igRows[key]; igEventsChanged(); };
+  row.append(input, x);
+  document.getElementById('igOtherEvents').appendChild(row);
+  if (!name) input.focus();
+  return key;
+}
 
-  // Row 2: package + per-event amount
-  const row2 = document.createElement('div');
-  row2.className = 'ig-event-row';
-  const p = document.createElement('input');
-  p.type = 'text'; p.className = 'ig-ev-pkg';
-  p.placeholder = 'Package — e.g. Exhibitor';
-  p.value = pkg || '';
-  const a = document.createElement('input');
-  a.type = 'text'; a.className = 'ig-ev-amt';
-  a.placeholder = '£3,750';
-  a.value = amount || '';
-  a.oninput = () => igRecalcTotals(true);
-  row2.append(p, a);
+function igToggleSplit() {
+  _igSplit = !_igSplit;
+  const label = document.getElementById('igPackageLabel');
+  const details = document.getElementById('igPackageDetails');
+  const sel = igSelected();
+  if (_igSplit) {
+    // Each event starts from an even share and the one package, so only the
+    // events that differ need touching
+    const share = sel.length ? Math.round(igParseMoney(document.getElementById('igAmountExVat').value) / sel.length * 100) / 100 : 0;
+    sel.forEach(s => {
+      const r = _igRows[s.key] || (_igRows[s.key] = {});
+      if (label.value.trim() && !r.label) r.label = label.value.trim();
+      if (details.value.trim() && !r.details) r.details = details.value.trim();
+      if ((r.amount == null || r.amount === '') && share > 0) r.amount = share;
+    });
+  } else {
+    // Back to one package: kept when every event had the same one
+    const labels = [...new Set(sel.map(s => (_igRows[s.key]?.label || '').trim()).filter(Boolean))];
+    if (labels.length === 1) label.value = labels[0];
+    const sets = [...new Set(sel.map(s => (_igRows[s.key]?.details || '').trim()).filter(Boolean))];
+    if (sets.length === 1) details.value = sets[0];
+  }
+  igApplySplit();
+}
 
-  const b = document.createElement('textarea');
-  b.className = 'ig-ev-benefits'; b.rows = 3;
-  b.placeholder = 'Package details for this event, one per line — e.g.\nSpeaker on a Panel (subject to availability)\n2 delegate passes';
-  b.value = benefits || '';
+function igApplySplit() {
+  const btn = document.getElementById('igSplitBtn');
+  btn.textContent = _igSplit ? 'Use even split' : 'Custom package split';
+  btn.classList.toggle('active', _igSplit);
+  document.getElementById('igPackageRows').classList.toggle('hidden', !_igSplit);
+  document.getElementById('igPackageSingle').classList.toggle('hidden', _igSplit);
+  if (_igSplit) igRenderRows();
+  else { document.getElementById('igBrochureWrap').dataset.series = ''; igSyncBrochure(); }
+  igRecalcTotals(true);
+}
 
-  // The brochure's packages for the event, between the event and its package
-  const pk = document.createElement('div');
-  pk.className = 'ig-event-row ig-pkg-row';
-  pk.hidden = true;
+// Custom package split: a package, amount and details for each event
+function igRenderRows() {
+  const rows = document.getElementById('igPackageRows');
+  const sel = igSelected();
+  if (!sel.length) { rows.innerHTML = '<div class="ig-rows-empty">Tick events above to give each its own package.</div>'; return; }
+  const sym = igSym().trim();
+  rows.innerHTML = sel.map(s => {
+    const r = _igRows[s.key] || {};
+    const seriesId = s.ev ? pkgSeriesId(s.ev) : null;
+    const brochure = seriesId ? `<div class="dpr-brochure"><span class="pkg-pick-lbl" aria-hidden="true">Brochure package</span><select data-search aria-label="Package from the brochure for ${esc(s.name)}" onchange="igUseRowPackage('${s.key}', '${esc(seriesId)}', this.value)">${pkgOptions(seriesId, r.label)}</select></div>` : '';
+    return `<div class="deal-package-item" data-key="${s.key}"><div class="deal-package-row">
+      <span class="dpr-name" title="${esc(s.name)}">${esc(s.name)}</span>
+      <input type="text" class="igr-label" placeholder="Package e.g. Exhibitor" value="${esc(r.label || '')}" oninput="igRowEdit('${s.key}','label',this.value)">
+      <span class="dpr-sym">${esc(sym)}</span>
+      <input type="number" class="igr-amount" min="0" step="0.01" placeholder="0.00" value="${r.amount != null ? esc(String(r.amount)) : ''}" oninput="igRowEdit('${s.key}','amount',this.value)">
+    </div>${brochure}
+    <textarea class="dpr-details igr-details" rows="2" placeholder="Package details for this event, one per line (goes on the invoice)" oninput="igRowEdit('${s.key}','details',this.value)">${esc(r.details || '')}</textarea></div>`;
+  }).join('');
+}
 
-  card.append(row1, pk, row2, b);
-  wrap.appendChild(card);
-  igSyncPackagePick(card);
+function igRowEdit(key, field, value) {
+  (_igRows[key] || (_igRows[key] = {}))[field] = value;
+  if (field === 'amount') igRecalcTotals(true);
+}
+
+// A brochure package picked for one event: its name, details and price
+function igUseRowPackage(key, seriesId, pkgId) {
+  const p = pkgFind(seriesId, pkgId);
+  if (!p) return;
+  const r = _igRows[key] || (_igRows[key] = {});
+  r.label = p.name;
+  r.details = p.bullets.join('\n');
+  const filledBefore = r.auto != null && String(r.amount) === String(r.auto);
+  const gbp = igSym() === '£';
+  if (p.price && gbp) { r.amount = p.price; r.auto = p.price; }
+  else if (filledBefore) { r.amount = ''; r.auto = null; }
+  igRenderRows();
+  igRecalcTotals(true);
+  if (!p.price) showToast(`${p.name} is ${p.price_text} + VAT: type the agreed amount for this event.`);
+  else if (!gbp) showToast(`The brochure price is ${pkgPrice(p)}, in pounds. Type the amount in this deal's currency.`);
+}
+
+// One package for every event: offered from the brochure when the events
+// ticked all come from one. The price fills an empty amount (or one a package
+// filled); an amount typed by hand is kept.
+function igBrochureState() {
+  const sel = igSelected();
+  const series = [...new Set(sel.map(s => (s.ev ? pkgSeriesId(s.ev) : null)))];
+  if (!sel.length || (series.length === 1 && !series[0])) return { id: null, n: sel.length };
+  if (series.length === 1) return { id: series[0], n: sel.length };
+  return { id: null, n: sel.length, mixed: true };
+}
+
+function igSyncBrochure() {
+  const wrap = document.getElementById('igBrochureWrap');
+  const sel = document.getElementById('igBrochurePkg');
+  const note = document.getElementById('igBrochureNote');
+  const st = _pkgCatalog ? igBrochureState() : { id: null };
+  wrap.hidden = !st.id && !st.mixed;
+  wrap.querySelector('.deal-brochure-pick').hidden = !st.id;
+  if (st.mixed) {
+    note.textContent = 'These events come from different brochures. To pick a package for each one, use Custom package split.';
+    wrap.dataset.series = '';
+    return;
+  }
+  if (!st.id) { wrap.dataset.series = ''; note.textContent = ''; return; }
+  if (wrap.dataset.series !== st.id) {
+    wrap.dataset.series = st.id;
+    wrap.dataset.n = st.n;
+    sel.innerHTML = pkgOptions(st.id, document.getElementById('igPackageLabel').value);
+    note.textContent = '';
+    return;
+  }
+  if (String(st.n) !== wrap.dataset.n) {
+    wrap.dataset.n = st.n;
+    const p = pkgFind(st.id, sel.value);
+    if (p && p.name === document.getElementById('igPackageLabel').value.trim()) igBrochurePrice(p);
+  }
+}
+
+function igUseBrochurePackage(pkgId, force) {
+  const p = pkgFind(document.getElementById('igBrochureWrap').dataset.series, pkgId);
+  if (!p) return;
+  if (!force) {
+    document.getElementById('igPackageLabel').value = p.name;
+    document.getElementById('igPackageDetails').value = p.bullets.join('\n');
+  }
+  igBrochurePrice(p, force);
+}
+
+function igBrochurePrice(p, force) {
+  const n = Math.max(1, igBrochureState().n);
+  const amountEl = document.getElementById('igAmountExVat');
+  const note = document.getElementById('igBrochureNote');
+  const was = igParseMoney(amountEl.value);
+  const autoNow = amountEl.dataset.auto && amountEl.value === amountEl.dataset.auto;
+  note.innerHTML = '';
+  if (!p.price) {
+    if (autoNow) amountEl.value = '';
+    amountEl.dataset.auto = '';
+    note.textContent = `${p.price_text} + VAT per event: type the agreed amount.`;
+  } else if (igSym() !== '£') {
+    if (autoNow) amountEl.value = '';
+    amountEl.dataset.auto = '';
+    note.textContent = `The brochure price is ${pkgPrice(p)} per event, in pounds. Type the amount in this deal's currency.`;
+  } else {
+    const total = p.price * n;
+    if (force || !was || autoNow) {
+      amountEl.value = igMoney(total);
+      amountEl.dataset.auto = amountEl.value;
+      note.textContent = n > 1 ? `Amount set to ${pkgPrice(p)} per event for ${n} events.` : '';
+    } else if (Math.abs(was - total) >= 0.005) {
+      note.innerHTML = `The brochure price is ${esc(pkgPrice(p))} per event${n > 1 ? esc(`, £${igMoney(total)} for ${n} events`) : ''}. The amount you typed is kept. <button type="button" class="dm-link" onclick="igUseBrochurePackage('${esc(p.id)}', true)">Use ${esc('£' + igMoney(total))}</button>`;
+    }
+  }
+  igRecalcTotals(false);
 }
 
 // Fill the generator's invoice number with the next in sequence,
@@ -14649,8 +14705,8 @@ function igParseMoney(v) {
 // Single source of truth for money: per-event amounts sum into Amount (ex VAT),
 // and Total Due is always amount + VAT.
 function igRecalcTotals(fromEvents) {
-  const amts = Array.from(document.querySelectorAll('#igEventsList .ig-ev-amt'))
-    .map(i => i.value.trim()).filter(Boolean);
+  // In a custom split the events' amounts add up to the amount
+  const amts = _igSplit ? igSelected().map(s => String(_igRows[s.key]?.amount ?? '').trim()).filter(Boolean) : [];
   if (fromEvents && amts.length) {
     const sum = amts.reduce((s, v) => s + igParseMoney(v), 0);
     document.getElementById('igAmountExVat').value = sum ? sum.toLocaleString('en-GB', { maximumFractionDigits: 2 }) : '';
@@ -14661,22 +14717,25 @@ function igRecalcTotals(fromEvents) {
 }
 
 function igCollectEventObjs() {
-  return Array.from(document.querySelectorAll('#igEventsList .ig-event-card')).map(c => ({
-    name: c.querySelector('.ig-ev-name').value.trim(),
-    pkg: c.querySelector('.ig-ev-pkg').value.trim(),
-    amount: c.querySelector('.ig-ev-amt').value.trim(),
-    benefits: c.querySelector('.ig-ev-benefits').value.split('\n').map(s => s.trim()).filter(Boolean)
-  })).filter(e => e.name && e.name !== '__other__');
+  const label = document.getElementById('igPackageLabel').value.trim();
+  const details = igLines(document.getElementById('igPackageDetails').value);
+  return igSelected().map(s => {
+    const r = _igRows[s.key] || {};
+    return _igSplit
+      ? { name: s.name, pkg: String(r.label || '').trim(), amount: String(r.amount ?? '').trim(), benefits: igLines(r.details) }
+      : { name: s.name, pkg: label, amount: '', benefits: details };
+  });
 }
 
 async function openInvoiceGenModal(dealId) {
   const deal = dealsData.find(d => d.id === dealId);
   if (!deal) return;
   try {
+    _igEventsLoaded = false;
     const [r] = await Promise.all([fetch('/api/portfolio-events'), pkgLoad()]);
     const list = r.ok ? await r.json() : null;
-    if (Array.isArray(list)) _igEvents = list.filter(ev => ev && ev.name);
-  } catch { /* the list from last time, or a plain box */ }
+    if (Array.isArray(list)) { _igEvents = list.filter(ev => ev && ev.name); _igEventsLoaded = true; }
+  } catch { /* the list from last time; the deal's events are not saved from it */ }
   const sym = { GBP:'£', USD:'$', AED:'AED ', PHP:'₱', EUR:'€' }[deal.currency] || '£';
   const amtEx = deal.amount || '';
   const vatAmt = deal.tax_vat ? String(parseFloat(deal.tax_vat).toLocaleString('en-GB', { minimumFractionDigits: 0, maximumFractionDigits: 0 })) : '';
@@ -14691,21 +14750,36 @@ async function openInvoiceGenModal(dealId) {
   document.getElementById('igEmail').value = '';
   document.getElementById('igInvoiceNum').value = deal.invoice_number || '';
   document.getElementById('igDate').value = new Date().toLocaleDateString('en-GB');
-  // Pre-fill events from the deal's linked events, carrying over any
-  // custom package allocation (label + per-event amount)
-  document.getElementById('igEventsList').innerHTML = '';
-  document.getElementById('igEventsList').dataset.sym = sym;
+  document.getElementById('igPaymentDue').value = dealIso(deal.payment_due);
+  // The deal's events come ticked, with its package: one for them all, or a
+  // custom split when the deal has one
+  _igSplit = false; _igRows = {}; _igOther = 0;
+  const checks = document.getElementById('igEventsChecks');
+  checks.dataset.sym = sym;
   const linked = Array.isArray(deal.events) ? deal.events.filter(e => e.event_name) : [];
-  _igLinked = linked;
-  if (linked.length) {
-    linked.forEach(e => {
-      const alloc = parseFloat(e.allocated_amount) || 0;
-      igAddEventRow(e.event_name, e.package_label || '', alloc > 0 ? sym + fmt(alloc) : '', e.package_details || '');
-    });
-  } else {
-    igAddEventRow();
+  const ids = linked.map(e => e.event_id).filter(id => _igEvents.some(ev => ev.id === id));
+  checks.innerHTML = eventChecklistHtml(_igEvents, ids, 'igOnEventCheck');
+  document.getElementById('igEventsSearch').value = '';
+  document.getElementById('igOtherEvents').innerHTML = '';
+  const keys = linked.map(e => (ids.includes(e.event_id) ? 'e' + e.event_id : igAddOtherEvent(e.event_name)));
+  document.getElementById('igPackageLabel').value = '';
+  document.getElementById('igPackageDetails').value = '';
+  if (linked.some(e => e.package_label || e.package_details)) {
+    if (dealIsSinglePackage(deal)) {
+      document.getElementById('igPackageLabel').value = linked[0].package_label || '';
+      document.getElementById('igPackageDetails').value = linked[0].package_details || '';
+    } else {
+      _igSplit = true;
+      linked.forEach((e, i) => {
+        const alloc = parseFloat(e.allocated_amount) || 0;
+        _igRows[keys[i]] = { label: e.package_label || '', details: e.package_details || '', amount: alloc > 0 ? alloc : '' };
+      });
+    }
   }
   document.getElementById('igAmountExVat').value = amtEx ? Number(amtEx).toLocaleString('en-GB') : '';
+  document.getElementById('igAmountExVat').dataset.auto = '';
+  document.getElementById('igBrochureNote').textContent = '';
+  document.getElementById('igEventsCount').textContent = keys.length ? `${keys.length} selected` : '';
   document.getElementById('igVatAmount').value = vatAmt;
   document.getElementById('igTotalDue').value = totalDue;
   document.getElementById('igAdditionalNotes').value = '';
@@ -14715,6 +14789,7 @@ async function openInvoiceGenModal(dealId) {
   document.getElementById('igPaidDate').value = deal.paid_date ? String(deal.paid_date).slice(0, 10) : (paidIn ? today() : '');
   document.getElementById('igPaidMethod').value = /stripe/i.test(deal.bank || '') ? 'Stripe' : deal.bank ? 'bank transfer' : 'Stripe';
   igPaidChanged();
+  igApplySplit();
   igRecalcTotals(false);
   document.getElementById('invoiceGenModal').classList.add('open');
 }
@@ -14764,7 +14839,23 @@ function igCollectPayload() {
     paid:           document.getElementById('igPaid').checked,
     paid_date:      igUkDate(document.getElementById('igPaidDate').value),
     paid_method:    document.getElementById('igPaidMethod').value,
+    payment_due:    document.getElementById('igPaymentDue').value,
   };
+}
+
+// "2027-01-15" → "15 January 2027": how the invoice spells out a due date
+function igLongDate(iso) {
+  const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : '';
+}
+// Under the Payment due box: what the invoice will say about when to pay
+function igDueHint() {
+  const el = document.getElementById('igDueHint');
+  if (!el) return;
+  const due = document.getElementById('igPaymentDue').value;
+  el.textContent = document.getElementById('igPaid').checked ? 'Not shown on a paid copy'
+    : due ? `The invoice will say: due by ${igLongDate(due)}`
+    : 'Empty: the invoice says due within 7 days';
 }
 
 // On-screen replica of invoice_template.docx populated with the exact values
@@ -14822,6 +14913,8 @@ function previewInvoice() {
         <div class="ig-paybox-terms">
           ${p.paid
             ? `<div><strong>Paid in full${p.paid_date ? ` on ${esc(p.paid_date)}` : ''}${p.paid_method ? ` by ${esc(p.paid_method)}` : ''}. Thank you.</strong></div><div>This invoice is your receipt.</div>`
+            : p.payment_due
+            ? `<div><strong>Payment is due by ${esc(igLongDate(p.payment_due))}</strong></div>`
             : `<div><strong>Payment is due within 7 days from invoice date</strong></div>
           <div>Immediate payment is due if booking has been made 30 days prior to the start of the conference date.</div>`}
         </div>
@@ -14841,7 +14934,7 @@ function previewInvoice() {
         ? p.packages.map(g => `<div class="ig-pkg-title">${esc(g.title)}</div>` +
             (g.items.length ? `<ul class="ig-benefits">${g.items.map(b => `<li>${esc(b)}</li>`).join('')}</ul>` : '')).join('')
         : '<div class="ig-muted">No package details listed</div>'}
-      <div class="ig-total-cost">Total Cost - £${amt} plus VAT</div>
+      <div class="ig-total-cost">Total Cost - £${amt}${igParseMoney(p.vat_amount) > 0 ? ' plus VAT' : ''}</div>
       ${p.additional_notes
         ? `<div class="ig-sec-hd" style="margin-top:22px">Additional Comments:</div>
            <div class="ig-comments">${esc(p.additional_notes)}</div>`
@@ -14885,7 +14978,8 @@ function igPaidChanged() {
   document.getElementById('igPaidBox').classList.toggle('is-on', on);
   if (on && !document.getElementById('igPaidDate').value) document.getElementById('igPaidDate').value = today();
   const btn = document.getElementById('igGenerateBtn');
-  if (btn && !btn.disabled) btn.textContent = on ? 'Generate paid copy' : 'Generate and download';
+  if (btn && !btn.disabled) btn.textContent = on ? 'Paid copy only' : 'Generate only';
+  igDueHint();
 }
 
 // "2026-10-12" → "12/10/2026", the date style the invoice uses.
@@ -14894,19 +14988,60 @@ function igUkDate(iso) {
   return m ? `${m[3]}/${m[2]}/${m[1]}` : '';
 }
 
-async function generateInvoice() {
-  const btn = document.getElementById('igGenerateBtn');
-  btn.disabled = true; btn.textContent = 'Generating…';
+// "08/12/2026" → "2026-12-08"; '' when it is not a date
+function igIsoDate(uk) {
+  const m = String(uk || '').trim().match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})$/);
+  if (!m) return '';
+  const d = new Date(Date.UTC(+m[3], +m[2] - 1, +m[1]));
+  return d.getUTCMonth() === +m[2] - 1 ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : '';
+}
+
+// Save & generate: what the invoice says goes back on the deal. Events typed
+// in by hand are on the invoice only (the deal links to events in the list).
+async function igSaveToDeal(p) {
+  const dealId = parseInt(document.getElementById('igDealId').value, 10);
+  const amount = igParseMoney(document.getElementById('igAmountExVat').value);
+  const vat = document.getElementById('igVatAmount').value.trim();
+  const body = { invoice_number: p.invoice_number, amount, tax_vat: vat ? igParseMoney(vat) : null };
+  if (igIsoDate(p.date)) body.invoice_date = igIsoDate(p.date);
+  if (!p.paid) body.payment_due = p.payment_due || null;
+  if (_igEventsLoaded) {
+    const sel = igSelected().filter(s => s.ev);
+    const label = document.getElementById('igPackageLabel').value.trim();
+    const details = document.getElementById('igPackageDetails').value.trim();
+    body.event_packages = sel.map(s => {
+      const r = _igRows[s.key] || {};
+      return _igSplit
+        ? { event_id: s.ev.id, amount: parseFloat(r.amount) || 0, package_label: String(r.label || '').trim(), package_details: String(r.details || '').trim() }
+        : { event_id: s.ev.id, amount: dealEvenShare(amount, sel.length), package_label: label, package_details: details };
+    });
+  }
+  const r = await fetch(`/api/deals/${dealId}/invoice-details`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  }).catch(() => null);
+  const out = r ? await r.json().catch(() => ({})) : {};
+  if (!r || !r.ok) { showToast(out.error || 'Could not save to the deal', 'error'); return false; }
+  return true;
+}
+
+async function generateInvoice(save) {
+  const btns = ['igGenerateBtn', 'igSaveGenBtn'].map(x => document.getElementById(x));
+  const btn = btns[save ? 1 : 0];
+  const label = btn.textContent;
+  btns.forEach(b => { b.disabled = true; });
+  btn.textContent = save ? 'Saving…' : 'Generating…';
 
   const payload = igCollectPayload();
 
   try {
+    if (save && !(await igSaveToDeal(payload))) return;
+    if (save) btn.textContent = 'Generating…';
     const res = await fetch('/api/generate-invoice', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
-    if (!res.ok) { showToast('Generation failed', 'error'); return; }
+    if (!res.ok) { showToast(save ? 'Saved to the deal, but the invoice could not be made' : 'Generation failed', 'error'); if (save) loadDeals(); return; }
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -14914,10 +15049,16 @@ async function generateInvoice() {
     a.download = `LPGPCONNECTCOMLTD${payload.invoice_number || 'DRAFT'}${payload.paid ? '-PAID' : ''}.docx`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast(payload.paid ? 'Paid copy downloaded' : 'Invoice downloaded', 'success');
+    const made = payload.paid ? 'Paid copy downloaded' : 'Invoice downloaded';
+    showToast(save ? `Saved to the deal. ${made}` : made, 'success');
     closeInvoiceGenModal();
+    if (save) loadDeals();
   } catch { showToast('Generation failed', 'error'); }
-  finally { btn.disabled = false; igPaidChanged(); }
+  finally {
+    btns.forEach(b => { b.disabled = false; });
+    btn.textContent = label;
+    igPaidChanged();
+  }
 }
 
 // ══════════════════════════════════════════

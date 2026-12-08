@@ -3706,7 +3706,7 @@ app.put('/api/deals/:id', requireAuth, requirePage('deals'), async (req, res) =>
       `UPDATE deals SET title=?, company=?, contact_name=?, amount=?, currency=?, stage=?, notes=?,
         invoice1_name=COALESCE(?,invoice1_name), invoice1_data=COALESCE(?,invoice1_data),
         invoice2_name=COALESCE(?,invoice2_name), invoice2_data=COALESCE(?,invoice2_data),
-        paid_inc_vat=?, tax_vat=?, invoice_date=?,
+        paid_inc_vat=CASE WHEN ? THEN ?::numeric ELSE paid_inc_vat END, tax_vat=?, invoice_date=?,
         paid_date=CASE WHEN ? THEN ?::date ELSE paid_date END, bank=?, invoice_number=?,
         invoice_agreement_sent=?, signature_received=?, initials=?, deal_month=?,
         fiscal_year=COALESCE(?,fiscal_year),
@@ -3715,7 +3715,8 @@ app.put('/api/deals/:id', requireAuth, requirePage('deals'), async (req, res) =>
       [title, company||'', contact_name||'', parseFloat(amount)||0, currency||'GBP',
        stage||'Prospect', notes||'',
        invoice1_name||null, invoice1_data||null, invoice2_name||null, invoice2_data||null,
-       paid_inc_vat != null ? parseFloat(paid_inc_vat) : null,
+       // Paid so far is recorded in the table; the deal window leaves it as it is
+       'paid_inc_vat' in req.body, paid_inc_vat != null ? parseFloat(paid_inc_vat) : null,
        tax_vat != null ? parseFloat(tax_vat) : null,
        invoice_date||null, 'paid_date' in req.body, paid_date||null, bank||'', invoice_number||'',
        invoice_agreement_sent ? true : false, signature_received ? true : false, initials||'',
@@ -3753,6 +3754,46 @@ app.patch('/api/deals/:id/sold-by', requireAuth, requirePage('deals'), async (re
 });
 app.post('/api/deals/link-sellers', requireAuth, requirePage('deals'), async (_req, res) => {
   try { res.json({ linked: await linkDealsByInitials() }); } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// Save & generate in the invoice window: the invoice number and date, the
+// amount and VAT, the payment due date, and the events with their packages go
+// back on the deal. Only what is sent changes.
+app.patch('/api/deals/:id/invoice-details', requireAuth, requirePage('deals'), async (req, res) => {
+  try {
+    const b = req.body || {};
+    const { rows: [deal] } = await q('SELECT id, amount FROM deals WHERE id=?', [req.params.id]);
+    if (!deal) return res.status(404).json({ error: 'Not found' });
+    const sets = [], params = [];
+    if ('invoice_number' in b) { sets.push('invoice_number=?'); params.push(String(b.invoice_number || '').trim().slice(0, 60)); }
+    for (const [k, label] of [['invoice_date', 'invoice date'], ['payment_due', 'payment due date']]) {
+      if (!(k in b)) continue;
+      const d = dealDate(b[k]);
+      if (d === undefined) return res.status(400).json({ error: `The ${label} is not a date` });
+      sets.push(`${k}=?`); params.push(d);
+    }
+    let amount = parseFloat(deal.amount) || 0;
+    if ('amount' in b) {
+      amount = parseFloat(b.amount);
+      if (!(amount >= 0)) return res.status(400).json({ error: 'Enter the amount' });
+      sets.push('amount=?'); params.push(amount);
+    }
+    if ('tax_vat' in b) {
+      const vat = b.tax_vat === null || b.tax_vat === '' ? null : parseFloat(b.tax_vat);
+      if (vat !== null && !(vat >= 0)) return res.status(400).json({ error: 'Enter the VAT as a number' });
+      sets.push('tax_vat=?'); params.push(vat);
+    }
+    if (sets.length) await q(`UPDATE deals SET ${sets.join(', ')} WHERE id=?`, [...params, deal.id]);
+    if (Array.isArray(b.event_packages)) {
+      const pkgs = b.event_packages.filter(p => p && Number.isInteger(Number(p.event_id)) && Number(p.event_id) > 0).slice(0, 50);
+      const previous = await dealPackageDetails(deal.id);
+      await q('DELETE FROM deal_events WHERE deal_id=?', [deal.id]);
+      await insertDealEvents(deal.id, amount, [], pkgs, previous);
+      // The year tab follows the events, as when the deal window is saved
+      const fy = await programmeYearForEvents(pkgs.map(p => p.event_id));
+      if (Number.isInteger(fy)) await q('UPDATE deals SET fiscal_year=? WHERE id=?', [fy, deal.id]);
+    }
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
 });
 app.patch('/api/deals/:id/stage', requireAuth, requirePage('deals'), async (req, res) => {
   try {
@@ -4586,6 +4627,24 @@ function markInvoicePaid(zip, paidDate, method) {
   zip.file(file, xml);
 }
 
+// A payment due date agreed with the client replaces the usual "within 7 days"
+// line, spelt out ("15 January 2027") so no one reads the day and month the
+// wrong way round. The "immediate payment" line goes, as the date is the deal.
+const INVOICE_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+function invoiceDueText(v) {
+  const iso = dealDate(v);
+  if (!iso) return '';
+  const [y, m, d] = iso.split('-').map(Number);
+  return `${d} ${INVOICE_MONTHS[m - 1]} ${y}`;
+}
+function setInvoiceDue(zip, due) {
+  const file = 'word/document.xml';
+  let xml = zip.file(file).asText();
+  xml = xml.replace('<w:t>Payment is due within 7 days from invoice date</w:t>', `<w:t>${xmlText('Payment is due by ' + due)}</w:t>`);
+  xml = xml.replace('<w:t>Immediate payment is due if booking has been made 30 days prior to the start of the conference date.</w:t>', '<w:t></w:t>');
+  zip.file(file, xml);
+}
+
 app.post('/api/generate-invoice', requireAuth, requirePage('deals'), async (req, res) => {
   try {
     const templatePath = path.join(__dirname, 'public', 'invoice_template.docx');
@@ -4619,11 +4678,17 @@ app.post('/api/generate-invoice', requireAuth, requirePage('deals'), async (req,
       packages, additional_notes: notesText,
       notes_block: notesText ? [notesText] : [] });
     // No VAT: leave the VAT row out of the totals entirely.
-    if (!(parseFloat(String(vat_amount).replace(/[^0-9.]/g, '')) > 0)) dropInvoiceRow(doc.getZip(), 'VAT 20%');
+    if (!(parseFloat(String(vat_amount).replace(/[^0-9.]/g, '')) > 0)) {
+      dropInvoiceRow(doc.getZip(), 'VAT 20%');
+      // and the agreement's Total Cost line says no "plus VAT"
+      const zip = doc.getZip(), file = 'word/document.xml';
+      zip.file(file, zip.file(file).asText().replace(/(Total Cost - [^<]*?) plus VAT</, '$1<'));
+    }
     // Paid copy: the same invoice marked PAID, for clients who need a receipt
     // (Stripe bookings get none from us otherwise).
     const paid = req.body.paid === true;
     if (paid) markInvoicePaid(doc.getZip(), String(req.body.paid_date || '').trim(), String(req.body.paid_method || '').trim());
+    else if (invoiceDueText(req.body.payment_due)) setInvoiceDue(doc.getZip(), invoiceDueText(req.body.payment_due));
     const buf = doc.getZip().generate({ type: 'nodebuffer', compression: 'DEFLATE' });
     const filename = `LPGPCONNECTCOMLTD${invoice_number || 'DRAFT'}${paid ? '-PAID' : ''}.docx`;
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
