@@ -1337,10 +1337,10 @@ tbody tr:last-child td { border-bottom: none; }
 .ig-pkg-h::before { content: ''; width: 5px; height: 5px; background: var(--ig-blue); }
 .ig-pkg-h.ig-muted { color: var(--ig-muted); }
 .ig-pkg { border: 1px solid var(--ig-black); margin-bottom: 11px; }
-.ig-pkg-title { padding: 8px 11px; background: var(--ig-black); color: #fff; line-height: 1.35; }
+.ig-pkg-title { padding: 4px 11px; background: var(--ig-black); color: #fff; line-height: 1.3; }
 .ig-pkg-title b { display: block; font-size: 10px; font-weight: 700; }
-.ig-pkg-title span { display: block; margin-top: 3px; font-size: 7.8px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #9daeff; }
-.ig-pkg .ig-bul { padding: 9px 11px 6px; }
+.ig-pkg-body { padding: 9px 11px 6px; }
+.ig-pkg-name { margin-bottom: 6px; font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--ig-black); }
 .ig-bul { list-style: none; margin: 0; padding: 0; font-size: 9.8px; }
 .ig-bul li { position: relative; padding-left: 17px; margin-bottom: 3px; }
 .ig-bul li::before { content: ''; position: absolute; left: 1px; top: .5em; width: 4px; height: 4px; background: var(--ig-blue); }
