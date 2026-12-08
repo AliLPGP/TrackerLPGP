@@ -423,6 +423,11 @@ async function runMigrations() {
   await sql(`ALTER TABLE deals ADD COLUMN IF NOT EXISTS cancelled_reason TEXT DEFAULT ''`);
   await sql(`ALTER TABLE deals ADD COLUMN IF NOT EXISTS stage_cancelled BOOLEAN NOT NULL DEFAULT false`);
   await sql(`ALTER TABLE deals ADD COLUMN IF NOT EXISTS is_flagged BOOLEAN NOT NULL DEFAULT false`);
+  // Who the invoice is for, as typed in the invoice window, kept for next time
+  await sql(`ALTER TABLE deals ADD COLUMN IF NOT EXISTS contact_email TEXT DEFAULT ''`);
+  await sql(`ALTER TABLE deals ADD COLUMN IF NOT EXISTS contact_address TEXT DEFAULT ''`);
+  await sql(`ALTER TABLE deals ADD COLUMN IF NOT EXISTS invoice_company TEXT DEFAULT ''`);
+  await sql(`ALTER TABLE deals ADD COLUMN IF NOT EXISTS invoice_notes TEXT DEFAULT ''`);
 
   // Single row-level currency for hotel expenses (replaces separate av_currency / paid_currency)
   await sql(`ALTER TABLE hotel_expenses ADD COLUMN IF NOT EXISTS currency TEXT DEFAULT 'USD'`);

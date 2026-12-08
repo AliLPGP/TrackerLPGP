@@ -3610,12 +3610,14 @@ function nameInitials(name) {
 }
 
 // Who a deal's typed initials clearly point to: the one person on the staff
-// list with those initials, or, when several share them, the one in sales.
+// list with those initials (or that first name, when a name was typed in
+// instead, like "ALEX"), or, when several match, the one in sales.
 // Anything less clear-cut is left for someone to choose.
 function sellerFromInitials(initials, staff) {
   const key = String(initials || '').toUpperCase().replace(/[^A-Z]/g, '');
   if (!key) return null;
-  const all = staff.filter(e => nameInitials(e.name) === key);
+  const firstName = e => String(e.name || '').trim().split(/\s+/)[0].toUpperCase().replace(/[^A-Z]/g, '');
+  const all = staff.filter(e => nameInitials(e.name) === key || (key.length > 3 && firstName(e) === key));
   if (all.length === 1) return all[0];
   const sales = all.filter(e => /sales/i.test(e.department || ''));
   return sales.length === 1 ? sales[0] : null;
@@ -3703,7 +3705,7 @@ app.put('/api/deals/:id', requireAuth, requirePage('deals'), async (req, res) =>
       ? parseInt(req.body.fiscal_year, 10)
       : await programmeYearForEvents([...(Array.isArray(event_ids) ? event_ids : []), ...pkgIdsU]);
     const { rows } = await q(
-      `UPDATE deals SET title=?, company=?, contact_name=?, amount=?, currency=?, stage=?, notes=?,
+      `UPDATE deals SET title=?, company=?, contact_name=CASE WHEN ? THEN ? ELSE contact_name END, amount=?, currency=?, stage=?, notes=?,
         invoice1_name=COALESCE(?,invoice1_name), invoice1_data=COALESCE(?,invoice1_data),
         invoice2_name=COALESCE(?,invoice2_name), invoice2_data=COALESCE(?,invoice2_data),
         paid_inc_vat=CASE WHEN ? THEN ?::numeric ELSE paid_inc_vat END, tax_vat=?, invoice_date=?,
@@ -3712,7 +3714,7 @@ app.put('/api/deals/:id', requireAuth, requirePage('deals'), async (req, res) =>
         fiscal_year=COALESCE(?,fiscal_year),
         payment_due=CASE WHEN ? THEN ?::date ELSE payment_due END
        WHERE id=? RETURNING *`,
-      [title, company||'', contact_name||'', parseFloat(amount)||0, currency||'GBP',
+      [title, company||'', 'contact_name' in req.body, String(contact_name || '').trim().slice(0, 120), parseFloat(amount)||0, currency||'GBP',
        stage||'Prospect', notes||'',
        invoice1_name||null, invoice1_data||null, invoice2_name||null, invoice2_data||null,
        // Paid so far is recorded in the table; the deal window leaves it as it is
@@ -3752,6 +3754,18 @@ app.patch('/api/deals/:id/sold-by', requireAuth, requirePage('deals'), async (re
     res.json({ sales_employee_id: emp ? emp.id : null, sales_name: emp ? emp.name : null, initials: emp ? nameInitials(emp.name) : '' });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
+// The sales team, for the Deals page's rep filter and the Sold by picker:
+// everyone still here in a sales department, or named as the sales person on
+// a producer team. Names only.
+app.get('/api/deals/sales-team', requireAuth, requirePage('deals'), async (_req, res) => {
+  try {
+    const { rows } = await q(`
+      SELECT e.id, e.name FROM employees e
+       WHERE e.active = 1 AND (e.department ILIKE '%sales%' OR EXISTS (SELECT 1 FROM producer_teams t WHERE t.sales_id = e.id))
+       ORDER BY e.name`);
+    res.json(rows.map(r => ({ id: r.id, name: r.name })));
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 app.post('/api/deals/link-sellers', requireAuth, requirePage('deals'), async (_req, res) => {
   try { res.json({ linked: await linkDealsByInitials() }); } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -3761,10 +3775,21 @@ app.post('/api/deals/link-sellers', requireAuth, requirePage('deals'), async (_r
 app.patch('/api/deals/:id/invoice-details', requireAuth, requirePage('deals'), async (req, res) => {
   try {
     const b = req.body || {};
-    const { rows: [deal] } = await q('SELECT id, amount FROM deals WHERE id=?', [req.params.id]);
+    const { rows: [deal] } = await q('SELECT id, amount, company, title FROM deals WHERE id=?', [req.params.id]);
     if (!deal) return res.status(404).json({ error: 'Not found' });
     const sets = [], params = [];
     if ('invoice_number' in b) { sets.push('invoice_number=?'); params.push(String(b.invoice_number || '').trim().slice(0, 60)); }
+    // Who the invoice is for, so the window shows it again next time
+    for (const [k, max] of [['contact_name', 120], ['contact_email', 200], ['contact_address', 600], ['invoice_notes', 2000]]) {
+      if (k in b) { sets.push(`${k}=?`); params.push(String(b[k] == null ? '' : b[k]).trim().slice(0, max)); }
+    }
+    // The company name on the invoice, kept only when it differs from the deal's
+    // own, so a later change to the deal's company still shows through
+    if ('invoice_company' in b) {
+      const name = String(b.invoice_company == null ? '' : b.invoice_company).trim().slice(0, 200);
+      const own = String(deal.company || deal.title || '').trim();
+      sets.push('invoice_company=?'); params.push(name.toLowerCase() === own.toLowerCase() ? '' : name);
+    }
     for (const [k, label] of [['invoice_date', 'invoice date'], ['payment_due', 'payment due date']]) {
       if (!(k in b)) continue;
       const d = dealDate(b[k]);
