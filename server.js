@@ -3609,6 +3609,44 @@ function nameInitials(name) {
   return String(name || '').split(/\s+/).filter(Boolean).map(w => w[0]).join('').slice(0, 3).toUpperCase();
 }
 
+// Who a deal's typed initials clearly point to: the one person on the staff
+// list with those initials, or, when several share them, the one in sales.
+// Anything less clear-cut is left for someone to choose.
+function sellerFromInitials(initials, staff) {
+  const key = String(initials || '').toUpperCase().replace(/[^A-Z]/g, '');
+  if (!key) return null;
+  const all = staff.filter(e => nameInitials(e.name) === key);
+  if (all.length === 1) return all[0];
+  const sales = all.filter(e => /sales/i.test(e.department || ''));
+  return sales.length === 1 ? sales[0] : null;
+}
+
+// Deals with only initials typed in (older ones, or from a spreadsheet) are
+// linked to the person those initials clearly belong to. Returns what changed.
+async function linkDealsByInitials() {
+  const { rows: deals } = await q(
+    `SELECT id, initials FROM deals WHERE sales_employee_id IS NULL AND TRIM(COALESCE(initials, '')) <> ''`);
+  if (!deals.length) return [];
+  const { rows: staff } = await q('SELECT id, name, department FROM employees');
+  const byPerson = new Map();
+  for (const d of deals) {
+    const emp = sellerFromInitials(d.initials, staff);
+    if (!emp) continue;
+    if (!byPerson.has(emp.id)) byPerson.set(emp.id, { emp, ids: [] });
+    byPerson.get(emp.id).ids.push(d.id);
+  }
+  const linked = [];
+  for (const { emp, ids } of byPerson.values()) {
+    const ini = nameInitials(emp.name);
+    // Still unlinked: someone may have chosen a person in the meantime
+    const { rows } = await q(
+      `UPDATE deals SET sales_employee_id=?, initials=? WHERE sales_employee_id IS NULL AND id IN (${ids.map(() => '?').join(',')}) RETURNING id`,
+      [emp.id, ini, ...ids]);
+    rows.forEach(r => linked.push({ id: r.id, sales_employee_id: emp.id, sales_name: emp.name, initials: ini }));
+  }
+  return linked;
+}
+
 // Links a deal to the employee who sold it (null clears it). Unknown ids are ignored.
 async function setDealSalesPerson(dealId, empId) {
   const id = parseInt(empId, 10);
@@ -3668,7 +3706,7 @@ app.put('/api/deals/:id', requireAuth, requirePage('deals'), async (req, res) =>
       `UPDATE deals SET title=?, company=?, contact_name=?, amount=?, currency=?, stage=?, notes=?,
         invoice1_name=COALESCE(?,invoice1_name), invoice1_data=COALESCE(?,invoice1_data),
         invoice2_name=COALESCE(?,invoice2_name), invoice2_data=COALESCE(?,invoice2_data),
-        paid_inc_vat=?, tax_vat=?, invoice_date=?,
+        paid_inc_vat=CASE WHEN ? THEN ?::numeric ELSE paid_inc_vat END, tax_vat=?, invoice_date=?,
         paid_date=CASE WHEN ? THEN ?::date ELSE paid_date END, bank=?, invoice_number=?,
         invoice_agreement_sent=?, signature_received=?, initials=?, deal_month=?,
         fiscal_year=COALESCE(?,fiscal_year),
@@ -3677,7 +3715,8 @@ app.put('/api/deals/:id', requireAuth, requirePage('deals'), async (req, res) =>
       [title, company||'', contact_name||'', parseFloat(amount)||0, currency||'GBP',
        stage||'Prospect', notes||'',
        invoice1_name||null, invoice1_data||null, invoice2_name||null, invoice2_data||null,
-       paid_inc_vat != null ? parseFloat(paid_inc_vat) : null,
+       // Paid so far is recorded in the table; the deal window leaves it as it is
+       'paid_inc_vat' in req.body, paid_inc_vat != null ? parseFloat(paid_inc_vat) : null,
        tax_vat != null ? parseFloat(tax_vat) : null,
        invoice_date||null, 'paid_date' in req.body, paid_date||null, bank||'', invoice_number||'',
        invoice_agreement_sent ? true : false, signature_received ? true : false, initials||'',
@@ -3711,6 +3750,49 @@ app.patch('/api/deals/:id/sold-by', requireAuth, requirePage('deals'), async (re
       [emp ? emp.id : null, emp ? nameInitials(emp.name) : '', req.params.id]);
     if (!rows.length) return res.status(404).json({ error: 'Not found' });
     res.json({ sales_employee_id: emp ? emp.id : null, sales_name: emp ? emp.name : null, initials: emp ? nameInitials(emp.name) : '' });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/deals/link-sellers', requireAuth, requirePage('deals'), async (_req, res) => {
+  try { res.json({ linked: await linkDealsByInitials() }); } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// Save & generate in the invoice window: the invoice number and date, the
+// amount and VAT, the payment due date, and the events with their packages go
+// back on the deal. Only what is sent changes.
+app.patch('/api/deals/:id/invoice-details', requireAuth, requirePage('deals'), async (req, res) => {
+  try {
+    const b = req.body || {};
+    const { rows: [deal] } = await q('SELECT id, amount FROM deals WHERE id=?', [req.params.id]);
+    if (!deal) return res.status(404).json({ error: 'Not found' });
+    const sets = [], params = [];
+    if ('invoice_number' in b) { sets.push('invoice_number=?'); params.push(String(b.invoice_number || '').trim().slice(0, 60)); }
+    for (const [k, label] of [['invoice_date', 'invoice date'], ['payment_due', 'payment due date']]) {
+      if (!(k in b)) continue;
+      const d = dealDate(b[k]);
+      if (d === undefined) return res.status(400).json({ error: `The ${label} is not a date` });
+      sets.push(`${k}=?`); params.push(d);
+    }
+    let amount = parseFloat(deal.amount) || 0;
+    if ('amount' in b) {
+      amount = parseFloat(b.amount);
+      if (!(amount >= 0)) return res.status(400).json({ error: 'Enter the amount' });
+      sets.push('amount=?'); params.push(amount);
+    }
+    if ('tax_vat' in b) {
+      const vat = b.tax_vat === null || b.tax_vat === '' ? null : parseFloat(b.tax_vat);
+      if (vat !== null && !(vat >= 0)) return res.status(400).json({ error: 'Enter the VAT as a number' });
+      sets.push('tax_vat=?'); params.push(vat);
+    }
+    if (sets.length) await q(`UPDATE deals SET ${sets.join(', ')} WHERE id=?`, [...params, deal.id]);
+    if (Array.isArray(b.event_packages)) {
+      const pkgs = b.event_packages.filter(p => p && Number.isInteger(Number(p.event_id)) && Number(p.event_id) > 0).slice(0, 50);
+      const previous = await dealPackageDetails(deal.id);
+      await q('DELETE FROM deal_events WHERE deal_id=?', [deal.id]);
+      await insertDealEvents(deal.id, amount, [], pkgs, previous);
+      // The year tab follows the events, as when the deal window is saved
+      const fy = await programmeYearForEvents(pkgs.map(p => p.event_id));
+      if (Number.isInteger(fy)) await q('UPDATE deals SET fiscal_year=? WHERE id=?', [fy, deal.id]);
+    }
+    res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 app.patch('/api/deals/:id/stage', requireAuth, requirePage('deals'), async (req, res) => {
@@ -4491,58 +4573,19 @@ app.put('/api/holiday-requests/:id/deny', requireAuth, async (req, res) => {
 // ─── START ────────────────────────────────────────────────────────────────────
 
 // ─── INVOICE GENERATOR ───────────────────────────────────────────────────────
-// Removes the table row whose text contains `label` from the rendered
-// document (the row's own <w:tr> … </w:tr>, nothing else).
-function dropInvoiceRow(zip, label) {
-  const file = 'word/document.xml';
-  const xml = zip.file(file).asText();
-  const at = xml.indexOf(`>${label}<`);
-  if (at === -1) return;
-  let start = -1;
-  for (const m of xml.slice(0, at).matchAll(/<w:tr[ >]/g)) start = m.index;
-  const end = xml.indexOf('</w:tr>', at);
-  if (start === -1 || end === -1) return;
-  zip.file(file, xml.slice(0, start) + xml.slice(end + '</w:tr>'.length));
-}
+// public/invoice_template.docx is filled by Docxtemplater. Everything that
+// changes between copies (the PAID stamp, the due date wording, the VAT row,
+// "plus VAT") is data for the template, so the file itself is never patched.
 
-const xmlText = v => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-
-// Turns the rendered invoice into its paid copy: a large bold red PAID in
-// the empty left half of the green box under the INVOICE title, TOTAL DUE
-// reads TOTAL PAID, and the payment terms become a paid-in-full line. If the
-// template ever loses that empty cell, PAID goes beside the title instead.
-const PAID_RUN = sz => `<w:r><w:rPr><w:b/><w:bCs/><w:color w:val="FF0000"/>${sz ? `<w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/>` : ''}</w:rPr><w:t>PAID</w:t></w:r>`;
-function markInvoicePaid(zip, paidDate, method) {
-  const file = 'word/document.xml';
-  let xml = zip.file(file).asText();
-
-  let placed = false;
-  const title = xml.indexOf('<w:t>INVOICE</w:t>');
-  const rowStart = title === -1 ? -1 : xml.slice(title).search(/<w:tr[ >]/);
-  if (rowStart !== -1) {
-    const cellStart = xml.indexOf('<w:tc>', title + rowStart);
-    const cellEnd = xml.indexOf('</w:tc>', cellStart);
-    const cell = xml.slice(cellStart, cellEnd);
-    const firstP = cell.search(/<w:p[ >]/);
-    // Only an empty cell: no text of its own.
-    if (cellStart !== -1 && firstP !== -1 && !/<w:t[ >]/.test(cell)) {
-      const tcPr = cell.slice(0, firstP).replace('</w:tcPr>', '<w:vAlign w:val="center"/></w:tcPr>');
-      const para = `<w:p><w:pPr><w:spacing w:before="0" w:after="0"/><w:jc w:val="left"/></w:pPr>${PAID_RUN(80)}</w:p>`;
-      xml = xml.slice(0, cellStart) + tcPr + para + xml.slice(cellEnd);
-      placed = true;
-    }
-  }
-  if (!placed) {
-    xml = xml.replace('<w:t>INVOICE</w:t></w:r>',
-      `<w:t>INVOICE</w:t></w:r><w:r><w:t xml:space="preserve">   </w:t></w:r>${PAID_RUN()}`);
-  }
-
-  xml = xml.replace('<w:t>TOTAL DUE</w:t>', '<w:t>TOTAL PAID</w:t>');
-  const line = `Paid in full${paidDate ? ` on ${paidDate}` : ''}${method ? ` by ${method}` : ''}. Thank you.`;
-  xml = xml.replace('<w:t>Payment is due within 7 days from invoice date</w:t>', `<w:t>${xmlText(line)}</w:t>`);
-  xml = xml.replace('<w:t>Immediate payment is due if booking has been made 30 days prior to the start of the conference date.</w:t>',
-    '<w:t>This invoice is your receipt.</w:t>');
-  zip.file(file, xml);
+// A payment due date agreed with the client replaces the usual "within 7 days"
+// line, spelt out ("15 January 2027") so no one reads the day and month the
+// wrong way round. The "immediate payment" line goes, as the date is the deal.
+const INVOICE_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+function invoiceDueText(v) {
+  const iso = dealDate(v);
+  if (!iso) return '';
+  const [y, m, d] = iso.split('-').map(Number);
+  return `${d} ${INVOICE_MONTHS[m - 1]} ${y}`;
 }
 
 app.post('/api/generate-invoice', requireAuth, requirePage('deals'), async (req, res) => {
@@ -4570,19 +4613,30 @@ app.post('/api/generate-invoice', requireAuth, requirePage('deals'), async (req,
       ? req.body.packages.map(p => ({ title: clean(p && p.title), items: (Array.isArray(p && p.items) ? p.items : []).map(clean).filter(Boolean) }))
           .filter(p => p.title || p.items.length)
       : (package_name || benefitsArr.length ? [{ title: clean(package_name), items: benefitsArr.map(clean).filter(Boolean) }] : []);
-    // The template wraps the "Additional Comments:" label and its value in a
-    // paragraph loop — an empty array drops the whole section from the document.
     const notesText = String(additional_notes || '').trim();
-    doc.render({ contact_name, company_name, address, email, invoice_number, date,
-      event_name, package_name, amount_ex_vat, vat_amount, total_due, client_name,
-      packages, additional_notes: notesText,
-      notes_block: notesText ? [notesText] : [] });
-    // No VAT: leave the VAT row out of the totals entirely.
-    if (!(parseFloat(String(vat_amount).replace(/[^0-9.]/g, '')) > 0)) dropInvoiceRow(doc.getZip(), 'VAT 20%');
+    const has_vat = parseFloat(String(vat_amount).replace(/[^0-9.]/g, '')) > 0;
     // Paid copy: the same invoice marked PAID, for clients who need a receipt
     // (Stripe bookings get none from us otherwise).
     const paid = req.body.paid === true;
-    if (paid) markInvoicePaid(doc.getZip(), String(req.body.paid_date || '').trim(), String(req.body.paid_method || '').trim());
+    const paidDate = clean(req.body.paid_date), paidMethod = clean(req.body.paid_method);
+    const due = paid ? '' : invoiceDueText(req.body.payment_due);
+    const terms_main = paid
+      ? `Paid in full${paidDate ? ` on ${paidDate}` : ''}${paidMethod ? ` by ${paidMethod}` : ''}. Thank you.`
+      : due ? `Payment is due by ${due}` : 'Payment is due within 7 days from invoice date';
+    const terms_extra = paid ? ['This invoice is your receipt.']
+      : due ? [] : ['Immediate payment is due if booking has been made 30 days prior to the start of the conference date.'];
+    doc.render({ contact_name, company_name, address, email, invoice_number, date,
+      events: String(event_name || '').split('\n').map(clean).filter(Boolean),
+      amount_ex_vat, vat_amount, total_due, client_name,
+      packages, additional_notes: notesText,
+      // The template wraps the "Additional comments" label and its text in a
+      // loop: an empty list leaves the whole section out.
+      notes_block: notesText ? [notesText] : [],
+      has_vat, paid,
+      total_label: paid ? 'TOTAL PAID' : 'TOTAL DUE',
+      due_label: paid ? 'Paid' : 'Payment due',
+      due_value: paid ? (paidDate || 'In full') : (due || 'Within 7 days'),
+      terms_main, terms_extra });
     const buf = doc.getZip().generate({ type: 'nodebuffer', compression: 'DEFLATE' });
     const filename = `LPGPCONNECTCOMLTD${invoice_number || 'DRAFT'}${paid ? '-PAID' : ''}.docx`;
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');

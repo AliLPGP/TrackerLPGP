@@ -1790,12 +1790,6 @@
             <input type="number" id="dealTaxVat" min="0" step="0.01" placeholder="0.00" oninput="updateDealMoneySummary()">
           </div>
         </div>
-        <div class="deal-edit-only-row">
-          <div class="dm-field">
-            <label for="dealPaidIncVat">Paid so far <span class="dm-opt">inc VAT</span></label>
-            <input type="number" id="dealPaidIncVat" min="0" step="0.01" placeholder="0.00" oninput="updateDealMoneySummary()">
-          </div>
-        </div>
         <div class="dm-summary" id="dealMoneySummary"></div>
       </section>
 
@@ -2061,17 +2055,42 @@
         <label>Date *</label>
         <input type="text" id="igDate" placeholder="DD/MM/YYYY">
       </div>
-    </div>
-    <div class="form-group" style="margin-bottom:14px">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
-        <label style="margin:0">Events * <span style="font-weight:400;color:var(--muted)">(one line per event — pre-filled from the deal's linked events)</span></label>
-        <button type="button" class="btn btn-ghost" style="padding:3px 9px;font-size:0.7rem;white-space:nowrap" onclick="igAddEventRow()">+ Add event</button>
+      <div class="form-group">
+        <label for="igPaymentDue">Payment due <span style="font-weight:400;color:var(--muted)">(optional)</span></label>
+        <input type="date" id="igPaymentDue" oninput="igDueHint()">
+        <div class="ig-due-hint" id="igDueHint"></div>
       </div>
-      <div id="igEventsList" style="display:flex;flex-direction:column;gap:8px"></div>
     </div>
+    <section class="ig-evsec">
+      <div class="dm-sec-hd">
+        <h3 class="dm-sec-title">Events <span id="igEventsCount" class="dm-count"></span></h3>
+        <button type="button" class="dm-link" id="igSplitBtn" onclick="igToggleSplit()">Custom package split</button>
+      </div>
+      <div class="deal-event-picker">
+        <input type="text" id="igEventsSearch" class="deal-event-search" placeholder="Search events…" oninput="filterEventChecks('#igEventsChecks', this.value)">
+        <div id="igEventsChecks" class="deal-event-checkboxes"></div>
+      </div>
+      <div id="igOtherEvents" class="ig-others"></div>
+      <button type="button" class="dm-link ig-add-other" onclick="igAddOtherEvent()">+ Event not in the list</button>
+      <div id="igPackageSingle" class="deal-package-single">
+        <div id="igBrochureWrap" class="deal-brochure" hidden>
+          <div class="deal-brochure-pick">
+            <label for="igBrochurePkg">Package from the brochure <span class="dm-opt">fills the package, its details and the price</span></label>
+            <select id="igBrochurePkg" data-search onchange="igUseBrochurePackage(this.value)"></select>
+          </div>
+          <div id="igBrochureNote" class="deal-brochure-note" aria-live="polite"></div>
+        </div>
+        <label for="igPackageLabel">Package</label>
+        <input type="text" id="igPackageLabel" placeholder="e.g. Exhibitor, Speaker, Delegate tickets" maxlength="120">
+        <label for="igPackageDetails" class="deal-package-details-lbl">Package details <span class="dm-opt">one per line · goes on the invoice</span></label>
+        <textarea id="igPackageDetails" rows="3" placeholder="e.g.&#10;Speaker on a Panel (subject to availability)&#10;2 delegate passes"></textarea>
+        <div class="deal-package-single-hint">The package and details apply to every event on the invoice. For a different package or amount per event, use Custom package split.</div>
+      </div>
+      <div id="igPackageRows" class="hidden dm-package-rows"></div>
+    </section>
     <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin-bottom:14px">
       <div class="form-group">
-        <label>Amount (ex VAT) * <span style="font-weight:400;color:var(--muted)">(auto-sums from events)</span></label>
+        <label>Amount (ex VAT) *</label>
         <input type="text" id="igAmountExVat" placeholder="8,550" oninput="igRecalcTotals(false)">
       </div>
       <div class="form-group">
@@ -2111,7 +2130,8 @@
     <div style="display:flex;gap:10px;justify-content:flex-end">
       <button class="btn btn-ghost" onclick="closeInvoiceGenModal()">Cancel</button>
       <button class="btn btn-ghost" onclick="previewInvoice()" style="border-color:var(--accent);color:var(--accent)">Preview</button>
-      <button class="btn btn-primary" id="igGenerateBtn" onclick="generateInvoice()">Generate and download</button>
+      <button class="btn btn-ghost" id="igGenerateBtn" onclick="generateInvoice(false)" title="Download the invoice without changing the deal">Generate only</button>
+      <button class="btn btn-primary" id="igSaveGenBtn" onclick="generateInvoice(true)" title="Save the invoice number, date, amounts, due date, events and package on the deal, then download the invoice">Save &amp; generate</button>
     </div>
   </div>
 </div>
@@ -2128,9 +2148,10 @@
     </div>
     <div class="ig-preview-footer">
       <span class="ig-preview-note">Preview mirrors the Word template — check every detail before generating</span>
-      <div style="display:flex;gap:10px;flex-shrink:0">
+      <div style="display:flex;gap:10px;flex-shrink:0;flex-wrap:wrap">
         <button class="btn btn-ghost" onclick="closeModal('invoicePreviewModal')">Back to edit</button>
-        <button class="btn btn-primary" onclick="closeModal('invoicePreviewModal');generateInvoice()">Generate and download</button>
+        <button class="btn btn-ghost" id="igPreviewGenBtn" onclick="closeModal('invoicePreviewModal');generateInvoice(false)">Generate only</button>
+        <button class="btn btn-primary" onclick="closeModal('invoicePreviewModal');generateInvoice(true)">Save &amp; generate</button>
       </div>
     </div>
   </div>

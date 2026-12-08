@@ -1257,103 +1257,118 @@ tbody tr:last-child td { border-bottom: none; }
   .exp-pend-row { flex-wrap: wrap; padding: 12px 14px; }
 }
 
-/* ── Invoice preview sheet (always renders as light "paper" in both themes) ── */
+/* ── Invoice preview sheet (always renders as light "paper" in both themes) ──
+   Mirrors invoice_template.docx: white A4 pages, black type, blue labels,
+   bullets and total, square edges. */
 .ig-preview-scroll { background: var(--bg-2); padding: 22px; max-height: 68vh; overflow-y: auto; }
 .ig-preview-footer {
   display: flex; align-items: center; justify-content: space-between; gap: 14px;
   padding: 14px 20px; border-top: 1px solid var(--border); flex-wrap: wrap;
 }
 .ig-preview-note { font: 500 10.5px/1.5 var(--font-mono); color: var(--muted); }
-.ig-sheet { max-width: 620px; margin: 0 auto; font-family: Calibri, 'Segoe UI', var(--font-sans); }
+#invoicePreviewModal .modal { width: 740px; }
+.ig-sheet { max-width: 620px; margin: 0 auto; }
 .ig-pageno { font: 700 10px/1 var(--font-mono); letter-spacing: .1em; color: var(--muted); margin: 18px 2px 8px; text-transform: uppercase; }
 .ig-pageno:first-child { margin-top: 0; }
 .ig-page {
-  position: relative; background: #fff; color: #262626; border-radius: 3px; overflow: hidden;
-  box-shadow: 0 6px 28px rgba(0,0,0,.22); font-family: Calibri, Carlito, 'Segoe UI', var(--font-sans);
+  --ig-ink: #1a1a1a; --ig-black: #0a0a0a; --ig-muted: #6b6b6b; --ig-rule: #d4d4d4; --ig-blue: #1f3feb; --ig-tint: #f1f3fe; --ig-red: #dc2626;
+  display: flex; flex-direction: column; min-height: 877px; padding: 0 53px;
+  background: #fff; color: var(--ig-ink); border-radius: 0; box-shadow: 0 6px 28px rgba(0,0,0,.22);
+  font: 400 9.4px/1.4 Arial, 'Helvetica Neue', Helvetica, sans-serif; text-align: left;
 }
-/* Diagonal header and footer bands, as in invoice_template.docx */
-.ig-head { position: relative; height: 104px; }
-.ig-head::before {
-  content: ''; position: absolute; inset: 0;
-  background: linear-gradient(90deg, #000 0%, #1a1a1a 35%, #8c8c8c 100%);
-  clip-path: polygon(0 0, 100% 0, 100% 100%, 0 30%);
+.ig-page b, .ig-page strong { font-weight: 700; }
+.ig-head { display: flex; align-items: flex-end; justify-content: space-between; padding: 34px 0 8px; border-bottom: 1px solid var(--ig-black); }
+.ig-head img { height: 25px; filter: invert(1); display: block; }
+.ig-head-co { text-align: right; font-size: 6.8px; line-height: 1.5; color: var(--ig-muted); }
+.ig-head-co b { display: block; color: var(--ig-black); letter-spacing: .1em; }
+.ig-body { flex: 1; padding: 58px 0 24px; }
+.ig-foot {
+  display: flex; justify-content: space-between; gap: 12px; margin-bottom: 30px; padding-top: 6px;
+  border-top: 1px solid var(--ig-rule); font-size: 7.2px; color: var(--ig-muted);
 }
-.ig-head img { position: absolute; right: 36px; top: 18px; height: 44px; }
-.ig-foot { position: relative; height: 104px; margin-top: 28px; }
-.ig-foot::before {
-  content: ''; position: absolute; inset: 0;
-  background: linear-gradient(90deg, #000 0%, #1a1a1a 45%, #9a9a9a 100%);
-  clip-path: polygon(0 0, 100% 72%, 100% 100%, 0 100%);
-}
-.ig-foot img { position: absolute; left: 36px; bottom: 16px; height: 40px; }
-.ig-body { padding: 0 40px; margin-top: -54px; position: relative; }
-.ig-body--doc { margin-top: 24px; min-height: 380px; }
-.ig-inv-title { font: 700 27px/1 Calibri, Carlito, var(--font-sans); color: #000; margin: 0 0 4px; }
-.ig-from {
-  background: #EAF1DD; padding: 40px 10px 22px 62%; font: 400 10px/1.75 'Segoe UI', Arial, var(--font-sans); color: #262626;
-}
-.ig-date { margin-top: 10px; }
-.ig-client { font: 400 10px/1.7 'Segoe UI', Arial, var(--font-sans); color: #262626; margin: 6px 0 26px; width: 66%; }
-.ig-client-hd { font-size: 11.5px; letter-spacing: .02em; padding: 0 5px; }
-.ig-client-row { padding: 0 5px; }
-.ig-client-row.is-band { background: #EAF1DD; }
+.ig-lbl { font-size: 7.3px; font-weight: 700; letter-spacing: .1em; color: var(--ig-blue); text-transform: uppercase; margin-bottom: 5px; }
 
-/* The line-item table: white with thin black borders. Pinned so the app's
-   own table styles (dark header, hover tint) never reach the paper. */
-:root .ig-page table.ig-items { width: 90%; margin: 0 auto 22px; border-collapse: collapse; table-layout: fixed; background: #fff; }
+.ig-top { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; margin-bottom: 30px; }
+.ig-inv-title { display: flex; align-items: center; gap: 14px; font: 700 31px/1 Arial, 'Helvetica Neue', Helvetica, sans-serif; color: var(--ig-black); letter-spacing: .01em; }
+.ig-paid-stamp { padding: 3px 7px 2px; border: 2px solid var(--ig-red); color: var(--ig-red); font-size: 15.5px; letter-spacing: .12em; }
+.ig-page .ig-facts { width: 222px; min-width: 0; border-collapse: collapse; border-top: 1.5px solid var(--ig-black); }
+.ig-page .ig-facts td { padding: 4px 0; border: 0; border-bottom: 1px solid var(--ig-rule); background: none; color: var(--ig-muted); font-size: 8.8px; }
+.ig-page .ig-facts td + td { color: var(--ig-black); font-weight: 700; text-align: right; }
+.ig-page .ig-facts tr:last-child td { border-bottom: 0; }
+.ig-parties { display: grid; grid-template-columns: 1fr 1fr; gap: 29px; margin-bottom: 30px; }
+.ig-party { border-top: 1.5px solid var(--ig-black); padding-top: 6px; line-height: 1.5; }
+.ig-party > b { display: block; font-size: 9.8px; }
+.ig-party-missing { color: #b0b0b0; }
+
+/* The line-item table. Pinned so the app's own table styles never reach the paper. */
+:root .ig-page table.ig-items { width: 100%; min-width: 0; margin: 0 0 32px; border-collapse: collapse; table-layout: fixed; background: #fff; }
 :root .ig-page .ig-items th, :root .ig-page .ig-items td {
-  background: #fff !important; color: #262626 !important; border: 1px solid #000; padding: 6px 7px;
-  font: 400 9.5px/1.35 'Microsoft Sans Serif', Arial, var(--font-sans); text-align: center; vertical-align: top;
-  text-transform: none; letter-spacing: 0; box-shadow: none;
+  padding: 8px 8px; border: 0; background: #fff !important; color: var(--ig-ink) !important; box-shadow: none;
+  font: 400 9.8px/1.35 Arial, 'Helvetica Neue', Helvetica, sans-serif; text-align: right; vertical-align: top; text-transform: none; letter-spacing: 0;
 }
-:root .ig-page .ig-items th {
-  font: 400 11px/1.2 'Franklin Gothic Demi', 'Franklin Gothic Medium', Arial, var(--font-sans); color: #000 !important;
-  text-transform: uppercase; letter-spacing: .02em; padding: 8px 4px; vertical-align: middle; white-space: nowrap; overflow: visible;
-}
-:root .ig-page .ig-items .ig-line td { height: 34px; }
-:root .ig-page .ig-items .ig-line td:first-child { text-align: left; font: italic 700 8.5px/1.35 Calibri, Carlito, var(--font-sans); }
-:root .ig-page .ig-items .ig-sum td { vertical-align: middle; padding: 4px 7px; }
-:root .ig-page .ig-items td.ig-gap { border: none; }
-:root .ig-page .ig-items td.ig-sum-lbl { border-top: none; border-bottom: none; border-left: none; color: #868686 !important; text-align: right; }
-:root .ig-page .ig-items .ig-sum--first td.ig-sum-lbl { border-top: 1px solid #000; }
-:root .ig-page .ig-items tr:hover td { background: #fff !important; }
+:root .ig-page .ig-items th { background: var(--ig-black) !important; color: #fff !important; font-size: 7.3px; font-weight: 700; letter-spacing: .1em; padding: 6px 8px; white-space: nowrap; }
+:root .ig-page .ig-items th:first-child, :root .ig-page .ig-items .ig-line td:first-child { text-align: left; }
+:root .ig-page .ig-items .ig-line td { padding: 10px 8px; border-bottom: 1px solid var(--ig-rule); }
+:root .ig-page .ig-items .ig-line small { display: block; margin-top: 2px; font-size: 8.3px; color: var(--ig-muted); }
+:root .ig-page .ig-items .ig-sum td { padding: 5px 8px; border-bottom: 1px solid var(--ig-rule); }
+:root .ig-page .ig-items .ig-sum td.ig-gap { border: 0; }
+:root .ig-page .ig-items td.ig-sum-lbl { font-size: 7.3px; font-weight: 700; letter-spacing: .1em; color: var(--ig-muted) !important; vertical-align: middle; }
+:root .ig-page .ig-items .ig-sum--total td:not(.ig-gap) { background: var(--ig-blue) !important; color: #fff !important; border: 0; padding: 8px; vertical-align: middle; }
+:root .ig-page .ig-items .ig-sum--total td.ig-sum-lbl { font-size: 7.8px; }
+:root .ig-page .ig-items .ig-sum--total td:last-child { font-size: 12.5px; font-weight: 700; }
+:root .ig-page .ig-items tr:hover td:not(.ig-gap) { filter: none; }
 
-.ig-paybox { border: 1px solid #000; margin: 0 0 4px; }
-.ig-paybox-main { padding: 6px 8px; text-align: right; font: 700 10.5px/1.45 'Segoe UI', Arial, var(--font-sans); color: #000; }
-.ig-link { color: #0563C1; text-decoration: underline; }
-.ig-paybox-terms {
-  background: #EAF1DD; border-top: 1px solid #000; padding: 5px 8px; text-align: right;
-  font: 400 7.5px/1.6 Calibri, Carlito, var(--font-sans); color: #262626;
-}
+.ig-pay { display: grid; grid-template-columns: 1.23fr 1fr; gap: 19px; align-items: start; }
+.ig-bank { border-top: 1.5px solid var(--ig-black); padding-top: 6px; }
+.ig-bank dl { display: grid; grid-template-columns: max-content 1fr; gap: 2.5px 16px; margin: 0; font-size: 8.8px; }
+.ig-bank dt { color: var(--ig-muted); }
+.ig-bank dd { margin: 0; font-weight: 700; color: var(--ig-black); }
+.ig-terms { background: var(--ig-tint); border-left: 3px solid var(--ig-blue); padding: 8px 11px 10px; }
+.ig-terms p { margin: 0 0 4px; font-size: 8.3px; }
+.ig-terms .ig-terms-main { font-size: 9.8px; font-weight: 700; color: var(--ig-black); }
+.ig-terms .ig-ask { margin: 7px 0 0; color: var(--ig-muted); }
+.ig-terms .ig-ask b { color: var(--ig-blue); }
 
-.ig-agree-title { font: 700 10.5px/1.4 'Segoe UI', Arial, var(--font-sans); color: #000; text-align: center; margin: 0 0 34px; }
-.ig-sec-hd { font: 700 9.5px/1.4 Calibri, Carlito, var(--font-sans); color: #000; text-decoration: underline; margin-bottom: 14px; }
-.ig-events-lbl { font: 700 8.5px/1.4 Calibri, Carlito, var(--font-sans); color: #000; }
-.ig-events { list-style: none; margin: 0 0 30px; padding: 0 0 0 16px; font: 400 10.5px/1.5 Arial, var(--font-sans); color: #262626; }
-.ig-events li::before { content: '➢'; margin-right: 10px; font-size: 9px; }
-.ig-pkg-title { margin: 14px 0 4px; font: 700 10px/1.3 Aptos, Arial, var(--font-sans); color: #262626; }
-.ig-benefits { margin: 0 0 18px; padding: 0 0 0 36px; font: 400 10.5px/1.3 Arial, var(--font-sans); color: #262626; }
-.ig-benefits li { list-style: disc; }
-.ig-benefits .ig-gap-li { list-style: none; height: 10px; }
-.ig-muted { color: #999; font-size: 10.5px; margin-bottom: 30px; }
-.ig-total-cost { font: 700 10px/1.4 'Segoe UI', Arial, var(--font-sans); color: #000; }
-.ig-comments { font: 700 10px/1.6 Calibri, Carlito, var(--font-sans); color: #121C23; }
-.ig-tc { margin: 0 0 30px; padding-left: 18px; font: 400 8.5px/1.45 Calibri, Carlito, var(--font-sans); color: #121C23; }
-.ig-tc li { margin-bottom: 12px; padding-left: 8px; }
-.ig-tc p { margin: 0; }
-.ig-tc p + p { margin-top: 6px; }
-.ig-tc .ig-tc-sub { display: flex; gap: 8px; margin-top: 6px; }
-.ig-tc .ig-tc-sub > span { flex-shrink: 0; }
-.ig-sig { text-align: center; font: 400 8.5px/2.3 Calibri, Carlito, var(--font-sans); color: #121C23; }
-.ig-sig-name { font-weight: 700; text-decoration: underline; color: #000; }
+.ig-doc-title { font: 700 20.5px/1.2 Arial, 'Helvetica Neue', Helvetica, sans-serif; color: var(--ig-black); margin: 0 0 4px; }
+.ig-doc-title--rule { font-size: 16.5px; padding-bottom: 8px; border-bottom: 1.5px solid var(--ig-black); margin-bottom: 0; }
+.ig-doc-meta { padding-bottom: 8px; border-bottom: 1.5px solid var(--ig-black); color: var(--ig-muted); font-size: 8.8px; }
+.ig-h { margin: 22px 0 6px; font-size: 10.9px; font-weight: 700; color: var(--ig-black); }
+.ig-h + .ig-h { margin-top: 14px; }
+.ig-bul { list-style: none; margin: 0; padding: 0; font-size: 9.8px; }
+.ig-bul li { position: relative; padding-left: 17px; margin-bottom: 3px; }
+.ig-bul li::before { content: ''; position: absolute; left: 1px; top: .5em; width: 4px; height: 4px; background: var(--ig-blue); }
+.ig-muted { color: var(--ig-muted); }
+.ig-total-cost {
+  display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-top: 22px; padding: 9px 0;
+  border-top: 1.5px solid var(--ig-black); border-bottom: 1.5px solid var(--ig-black);
+}
+.ig-total-cost span { font-size: 7.8px; font-weight: 700; letter-spacing: .1em; }
+.ig-total-cost strong { font-size: 13.5px; color: var(--ig-black); }
+.ig-comments { font-size: 9.4px; line-height: 1.5; white-space: pre-line; }
+.ig-notes { margin-top: 26px; }
+
+.ig-tc { list-style: none; margin: 16px 0 0; padding: 0; font-size: 8.3px; line-height: 1.45; }
+.ig-tc > li { margin-bottom: 12px; }
+.ig-tc .ig-tc-hd { margin-bottom: 4px; font-size: 9.4px; font-weight: 700; color: var(--ig-black); }
+.ig-tc .ig-tc-hd > span { display: inline-block; width: 22px; color: var(--ig-blue); }
+.ig-tc p { margin: 0 0 5px 22px; text-align: justify; }
+.ig-tc .ig-tc-sub { display: flex; gap: 0; margin-left: 22px; }
+.ig-tc .ig-tc-sub > span { flex: 0 0 28px; color: var(--ig-muted); }
+.ig-sig { margin-top: 28px; }
+.ig-sig-name { font-size: 11.4px; font-weight: 700; color: var(--ig-black); }
+.ig-sig-lines { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; margin-top: 40px; }
+.ig-sig-lines div { border-top: 1px solid var(--ig-black); padding-top: 4px; font-size: 7.8px; color: var(--ig-muted); }
 @media (max-width: 640px) {
-  .ig-body { padding: 0 18px; }
-  .ig-from { padding-left: 45%; }
-  .ig-client { width: 100%; }
+  #invoicePreviewModal .modal { width: 100%; }
+  .ig-page { padding: 0 20px; min-height: 0; }
+  .ig-top, .ig-pay { display: block; }
+  .ig-page .ig-facts { width: 100%; margin-top: 16px; }
+  .ig-items col:first-child { width: 44% !important; }
+  .ig-items col:not(:first-child) { width: 28% !important; }
+  .ig-parties { grid-template-columns: 1fr; gap: 16px; }
+  .ig-terms { margin-top: 16px; }
   .ig-preview-scroll { padding: 12px; }
 }
-}
-.deal-edit-only-row { display: none; }
 .deal-modal-editing .deal-edit-only-row { display: block; }
 .deal-modal-editing .deal-edit-only-row.form-row { display: flex; }
 .deal-mini-lbl { font: 600 10px/1 var(--font-mono); color: var(--muted); margin-bottom: 4px; display: block; }
@@ -6189,6 +6204,11 @@ tbody tr { transition: background .14s var(--ease); }
 }
 .db-tag.is-warn  { color: var(--warning); background: var(--warning-soft); }
 .db-tag.is-alert { color: var(--negative); background: var(--negative-soft); }
+/* A row that opens what it lists (Overdue payments opens the deal) */
+.db-row-btn { width: 100%; margin: 0; border: 0; border-radius: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.db-row-btn:hover .db-list-name { color: var(--accent); }
+.db-row-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.db-overdue-sum { font-weight: 600; color: var(--negative); }
 .db-ev { padding: 10px 0; }
 .db-ev-top { display: flex; align-items: baseline; gap: 12px; }
 .db-ev-bar { height: 5px; margin: 8px 0 6px; border-radius: 1px; background: var(--surface-3); overflow: hidden; }
@@ -7150,11 +7170,6 @@ body.login-body { background: var(--bg); position: relative; min-height: 100vh; 
 .ig-paid-word { color: #dc2626; font-weight: 700; }
 .ig-paid-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
 .ig-paid-fields .form-group { margin: 0; }
-.ig-from { position: relative; }
-.ig-paid-stamp {
-  position: absolute; left: 10px; top: 50%; transform: translateY(-50%);
-  font: 700 40px/1 Calibri, Carlito, var(--font-sans); color: #ff0000; letter-spacing: .01em;
-}
 @media (max-width: 520px) { .ig-paid-fields { grid-template-columns: 1fr; } }
 
 /* Hotel tracker: name cells open the edit modal */
@@ -10247,3 +10262,22 @@ body.is-staff .topbar-date { display: none; }
   background: var(--surface-2); color: var(--muted); font: 400 12.5px/1.45 var(--font-sans);
 }
 .deal-brochure-note .dm-link { margin-left: 6px; font-size: 12.5px; }
+
+/* Invoice window: what the invoice will say about when to pay */
+.ig-due-hint { margin-top: 6px; font: 400 12px/1.35 var(--font-sans); color: var(--muted); }
+/* Invoice window: events and package, laid out as in the deal window */
+.ig-evsec { margin-bottom: 16px; }
+.ig-evsec > * + * { margin-top: 10px; }
+.ig-evsec .deal-event-checkboxes { max-height: 200px; }
+.ig-others { display: flex; flex-direction: column; gap: 6px; }
+.ig-others:empty { display: none; }
+.ig-other { display: flex; gap: 6px; align-items: center; }
+.ig-other input { flex: 1; min-width: 0; }
+.ig-evsec .ig-add-other { display: inline-block; }
+.ig-evsec .deal-package-single { margin-top: 12px; }
+.ig-evsec .deal-package-row { gap: 8px; }
+.ig-evsec .deal-package-row .dpr-name { flex: 1 1 30%; }
+.ig-evsec .deal-package-row input.igr-label { flex: 1 1 140px; min-width: 0; width: auto; }
+.ig-evsec .deal-package-row input.igr-amount { width: 110px; flex-shrink: 0; }
+.ig-evsec .dpr-sym { font: 500 13px/1 var(--font-sans); color: var(--muted); }
+.ig-rows-empty { font: 400 12.5px/1.4 var(--font-sans); color: var(--muted); padding: 4px 0; }
