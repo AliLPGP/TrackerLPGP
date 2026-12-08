@@ -8614,15 +8614,21 @@ div.pay-kpi:hover { border-color: var(--border); box-shadow: var(--shadow-card);
 .pay-run-amount { font: 700 34px/1.1 var(--font-sans); letter-spacing: -0.03em; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .pay-run-amount i { font-style: normal; font-weight: 400; color: var(--muted); }
 .pay-run-amount.is-done { color: var(--positive); }
-/* Several currencies: one under the other, then the total in pounds beneath a rule */
-.pay-run-amount.is-stacked { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; font-size: 30px; }
-.pay-run-line { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; white-space: nowrap; }
-.pay-run-line small { font: 400 13.5px/1.2 var(--font-sans); letter-spacing: 0; color: var(--muted); }
-.pay-run-sum {
-  display: flex; align-items: baseline; gap: 7px; align-self: stretch; margin-top: 7px; padding-top: 11px;
-  border-top: 1px solid var(--border-bright); font: 400 14.5px/1.2 var(--font-sans); letter-spacing: 0; color: var(--muted);
+/* The big figure with a line under it saying what it is: another currency's figure about
+   in pounds, or several currencies all in pounds */
+.pay-run-amount.has-cap { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
+.pay-run-cap { font: 400 13px/1.3 var(--font-sans); letter-spacing: 0; color: var(--muted); }
+/* Several currencies: a small table, one row each, the amounts lined up on the right */
+.pay-run-cur { display: grid; grid-template-columns: auto auto minmax(0, 1fr); margin: 8px 0 6px; border-top: 1px solid var(--border); }
+.pay-run-row { display: contents; }
+.pay-run-row > span { display: flex; align-items: center; min-height: 40px; border-bottom: 1px solid var(--border); }
+.pay-run-row > span + span { padding-left: 16px; }
+.pay-run-code b {
+  display: inline-block; min-width: 40px; padding: 3px 0; border: 1px solid var(--border-bright); border-radius: 2px;
+  font: 600 10.5px/1.2 var(--font-sans); letter-spacing: .08em; text-align: center; color: var(--text-2);
 }
-.pay-run-sum b { font: 700 23px/1.1 var(--font-sans); letter-spacing: -0.02em; color: var(--text); }
+.pay-run-val { justify-content: flex-end; font: 600 17px/1.2 var(--font-sans); letter-spacing: -0.01em; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pay-run-gbp { font: 400 13px/1.2 var(--font-sans); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .pay-run-meta { font: 400 13px/1.45 var(--font-sans); color: var(--muted); }
 .pay-run-bar { display: block; height: 8px; margin-top: 6px; border-radius: 1px; background: color-mix(in srgb, var(--text) 11%, transparent); overflow: hidden; }
 .pay-run-bar span { display: block; height: 100%; border-radius: 1px; background: linear-gradient(90deg, var(--accent), var(--positive)); }
@@ -8643,8 +8649,7 @@ div.pay-kpi:hover { border-color: var(--border); box-shadow: var(--shadow-card);
 @media (max-width: 900px) {
   :root .pay-run { grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 18px; }
   .pay-run-amount { font-size: 28px; }
-  .pay-run-amount.is-stacked { font-size: 25px; }
-  .pay-run-sum b { font-size: 21px; }
+  .pay-run-val { font-size: 16px; }
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
