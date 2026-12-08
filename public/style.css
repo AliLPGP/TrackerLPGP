@@ -5985,6 +5985,11 @@ tbody tr { transition: background .14s var(--ease); }
 }
 .deal-tick svg { width: 10px; height: 10px; }
 .deal-by { font: 600 11px/1 var(--font-sans); letter-spacing: .05em; color: var(--muted); }
+/* Initials typed in but not linked to anyone on the staff list read fainter.
+   While choosing, the type-to-search box spills left over the cells beside it. */
+.deal-by.is-loose { color: var(--dim); font-weight: 500; }
+#dealsTable td.deal-td-by.is-editing { overflow: visible; position: relative; }
+#dealsTable td.deal-td-by .cbx { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 220px; min-width: 0; max-width: none; z-index: 6; text-align: left; }
 #dealsTable td.deal-td-notes { color: var(--muted); font-size: 12.5px; }
 .deal-notes-cell { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 

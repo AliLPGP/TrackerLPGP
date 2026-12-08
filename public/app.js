@@ -8707,6 +8707,7 @@ async function refileDealsByEvents(n) {
 
 async function loadDeals() {
   checkDealsToRefile();
+  dealStaffLoad();   // ready for the Sold by picker
   try {
     const [dealsRes, invRes] = await Promise.all([
       fetch('/api/deals'),
@@ -8907,7 +8908,7 @@ function renderDealShown(filtered) {
   if (_dealRangeFrom || _dealRangeTo) chips.push(_dealRangeFrom && _dealRangeTo ? (_dealRangeFrom === _dealRangeTo ? mLabel(_dealRangeFrom) : `${mLabel(_dealRangeFrom)} to ${mLabel(_dealRangeTo)}`) : _dealRangeFrom ? `From ${mLabel(_dealRangeFrom)}` : `Up to ${mLabel(_dealRangeTo)}`);
   if (_dealYearFilter !== 'all') chips.push(_dealYearFilter);
   if (_dealQFilter !== 'all') chips.push(`${_dealQFilter} (${Q_WORDS[_dealQFilter]})`);
-  if (by) chips.push(`Rep ${by}`);
+  if (by) chips.push(`Sold by ${[...(document.getElementById('dealByFilter')?.options || [])].find(o => o.value === by)?.textContent || by}`);
   if (evName) chips.push(evName);
   if (search) chips.push(`\u201c${search}\u201d`);
   const count = !chips.length || n === total ? `${n} deal${n === 1 ? '' : 's'}` : `${n} of ${total} deal${total === 1 ? '' : 's'}`;
@@ -8954,7 +8955,7 @@ function dealPassesFilter(d) {
   const search = (document.getElementById('dealSearch')?.value || '').trim().toLowerCase();
   const byFilter = document.getElementById('dealByFilter')?.value || '';
   if (search && ![(d.company||''),(d.title||''),(d.contact_name||''),(d.invoice_number||'')].some(s => s.toLowerCase().includes(search))) return false;
-  if (byFilter && (d.initials||'').toUpperCase() !== byFilter.toUpperCase()) return false;
+  if (byFilter && dealRepKey(d) !== byFilter) return false;
   if (_dealEventFilter) {
     const evtId = String(_dealEventFilter);
     if (!Array.isArray(d.events) || !d.events.some(ev => String(ev.event_id) === evtId)) return false;
@@ -9023,13 +9024,22 @@ function renderDealsTable() {
   }
   empty.classList.add('hidden');
 
-  // Populate "By" dropdown with unique initials from all deals
+  // The rep filter: the people deals are down to, by name, then any initials
+  // typed on deals that are not linked to anyone on the staff list
   const byEl = document.getElementById('dealByFilter');
   if (byEl) {
     const currentBy = byEl.value;
-    const allInitials = [...new Set(dealsData.map(d => (d.initials||'').toUpperCase()).filter(Boolean))].sort();
-    byEl.innerHTML = '<option value="">All reps</option>' +
-      allInitials.map(i => `<option value="${esc(i)}"${i === currentBy ? ' selected' : ''}>${esc(i)}</option>`).join('');
+    const reps = new Map();
+    dealsData.forEach(d => {
+      const k = dealRepKey(d);
+      if (k && !reps.has(k)) reps.set(k, d.sales_employee_id ? (d.sales_name || d.initials || 'Someone') : k.slice(1));
+    });
+    const sorted = [...reps].sort((a, b) => a[1].localeCompare(b[1]));
+    const opts = list => list.map(([k, label]) => `<option value="${esc(k)}"${k === currentBy ? ' selected' : ''}>${esc(label)}</option>`).join('');
+    const people = sorted.filter(([k]) => k[0] === 'p'), loose = sorted.filter(([k]) => k[0] === 'i');
+    byEl.innerHTML = '<option value="">All reps</option>'
+      + (people.length && loose.length ? `<optgroup label="Staff">${opts(people)}</optgroup><optgroup label="Initials only">${opts(loose)}</optgroup>` : opts(people) + opts(loose));
+    if (currentBy && !reps.has(currentBy)) byEl.value = '';
   }
 
   const symMap = { GBP:'£', USD:'$', AED:'AED ', PHP:'₱', EUR:'€' };
@@ -9102,7 +9112,7 @@ function renderDealsTable() {
       ${ec('invoice_number', 'text', d.invoice_number || '', d.invoice_number ? `<span class="deal-inv-num">${esc(d.invoice_number)}</span>` : dash)}
       <td class="deal-td-files" onclick="openDealInvoicePanel(${d.id})" title="${esc(st.title)} · click to view or upload"><span class="deal-files${filesCls}">${filesGlyph}</span></td>
       <td class="deal-cell-toggle deal-td-signed" onclick="dealToggleBool(${d.id},'signature_received',${!!d.signature_received})" title="${d.signature_received ? 'Signed copy received — click to clear' : 'Click when the signed copy arrives'}">${d.signature_received ? `<span class="deal-tick">${TICK_SVG}</span>` : dash}</td>
-      ${ec('initials', 'text', d.initials || '', d.initials ? `<span class="deal-by"${d.sales_name ? ` title="${esc(d.sales_name)}"` : ''}>${esc(d.initials)}</span>` : dash, 'dt-c')}
+      ${ec('sales_employee_id', 'person', d.sales_employee_id || '', dealSoldByShort(d) ? `<span class="deal-by${d.sales_employee_id ? '' : ' is-loose'}">${esc(dealSoldByShort(d))}</span>` : dash, 'dt-c deal-td-by', `title="${esc(dealSoldByTitle(d))}"`)}
       ${ec('notes', 'textarea', d.notes || '', notesDisplay, 'deal-td-notes')}
       <td class="deal-act-cell">
         <button class="deal-act-invoice" onclick="event.stopPropagation();openInvoiceGenModal(${d.id})" title="Generate the invoice document">${DOC_SVG}</button>
@@ -9171,6 +9181,7 @@ function dealCellClick(td) {
   }
   // Already editing
   if (td.querySelector('input,select')) return;
+  if (td.dataset.type === 'person') { dealSoldByCellEdit(td); return; }
   const id = parseInt(td.dataset.id);
   const field = td.dataset.field;
   const type = td.dataset.type;
@@ -11905,20 +11916,99 @@ async function cycleDealStatus(id, newStatus) {
 // "Sold by" links the deal to a staff record; picking someone fills the Rep
 // initials. Sales staff are listed first.
 let _dealStaffCache = null;
-async function dealFillSoldBy(selectedId) {
-  const sel = document.getElementById('dealSoldBy');
-  if (!sel) return;
-  if (!_dealStaffCache) {
-    try { const r = await fetch('/api/employees/all'); _dealStaffCache = r.ok ? await r.json() : []; } catch { _dealStaffCache = []; }
+let _dealStaffLoading = null;
+function dealStaffLoad() {
+  if (_dealStaffCache) return Promise.resolve(_dealStaffCache);
+  if (!_dealStaffLoading) {
+    _dealStaffLoading = fetch('/api/employees/all')
+      .then(r => (r.ok ? r.json() : []))
+      .catch(() => [])
+      .then(list => { _dealStaffLoading = null; return (_dealStaffCache = Array.isArray(list) ? list : []); });
   }
-  const staff = _dealStaffCache.filter(e => e.active || e.id === selectedId).sort((a, b) => a.name.localeCompare(b.name));
+  return _dealStaffLoading;
+}
+// The choices for who sold a deal: no one, the sales team, then everyone else
+function dealSoldByOptions(selectedId) {
+  const sid = Number(selectedId) || null;
+  const staff = (_dealStaffCache || []).filter(e => e.active || e.id === sid).sort((a, b) => a.name.localeCompare(b.name));
   const sales = staff.filter(e => /sales/i.test(e.department || ''));
   const rest = staff.filter(e => !/sales/i.test(e.department || ''));
   const opt = e => `<option value="${e.id}">${esc(e.name)}</option>`;
-  sel.innerHTML = '<option value="">Not set</option>'
+  return '<option value="">Not set</option>'
     + (sales.length ? `<optgroup label="Sales">${sales.map(opt).join('')}</optgroup>` : '')
     + (rest.length ? `<optgroup label="${sales.length ? 'Everyone else' : 'Staff'}">${rest.map(opt).join('')}</optgroup>` : '');
+}
+async function dealFillSoldBy(selectedId) {
+  const sel = document.getElementById('dealSoldBy');
+  if (!sel) return;
+  await dealStaffLoad();
+  sel.innerHTML = dealSoldByOptions(selectedId);
   sel.value = selectedId ? String(selectedId) : '';
+}
+
+// Who a deal is down to, for the rep filter: the person it is linked to, else its initials
+function dealRepKey(d) {
+  if (d.sales_employee_id) return 'p' + d.sales_employee_id;
+  const i = String(d.initials || '').trim().toUpperCase();
+  return i ? 'i' + i : '';
+}
+// What the Sold by cell shows, and says when you point at it
+function dealSoldByShort(d) {
+  return String(d.initials || '').trim().toUpperCase() || (d.sales_name ? empInitials(d.sales_name) : '');
+}
+function dealSoldByTitle(d) {
+  if (d.sales_employee_id) return `Sold by ${d.sales_name || 'someone on the staff list'} · click to change`;
+  if (dealSoldByShort(d)) return `${dealSoldByShort(d)} is typed in but not linked to anyone on the staff list · click to choose who sold it`;
+  return 'Click to choose who sold it';
+}
+
+// The Sold by cell in the table: a list of staff you can type in, sales
+// first. Picking someone saves them and their initials together.
+async function dealSoldByCellEdit(td) {
+  const id = parseInt(td.dataset.id, 10);
+  const deal = dealsData.find(d => d.id === id);
+  if (!deal || td.classList.contains('is-editing')) return;
+  td.classList.add('is-editing');
+  await dealStaffLoad();
+  const originalHTML = td.innerHTML;
+  const sel = document.createElement('select');
+  sel.dataset.search = 'person';
+  sel.setAttribute('aria-label', 'Sold by');
+  sel.innerHTML = dealSoldByOptions(deal.sales_employee_id);
+  td.innerHTML = '';
+  td.appendChild(sel);
+  cbxEnhance(sel);
+  sel.value = deal.sales_employee_id ? String(deal.sales_employee_id) : '';
+  const st = _cbxOf.get(sel);
+  let done = false;
+  const finish = (save) => {
+    if (done) return;
+    done = true;
+    const pick = sel.value;
+    td.classList.remove('is-editing');
+    td.innerHTML = originalHTML;
+    if (save && pick !== String(deal.sales_employee_id || '')) dealSetSoldBy(id, pick ? parseInt(pick, 10) : null);
+  };
+  sel.addEventListener('change', () => finish(true));
+  // The box's own blur handling goes first (a full name typed counts as picking them)
+  st.input.addEventListener('blur', () => setTimeout(() => finish(false), 0));
+  st.input.addEventListener('keydown', e => { if (e.key === 'Escape') finish(false); });
+  st.input.focus();
+  cbxShow(st);
+}
+
+async function dealSetSoldBy(id, empId) {
+  try {
+    const r = await fetch(`/api/deals/${id}/sold-by`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ employee_id: empId }),
+    });
+    const out = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(out.error || 'Could not save who sold it');
+    const d = dealsData.find(x => x.id === id);
+    if (d) Object.assign(d, { sales_employee_id: out.sales_employee_id, sales_name: out.sales_name, initials: out.initials });
+    renderDealsTable();
+    showToast(out.sales_name ? `Sold by ${out.sales_name}` : 'Cleared who sold it', 'success');
+  } catch (e) { showToast(e.message, 'error'); }
 }
 function dealSoldByChanged() {
   const sel = document.getElementById('dealSoldBy');

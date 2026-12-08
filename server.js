@@ -3593,6 +3593,11 @@ async function programmeYearForEvents(eventIds) {
   return distinct.length === 1 ? distinct[0] : null;
 }
 
+// "Alice Brown" -> "AB": the initials the Deals table shows for who sold a deal
+function nameInitials(name) {
+  return String(name || '').split(/\s+/).filter(Boolean).map(w => w[0]).join('').slice(0, 3).toUpperCase();
+}
+
 // Links a deal to the employee who sold it (null clears it). Unknown ids are ignored.
 async function setDealSalesPerson(dealId, empId) {
   const id = parseInt(empId, 10);
@@ -3669,6 +3674,25 @@ app.put('/api/deals/:id', requireAuth, requirePage('deals'), async (req, res) =>
     }
     if ('sales_employee_id' in req.body) await setDealSalesPerson(req.params.id, req.body.sales_employee_id);
     res.json(rows[0]);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// Who sold a deal, chosen in the Deals table: the person and their initials
+// change together. No one (null or '') clears both.
+app.patch('/api/deals/:id/sold-by', requireAuth, requirePage('deals'), async (req, res) => {
+  try {
+    const raw = req.body ? req.body.employee_id : null;
+    let emp = null;
+    if (raw !== null && raw !== undefined && raw !== '') {
+      const empId = parseInt(raw, 10);
+      if (!Number.isInteger(empId)) return res.status(400).json({ error: 'Choose someone from the staff list' });
+      const { rows } = await q('SELECT id, name FROM employees WHERE id=?', [empId]);
+      if (!rows.length) return res.status(400).json({ error: 'That person is not on the staff list' });
+      emp = rows[0];
+    }
+    const { rows } = await q('UPDATE deals SET sales_employee_id=?, initials=? WHERE id=? RETURNING id',
+      [emp ? emp.id : null, emp ? nameInitials(emp.name) : '', req.params.id]);
+    if (!rows.length) return res.status(404).json({ error: 'Not found' });
+    res.json({ sales_employee_id: emp ? emp.id : null, sales_name: emp ? emp.name : null, initials: emp ? nameInitials(emp.name) : '' });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 app.patch('/api/deals/:id/stage', requireAuth, requirePage('deals'), async (req, res) => {
@@ -4078,7 +4102,7 @@ app.post('/api/my-deals', requireAuth, async (req, res) => {
     const v = await myDealInput(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     const { rows: me } = await q('SELECT name FROM employees WHERE id=?', [empId]);
-    const initials = (me[0]?.name || '').split(/\s+/).filter(Boolean).map(w => w[0]).join('').slice(0, 3).toUpperCase();
+    const initials = nameInitials(me[0]?.name);
     const { rows } = await q(
       `INSERT INTO deals (title, company, contact_name, amount, currency, tax_vat, stage, notes, initials, deal_month, fiscal_year,
          sales_employee_id, from_portal, office_seen)
