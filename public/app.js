@@ -4323,13 +4323,19 @@ function payMonthHtml(year, month, attention, isNow) {
   const money = by => Object.keys(by).sort((a, b) => (a === 'GBP' ? -1 : b === 'GBP' ? 1 : a.localeCompare(b))).map(c => payMoney(by[c], c));
   const owed = totals(due, m => m.left), paidBy = totals(everyone.filter(x => x.m.logged > 0), m => m.logged);
   const gbp = Object.keys(owed).reduce((a, c) => a + salFxToGBP(owed[c], c), 0);
-  // Owed in more than pounds: each currency on its own line, one under the other, then
-  // what it all comes to in pounds beneath a rule, like a column of figures and its total
+  // Owed in pounds only: the one figure. In one other currency: that figure, with about
+  // how much it is in pounds. In several: what it all comes to in pounds as the big
+  // figure, then a small table of each currency, the amounts lined up on the right.
   const owedCodes = Object.keys(owed).sort((a, b) => (a === 'GBP' ? -1 : b === 'GBP' ? 1 : a.localeCompare(b)));
-  const stacked = owedCodes.some(c => c !== 'GBP');
-  const owedHtml = !stacked ? money(owed).join('<i> + </i>')
-    : owedCodes.map(c => `<span class="pay-run-line"><span class="pay-run-fig">${payMoney(owed[c], c)}</span>${c !== 'GBP' && owedCodes.length > 1 ? ` <small>about ${poundsWhole(salFxToGBP(owed[c], c))}</small>` : ''}</span>`).join('') +
-      `<span class="pay-run-sum"><span>About</span> <b>${poundsWhole(gbp)}</b> <span>${owedCodes.length > 1 ? 'in all' : 'in pounds'}</span></span>`;
+  const several = owedCodes.length > 1, stacked = several && owedCodes.some(c => c !== 'GBP');
+  const owedHtml = !owedCodes.some(c => c !== 'GBP') ? money(owed).join('')
+    : !several ? `${payMoney(owed[owedCodes[0]], owedCodes[0])}<span class="pay-run-cap">About ${poundsWhole(gbp)} in pounds</span>`
+      : `${poundsWhole(gbp)}<span class="pay-run-cap">All of it in pounds, roughly</span>`;
+  const curTable = stacked && due.length ? `<div class="pay-run-cur" role="table" aria-label="Still to pay, by currency">${owedCodes.map(c => `<div class="pay-run-row" role="row">
+      <span class="pay-run-code" role="cell"><b>${c}</b></span>
+      <span class="pay-run-val" role="cell">${payMoney(owed[c], c)}</span>
+      <span class="pay-run-gbp" role="cell">${c !== 'GBP' ? `≈ ${poundsWhole(salFxToGBP(owed[c], c))}` : ''}</span>
+    </div>`).join('')}</div>` : '';
   const hero = !everyone.length ? 'Nobody to pay' : due.length ? owedHtml : later ? `All paid except ${later} set aside` : 'All paid';
   const sub = !everyone.length ? `Nobody is on the books for ${label}.`
     : [`${paidUp.length} of ${everyone.length} ${everyone.length === 1 ? 'person' : 'people'} paid`, part ? `${part} paid in part` : '', none ? `${none} with nothing owed` : ''].filter(Boolean).join(' · ');
@@ -4357,7 +4363,8 @@ function payMonthHtml(year, month, attention, isNow) {
   const kpis = `<section class="card pay-run" id="payDrop">
       <div class="pay-run-total">
         <span class="pay-run-label">${due.length ? 'Still to pay for' : 'Pay for'} ${esc(label)}</span>
-        <div class="pay-run-amount${due.length || later ? '' : ' is-done'}${due.length && stacked ? ' is-stacked' : ''}">${hero}</div>
+        <div class="pay-run-amount${due.length || later ? '' : ' is-done'}${due.length && owedCodes.some(c => c !== 'GBP') ? ' has-cap' : ''}">${hero}</div>
+        ${curTable}
         <span class="pay-run-meta">${sub}</span>
         ${everyone.length ? `<span class="pay-run-bar" role="img" aria-label="${done}% of people paid"><span style="width:${done}%"></span></span>` : ''}
       </div>
