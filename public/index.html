@@ -1751,12 +1751,11 @@
           <div class="dm-field">
             <label for="dealSoldBy">Sold by</label>
             <select id="dealSoldBy" data-search="person" onchange="dealSoldByChanged()"><option value="">Not set</option></select>
-          </div>
-          <div class="dm-field">
-            <label for="dealInitials">Rep</label>
-            <input type="text" id="dealInitials" class="dm-initials" placeholder="AB" maxlength="4">
+            <div class="dm-hint" id="dealSoldByHint"></div>
           </div>
         </div>
+        <!-- The initials the table shows: set from whoever is picked in Sold by -->
+        <input type="hidden" id="dealInitials">
         <div class="dm-row dm-row--2">
           <div class="dm-field">
             <label for="dealPeriodMonth">Month signed</label>

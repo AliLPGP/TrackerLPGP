@@ -6034,6 +6034,23 @@ tbody tr { transition: background .14s var(--ease); }
 #dealsTable tbody tr:hover .deal-act-invoice, #dealsTable tbody tr:hover .deal-act-del,
 .deal-act-invoice:focus-visible, .deal-act-del:focus-visible { opacity: 1; }
 .deal-act-invoice:hover { color: var(--text); border-color: var(--border); background: var(--surface); }
+/* Generate invoice: a labelled button that shows on the row you point at,
+   over the end of the notes. On touch screens, where nothing is pointed at,
+   it stays a small icon that is always there. */
+#dealsTable td.deal-act-cell { position: relative; }
+#dealsTable .deal-act-invoice {
+  position: absolute; right: 40px; top: 50%; transform: translateY(-50%); z-index: 2;
+  width: auto; height: 28px; padding: 0 11px 0 9px; margin: 0; gap: 6px;
+  background: var(--accent); border-color: var(--accent); color: #fff;
+  font: 600 12px/1 var(--font-sans); white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,.18);
+}
+#dealsTable .deal-act-invoice svg { width: 13px; height: 13px; flex: none; }
+#dealsTable .deal-act-invoice:hover { background: var(--accent); border-color: var(--accent); color: #fff; filter: brightness(.92); }
+@media (hover: none) {
+  #dealsTable .deal-act-invoice { position: static; transform: none; opacity: 1; width: 26px; height: 26px; padding: 0; box-shadow: none; }
+  #dealsTable .deal-act-invoice span { display: none; }
+  #dealsTable .deal-act-del { opacity: 1; }
+}
 .deal-act-del:hover { color: var(--negative); border-color: var(--negative-soft); background: var(--negative-soft); }
 
 .deal-totals-row td {
@@ -6987,8 +7004,8 @@ body.login-body { background: var(--bg); position: relative; min-height: 100vh; 
    My Deals (staff portal) and portal deals in the Deal Tracker
    ═══════════════════════════════════════════════════════════════════════════ */
 .md-loading { padding: 48px 0; text-align: center; font: 400 14px/1.5 var(--font-sans); color: var(--muted); }
-:root .dm-row--company { grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr) 72px; }
-@media (max-width: 560px) { :root .dm-row--company { grid-template-columns: 1fr 1fr; } :root .dm-row--company > :first-child { grid-column: 1 / -1; } }
+:root .dm-row--company { grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr); }
+@media (max-width: 560px) { :root .dm-row--company { grid-template-columns: 1fr; } }
 .deal-new {
   display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 3px; vertical-align: 1px;
   background: var(--accent); color: #fff; font: 600 10.5px/1.5 var(--font-sans); letter-spacing: .02em;

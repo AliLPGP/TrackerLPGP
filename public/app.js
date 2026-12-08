@@ -9115,7 +9115,7 @@ function renderDealsTable() {
       ${ec('sales_employee_id', 'person', d.sales_employee_id || '', dealSoldByShort(d) ? `<span class="deal-by${d.sales_employee_id ? '' : ' is-loose'}">${esc(dealSoldByShort(d))}</span>` : dash, 'dt-c deal-td-by', `title="${esc(dealSoldByTitle(d))}"`)}
       ${ec('notes', 'textarea', d.notes || '', notesDisplay, 'deal-td-notes')}
       <td class="deal-act-cell">
-        <button class="deal-act-invoice" onclick="event.stopPropagation();openInvoiceGenModal(${d.id})" title="Generate the invoice document">${DOC_SVG}</button>
+        <button class="deal-act-invoice" onclick="event.stopPropagation();openInvoiceGenModal(${d.id})" title="Make the invoice for this deal">${DOC_SVG}<span>Generate invoice</span></button>
         <button class="deal-act-del" onclick="event.stopPropagation();deleteDeal(${d.id})" title="Delete deal">${TRASH_SVG}</button>
       </td>
     </tr>`;
@@ -12025,6 +12025,7 @@ async function dealFillSoldBy(selectedId) {
   await dealStaffLoad();
   sel.innerHTML = dealSoldByOptions(selectedId);
   sel.value = selectedId ? String(selectedId) : '';
+  dealSoldByHint();
 }
 
 // Who a deal is down to, for the rep filter: the person it is linked to, else its initials
@@ -12091,10 +12092,30 @@ async function dealSetSoldBy(id, empId) {
     showToast(out.sales_name ? `Sold by ${out.sales_name}` : 'Cleared who sold it', 'success');
   } catch (e) { showToast(e.message, 'error'); }
 }
+// Picking someone sets the initials the table shows; "Not set" clears them
+const dealNameInitials = name => String(name || '').split(/\s+/).filter(Boolean).map(w => w[0]).join('').slice(0, 3).toUpperCase();
 function dealSoldByChanged() {
   const sel = document.getElementById('dealSoldBy');
   const e = (_dealStaffCache || []).find(x => String(x.id) === sel.value);
-  if (e) document.getElementById('dealInitials').value = e.name.split(/\s+/).filter(Boolean).map(w => w[0]).join('').slice(0, 3).toUpperCase();
+  document.getElementById('dealInitials').value = e ? dealNameInitials(e.name) : '';
+  dealSoldByHint();
+}
+// A deal with only initials typed in (from the spreadsheet, say) keeps them
+// until someone is picked; the hint says so, and names the likely person
+function dealSoldByHint() {
+  const hint = document.getElementById('dealSoldByHint');
+  if (!hint) return;
+  const ini = document.getElementById('dealInitials').value.trim().toUpperCase();
+  if (document.getElementById('dealSoldBy').value || !ini) { hint.innerHTML = ''; return; }
+  const active = (_dealStaffCache || []).filter(e => e.active && dealNameInitials(e.name) === ini);
+  const sales = active.filter(e => /sales/i.test(e.department || ''));
+  const guess = active.length === 1 ? active[0] : sales.length === 1 ? sales[0] : null;
+  hint.innerHTML = `Marked ${esc(ini)}, not linked to anyone yet.`
+    + (guess ? ` <button type="button" class="dm-link" onclick="dealSoldByUse(${guess.id})">It was ${esc(guess.name)}</button>` : '');
+}
+function dealSoldByUse(id) {
+  document.getElementById('dealSoldBy').value = String(id);
+  dealSoldByChanged();
 }
 
 async function openDealModal(id, defaultStage) {
