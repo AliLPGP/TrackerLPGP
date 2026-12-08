@@ -4589,8 +4589,8 @@ function invoiceDueText(v) {
 }
 
 // The boxes on the agreement's Sponsorship & benefits page, one per package:
-// a black bar with the event (one line per event when several share the
-// package) and the package name underneath, then the benefits. There is no
+// a thin black bar with the event (one line per event when several share the
+// package), then the package name in bold and the benefits. There is no
 // separate list of events, so an event no package covers gets a box of its own.
 // Older callers send no events per package: the events are read from the title
 // ("Lead Sponsor (A, B):"), and a lone "Lead Sponsor:" covers them all.
@@ -4606,7 +4606,8 @@ function invoiceBoxes(packages, events) {
   else boxes.push(...missing.map(ev => ({ name: '', events: [ev], items: [] })));
   return boxes.map(b => {
     const event = b.events.join('\n');
-    return { event: event || b.name || 'Package', name: event ? b.name : '', pkg: b.name, items: b.items, has_items: b.items.length > 0 };
+    const name = event ? b.name : '';
+    return { event: event || b.name || 'Package', name, pkg: b.name, items: b.items, has_body: !!name || b.items.length > 0 };
   });
 }
 

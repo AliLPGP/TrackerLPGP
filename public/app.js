@@ -15012,9 +15012,9 @@ function previewInvoice() {
       <div class="ig-doc-meta">${p.company_name ? `Prepared for ${esc(p.company_name)} · ` : ''}Invoice ${esc(p.invoice_number || '—')} · ${esc(p.date || '—')}</div>
       ${boxes.length
         ? `<div class="ig-pkg-h">${boxes.length > 1 ? 'Your packages' : 'Your package'}</div>` +
-          boxes.map(b => `<div class="ig-pkg"><div class="ig-pkg-title">${b.events.map(e => `<b>${esc(e)}</b>`).join('')}` +
-              `${b.name ? `<span>${esc(b.name)}</span>` : ''}</div>` +
-            (b.items.length ? `<ul class="ig-bul">${b.items.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '') + '</div>').join('')
+          boxes.map(b => `<div class="ig-pkg"><div class="ig-pkg-title">${b.events.map(e => `<b>${esc(e)}</b>`).join('')}</div>` +
+            (b.name || b.items.length ? `<div class="ig-pkg-body">${b.name ? `<div class="ig-pkg-name">${esc(b.name)}</div>` : ''}` +
+              (b.items.length ? `<ul class="ig-bul">${b.items.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '') + '</div>' : '') + '</div>').join('')
         : '<div class="ig-pkg-h ig-muted">No events or package picked</div>'}
       <div class="ig-total-cost"><span>TOTAL COST</span><strong>£${amt}${hasVat ? ' plus VAT' : ''}</strong></div>
       ${p.additional_notes
