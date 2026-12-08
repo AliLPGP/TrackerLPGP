@@ -9100,7 +9100,6 @@ function renderDealsTable() {
   const CLIP_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>';
   const TICK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
   const DOC_SVG  = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>';
-  const PLUS_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>';
   const TRASH_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>';
 
   tbody.innerHTML = filtered.map(d => {
@@ -9169,7 +9168,6 @@ function renderDealsTable() {
       ${ec('notes', 'textarea', d.notes || '', notesDisplay, 'deal-td-notes')}
       <td class="deal-act-cell">
         <span class="deal-act-float">
-          <button class="deal-act-add" onclick="event.stopPropagation();dealDraftOpen(${d.id})" title="Add a deal on a new row under this one, typed straight into the table">${PLUS_SVG}<span>Add deal</span></button>
           <button class="deal-act-invoice" onclick="event.stopPropagation();openInvoiceGenModal(${d.id})" title="Make the invoice for this deal">${DOC_SVG}<span>Generate invoice</span></button>
         </span>
         <button class="deal-act-del" onclick="event.stopPropagation();deleteDeal(${d.id})" title="Delete deal">${TRASH_SVG}</button>
@@ -9187,8 +9185,8 @@ function renderDealsTable() {
 }
 
 // ── A new deal typed straight into the table ────────────────────────────────
-// "Add deal" on a row opens a blank row under it with a box in every column,
-// like a spreadsheet. Enter (or the tick) saves it as a new deal; Escape drops
+// "Add deal" above the table opens a blank row at the top with a box in every
+// column, like a spreadsheet. Enter (or the tick) saves it as a new deal; Escape drops
 // it. The "+ Add deal" button at the top still opens the full deal window.
 let _dealDraft = null;   // { row, after, startYear, nearYear, focus, saving }
 const DEAL_DRAFT_CURRENCIES = [['GBP', '£'], ['USD', '$'], ['EUR', '€'], ['AED', 'AED'], ['PHP', '₱']];
@@ -9210,17 +9208,20 @@ function dealDraftAttach(tbody) {
   if (f && _dealDraft.row.contains(f)) f.focus({ preventScroll: true });
 }
 
-async function dealDraftOpen(afterId) {
-  const anchor = document.getElementById(`deal-row-${afterId}`);
-  if (!anchor) return;
-  // One new row at a time: an open one moves here, keeping what is typed in it
+// afterId: the deal to open it under; none means the top of the table
+async function dealDraftOpen(afterId = null) {
+  const tbody = document.getElementById('dealsTableBody');
+  const anchor = afterId ? document.getElementById(`deal-row-${afterId}`) : null;
+  const place = row => { if (anchor) anchor.after(row); else tbody.prepend(row); };
+  // One new row at a time: pressing again takes you back to the one already open
   if (_dealDraft) {
     _dealDraft.after = afterId;
-    anchor.after(_dealDraft.row);
+    place(_dealDraft.row);
     _dealDraft.row.querySelector('[data-k="company"]').focus();
+    _dealDraft.row.scrollIntoView({ block: 'nearest' });
     return;
   }
-  const near = dealsData.find(d => d.id === afterId) || {};
+  const near = (afterId && dealsData.find(d => d.id === afterId)) || {};
   const now = new Date();
   const parsed = parseDealMonth(near.deal_month);
   const month = parsed ? parsed.month : now.getMonth() + 1;
@@ -9252,7 +9253,7 @@ async function dealDraftOpen(afterId) {
   const k = key => tr.querySelector(`[data-k="${key}"]`);
   fillPeriodSelects(k('month'), k('year'), month, year);
   _dealDraft = { row: tr, after: afterId, startYear: year, nearYear: parseInt(near.fiscal_year, 10) || null, focus: null, saving: false };
-  anchor.after(tr);
+  place(tr);
 
   // Dates: the field shows the date, a click anywhere on it opens the calendar
   tr.querySelectorAll('input[type="date"]').forEach(inp => inp.addEventListener('click', () => { try { inp.showPicker(); } catch {} }));
