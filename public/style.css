@@ -8858,12 +8858,14 @@ div.pay-kpi:hover { border-color: var(--border); box-shadow: var(--shadow-card);
 :root .cbx > .cbx-input:focus::placeholder { color: var(--dim); }
 :root .cbx > .cbx-input:disabled { opacity: .55; cursor: not-allowed; }
 :root .cbx.cbx--clearable > .cbx-input { padding-right: 52px; }
+/* The arrow opens the list, and folds it away again when it is open */
 .cbx-caret {
-  position: absolute; right: 11px; top: 50%; width: 10px; height: 6px; margin-top: -3px; pointer-events: none;
+  position: absolute; right: 3px; top: 1px; bottom: 1px; width: 26px; cursor: pointer;
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%237a8294' stroke-width='1.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat center;
   transition: transform .15s;
 }
 .cbx.is-open .cbx-caret { transform: rotate(180deg); }
+.cbx-input:disabled ~ .cbx-caret { cursor: not-allowed; }
 .cbx-clear {
   position: absolute; right: 27px; top: 50%; width: 20px; height: 20px; margin-top: -10px; padding: 0;
   display: none; align-items: center; justify-content: center; border: 0; border-radius: 4px;

@@ -15952,7 +15952,21 @@ function cbxEnhance(sel) {
   sel.addEventListener('focus', () => input.focus());
 
   input.addEventListener('focus', () => { cbxSync(st); input.select(); });
-  input.addEventListener('click', () => { if (_cbxOpen !== st) { cbxShow(st); if (!st.typing) input.select(); } });
+  // A click opens the list; a click on the box or its arrow while the list is open
+  // (and nothing has been typed) folds it away again, like an ordinary dropdown
+  input.addEventListener('click', () => {
+    if (_cbxOpen !== st) { cbxShow(st); if (!st.typing) input.select(); }
+    else if (!st.typing) cbxHide(st);
+  });
+  const caret = wrap.querySelector('.cbx-caret');
+  caret.addEventListener('mousedown', e => e.preventDefault());
+  caret.addEventListener('click', () => {
+    if (sel.disabled) return;
+    if (_cbxOpen === st) { cbxHide(st); if (document.activeElement !== input) input.focus(); return; }
+    if (document.activeElement !== input) input.focus();
+    cbxShow(st);
+    if (!st.typing) input.select();
+  });
   input.addEventListener('input', () => {
     st.typing = true;
     if (_cbxOpen !== st) cbxShow(st); else { cbxDraw(st); cbxPlace(st); }
