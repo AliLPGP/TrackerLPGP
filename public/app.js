@@ -14831,7 +14831,9 @@ async function openInvoiceGenModal(dealId) {
   document.getElementById('igPaid').checked = paidIn;
   document.getElementById('igPaidDate').value = deal.paid_date ? String(deal.paid_date).slice(0, 10) : (paidIn ? today() : '');
   document.getElementById('igPaidMethod').value = /stripe/i.test(deal.bank || '') ? 'Stripe' : deal.bank ? 'bank transfer' : 'Stripe';
-  igPaidChanged();
+  // What to make: the invoice and agreement, or for a paid copy the invoice on its own
+  document.querySelector(`input[name="igKind"][value="${paidIn ? 'invoice' : 'both'}"]`).checked = true;
+  igKindChanged();
   igApplySplit();
   igRecalcTotals(false);
   document.getElementById('invoiceGenModal').classList.add('open');
@@ -14879,7 +14881,8 @@ function igCollectPayload() {
     client_name:    document.getElementById('igCompany').value.trim(),
     packages,
     additional_notes: document.getElementById('igAdditionalNotes').value.trim(),
-    paid:           document.getElementById('igPaid').checked,
+    doc_kind:       igKind(),
+    paid:           document.getElementById('igPaid').checked && igKind() !== 'agreement',
     paid_date:      igUkDate(document.getElementById('igPaidDate').value),
     paid_method:    document.getElementById('igPaidMethod').value,
     payment_due:    document.getElementById('igPaymentDue').value,
@@ -14896,7 +14899,8 @@ function igDueHint() {
   const el = document.getElementById('igDueHint');
   if (!el) return;
   const due = document.getElementById('igPaymentDue').value;
-  el.textContent = document.getElementById('igPaid').checked ? 'Not shown on a paid copy'
+  el.textContent = igKind() === 'agreement' ? 'Only shown on the invoice'
+    : document.getElementById('igPaid').checked ? 'Not shown on a paid copy'
     : due ? `The invoice will say: due by ${igLongDate(due)}`
     : 'Empty: the invoice says due within 7 days';
 }
@@ -14914,7 +14918,14 @@ function previewInvoice() {
   // Each page has the template's header (logo, company) and footer (address, page number)
   const head = `<div class="ig-head"><img src="/logo-mark.png" alt="LPGP">
     <div class="ig-head-co"><b>LPGP CONNECT LIMITED</b>lpgpconnect.com</div></div>`;
-  const foot = n => `<div class="ig-foot"><span>LPGPCONNECT.COM LTD · 1 Oakcroft Road, Trident Court, Studio 111, KT9 1BD · accounts@lpgpconnect.com</span><span>Page ${n} of 3</span></div>`;
+  const kind = p.doc_kind, withInv = kind !== 'agreement', withAgr = kind !== 'invoice';
+  const pageCount = (withInv ? 1 : 0) + (withAgr ? 2 : 0), first = withInv ? 1 : 0;
+  const foot = n => `<div class="ig-foot"><span>LPGPCONNECT.COM LTD · 1 Oakcroft Road, Trident Court, Studio 111, KT9 1BD · accounts@lpgpconnect.com</span><span>Page ${n} of ${pageCount}</span></div>`;
+  const events = String(p.event_name || '').split('\n').map(s => s.trim()).filter(Boolean);
+  // Under "Sponsorship & benefits": a pointer to page 2, or with no agreement
+  // attached, the events and packages themselves (as the server writes it)
+  const itemsNote = withAgr ? ['Please refer to your sponsorship & benefits on page 2']
+    : [events.join(' · '), p.packages.map(g => g.title.replace(/:\s*$/, '')).filter(Boolean).join(' · ')].filter(Boolean);
 
   const page1 = `<div class="ig-page">
     ${head}
@@ -14943,7 +14954,7 @@ function previewInvoice() {
         <thead><tr><th>DESCRIPTION</th><th>UNIT PRICE</th><th>TOTAL</th></tr></thead>
         <tbody>
           <tr class="ig-line">
-            <td><b>Sponsorship &amp; benefits</b><small>Please refer to your sponsorship &amp; benefits on page 2</small></td>
+            <td><b>Sponsorship &amp; benefits</b>${itemsNote.length ? `<small>${itemsNote.map(esc).join('<br>')}</small>` : ''}</td>
             <td>£${amt}</td><td>£${amt}</td>
           </tr>
           <tr class="ig-sum"><td class="ig-gap"></td><td class="ig-sum-lbl">SUBTOTAL</td><td>£${amt}</td></tr>
@@ -14977,7 +14988,6 @@ function previewInvoice() {
     ${foot(1)}
   </div>`;
 
-  const events = String(p.event_name || '').split('\n').map(s => s.trim()).filter(Boolean);
   const page2 = `<div class="ig-page">
     ${head}
     <div class="ig-body">
@@ -14995,7 +15005,7 @@ function previewInvoice() {
         ? `<div class="ig-notes"><div class="ig-lbl">Additional comments</div><div class="ig-comments">${esc(p.additional_notes)}</div></div>`
         : ''}
     </div>
-    ${foot(2)}
+    ${foot(first + 1)}
   </div>`;
 
   // The full Terms & Conditions, word for word as in invoice_template.docx
@@ -15018,13 +15028,13 @@ function previewInvoice() {
         <div class="ig-sig-lines"><div>Name</div><div>Signature</div><div>Date</div></div>
       </div>
     </div>
-    ${foot(3)}
+    ${foot(first + 2)}
   </div>`;
 
   document.getElementById('igPreviewSheet').innerHTML =
-    `<div class="ig-pageno">Page 1 — Invoice</div>${page1}` +
-    `<div class="ig-pageno">Page 2 — Sponsorship &amp; Benefits</div>${page2}` +
-    `<div class="ig-pageno">Page 3 — Terms &amp; Signature</div>${page3}`;
+    (withInv ? `<div class="ig-pageno">Page 1 — Invoice</div>${page1}` : '') +
+    (withAgr ? `<div class="ig-pageno">Page ${first + 1} — Sponsorship &amp; Benefits</div>${page2}` +
+               `<div class="ig-pageno">Page ${first + 2} — Terms &amp; Signature</div>${page3}` : '');
   openModal('invoicePreviewModal');
 }
 
@@ -15033,11 +15043,21 @@ function igPaidChanged() {
   document.getElementById('igPaidFields').classList.toggle('hidden', !on);
   document.getElementById('igPaidBox').classList.toggle('is-on', on);
   if (on && !document.getElementById('igPaidDate').value) document.getElementById('igPaidDate').value = today();
-  const btn = document.getElementById('igGenerateBtn');
-  if (btn && !btn.disabled) btn.textContent = on ? 'Paid copy only' : 'Generate only';
-  const pbtn = document.getElementById('igPreviewGenBtn');
-  if (pbtn) pbtn.textContent = on ? 'Paid copy only' : 'Generate only';
   igDueHint();
+}
+
+// What to make: 'both' (invoice and agreement), 'invoice' or 'agreement'
+function igKind() {
+  return document.querySelector('input[name="igKind"]:checked')?.value || 'both';
+}
+// A paid copy is the invoice marked PAID, so it is not offered for the agreement alone
+function igKindChanged() {
+  document.getElementById('igPaidBox').classList.toggle('hidden', igKind() === 'agreement');
+  igPaidChanged();
+}
+// The file name says which part it is: …680.docx, …680-INVOICE-PAID.docx, …680-AGREEMENT.docx
+function igFileName(p) {
+  return `LPGPCONNECTCOMLTD${p.invoice_number || 'DRAFT'}${{ invoice: '-INVOICE', agreement: '-AGREEMENT' }[p.doc_kind] || ''}${p.paid ? '-PAID' : ''}.docx`;
 }
 
 // "2026-10-12" → "12/10/2026", the date style the invoice uses.
@@ -15082,40 +15102,49 @@ async function igSaveToDeal(p) {
   return true;
 }
 
-async function generateInvoice(save) {
-  const btns = ['igGenerateBtn', 'igSaveGenBtn'].map(x => document.getElementById(x));
-  const btn = btns[save ? 1 : 0];
+// Save: what the invoice says goes on the deal, nothing is downloaded.
+// Save & generate: the same, then what was picked under What to make downloads.
+async function generateInvoice(download) {
+  const btns = ['igSaveBtn', 'igSaveGenBtn'].map(x => document.getElementById(x));
+  const btn = btns[download ? 1 : 0];
   const label = btn.textContent;
   btns.forEach(b => { b.disabled = true; });
-  btn.textContent = save ? 'Saving…' : 'Generating…';
+  btn.textContent = 'Saving…';
 
   const payload = igCollectPayload();
 
   try {
-    if (save && !(await igSaveToDeal(payload))) return;
-    if (save) btn.textContent = 'Generating…';
+    if (!(await igSaveToDeal(payload))) return;
+    if (!download) {
+      showToast('Saved to the deal', 'success');
+      closeInvoiceGenModal();
+      loadDeals();
+      return;
+    }
+    btn.textContent = 'Generating…';
     const res = await fetch('/api/generate-invoice', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
-    if (!res.ok) { showToast(save ? 'Saved to the deal, but the invoice could not be made' : 'Generation failed', 'error'); if (save) loadDeals(); return; }
+    if (!res.ok) { showToast('Saved to the deal, but the document could not be made', 'error'); loadDeals(); return; }
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `LPGPCONNECTCOMLTD${payload.invoice_number || 'DRAFT'}${payload.paid ? '-PAID' : ''}.docx`;
+    a.download = igFileName(payload);
     a.click();
     URL.revokeObjectURL(url);
-    const made = payload.paid ? 'Paid copy downloaded' : 'Invoice downloaded';
-    showToast(save ? `Saved to the deal. ${made}` : made, 'success');
+    const made = payload.doc_kind === 'agreement' ? 'Agreement downloaded'
+      : payload.doc_kind === 'invoice' ? (payload.paid ? 'Paid invoice downloaded' : 'Invoice downloaded')
+      : (payload.paid ? 'Paid copy downloaded' : 'Invoice and agreement downloaded');
+    showToast(`Saved to the deal. ${made}`, 'success');
     closeInvoiceGenModal();
-    if (save) loadDeals();
-  } catch { showToast('Generation failed', 'error'); }
+    loadDeals();
+  } catch { showToast(download ? 'Generation failed' : 'Could not save to the deal', 'error'); }
   finally {
     btns.forEach(b => { b.disabled = false; });
     btn.textContent = label;
-    igPaidChanged();
   }
 }
 

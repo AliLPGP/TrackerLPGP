@@ -2106,6 +2106,14 @@
       <label>Additional notes <span style="font-weight:400;color:var(--muted)">(optional)</span></label>
       <textarea id="igAdditionalNotes" rows="3" style="width:100%;resize:vertical;font-family:var(--font-mono);font-size:0.82rem" placeholder="e.g. Complimentary VIP dinner included"></textarea>
     </div>
+    <div class="ig-kind-wrap">
+      <span class="ig-kind-lbl" id="igKindLbl">What to make</span>
+      <div class="ig-kind" role="radiogroup" aria-labelledby="igKindLbl">
+        <label><input type="radio" name="igKind" value="both" checked onchange="igKindChanged()"><span>Invoice + agreement<small>3 pages</small></span></label>
+        <label><input type="radio" name="igKind" value="invoice" onchange="igKindChanged()"><span>Invoice only<small>1 page</small></span></label>
+        <label><input type="radio" name="igKind" value="agreement" onchange="igKindChanged()"><span>Agreement only<small>2 pages</small></span></label>
+      </div>
+    </div>
     <div class="ig-paid" id="igPaidBox">
       <label class="ig-paid-toggle">
         <input type="checkbox" id="igPaid" onchange="igPaidChanged()">
@@ -2130,8 +2138,8 @@
     <div style="display:flex;gap:10px;justify-content:flex-end">
       <button class="btn btn-ghost" onclick="closeInvoiceGenModal()">Cancel</button>
       <button class="btn btn-ghost" onclick="previewInvoice()" style="border-color:var(--accent);color:var(--accent)">Preview</button>
-      <button class="btn btn-ghost" id="igGenerateBtn" onclick="generateInvoice(false)" title="Download the invoice without changing the deal">Generate only</button>
-      <button class="btn btn-primary" id="igSaveGenBtn" onclick="generateInvoice(true)" title="Save the invoice number, date, amounts, due date, events and package on the deal, then download the invoice">Save &amp; generate</button>
+      <button class="btn btn-ghost" id="igSaveBtn" onclick="generateInvoice(false)" title="Save the invoice number, date, amounts, due date, events and package on the deal, without downloading anything">Save</button>
+      <button class="btn btn-primary" id="igSaveGenBtn" onclick="generateInvoice(true)" title="Save them on the deal, then download what you picked under What to make">Save &amp; generate</button>
     </div>
   </div>
 </div>
@@ -2150,7 +2158,7 @@
       <span class="ig-preview-note">Preview mirrors the Word template — check every detail before generating</span>
       <div style="display:flex;gap:10px;flex-shrink:0;flex-wrap:wrap">
         <button class="btn btn-ghost" onclick="closeModal('invoicePreviewModal')">Back to edit</button>
-        <button class="btn btn-ghost" id="igPreviewGenBtn" onclick="closeModal('invoicePreviewModal');generateInvoice(false)">Generate only</button>
+        <button class="btn btn-ghost" id="igPreviewSaveBtn" onclick="closeModal('invoicePreviewModal');generateInvoice(false)">Save</button>
         <button class="btn btn-primary" onclick="closeModal('invoicePreviewModal');generateInvoice(true)">Save &amp; generate</button>
       </div>
     </div>
