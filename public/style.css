@@ -1271,7 +1271,7 @@ tbody tr:last-child td { border-bottom: none; }
 .ig-pageno { font: 700 10px/1 var(--font-mono); letter-spacing: .1em; color: var(--muted); margin: 18px 2px 8px; text-transform: uppercase; }
 .ig-pageno:first-child { margin-top: 0; }
 .ig-page {
-  --ig-ink: #1a1a1a; --ig-black: #0a0a0a; --ig-muted: #6b6b6b; --ig-rule: #d4d4d4; --ig-blue: #1f3feb; --ig-tint: #f1f3fe;
+  --ig-ink: #1a1a1a; --ig-black: #0a0a0a; --ig-muted: #6b6b6b; --ig-rule: #d4d4d4; --ig-blue: #1f3feb; --ig-tint: #f1f3fe; --ig-red: #dc2626;
   display: flex; flex-direction: column; min-height: 877px; padding: 0 53px;
   background: #fff; color: var(--ig-ink); border-radius: 0; box-shadow: 0 6px 28px rgba(0,0,0,.22);
   font: 400 9.4px/1.4 Arial, 'Helvetica Neue', Helvetica, sans-serif; text-align: left;
@@ -1290,7 +1290,7 @@ tbody tr:last-child td { border-bottom: none; }
 
 .ig-top { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; margin-bottom: 30px; }
 .ig-inv-title { display: flex; align-items: center; gap: 14px; font: 700 31px/1 Arial, 'Helvetica Neue', Helvetica, sans-serif; color: var(--ig-black); letter-spacing: .01em; }
-.ig-paid-stamp { padding: 3px 7px 2px; border: 2px solid var(--ig-blue); color: var(--ig-blue); font-size: 13.5px; letter-spacing: .12em; }
+.ig-paid-stamp { padding: 3px 7px 2px; border: 2px solid var(--ig-red); color: var(--ig-red); font-size: 15.5px; letter-spacing: .12em; }
 .ig-page .ig-facts { width: 222px; min-width: 0; border-collapse: collapse; border-top: 1.5px solid var(--ig-black); }
 .ig-page .ig-facts td { padding: 4px 0; border: 0; border-bottom: 1px solid var(--ig-rule); background: none; color: var(--ig-muted); font-size: 8.8px; }
 .ig-page .ig-facts td + td { color: var(--ig-black); font-weight: 700; text-align: right; }
@@ -7162,7 +7162,7 @@ body.login-body { background: var(--bg); position: relative; min-height: 100vh; 
 .ig-paid-toggle input { margin-top: 3px; width: 16px; height: 16px; accent-color: #dc2626; }
 .ig-paid-toggle strong { display: block; font: 600 13.5px/1.3 var(--font-sans); color: var(--text); }
 .ig-paid-toggle small { display: block; margin-top: 2px; font: 400 12.5px/1.4 var(--font-sans); color: var(--muted); }
-.ig-paid-word { color: var(--accent); font-weight: 700; }
+.ig-paid-word { color: #dc2626; font-weight: 700; }
 .ig-paid-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
 .ig-paid-fields .form-group { margin: 0; }
 @media (max-width: 520px) { .ig-paid-fields { grid-template-columns: 1fr; } }
