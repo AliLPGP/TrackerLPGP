@@ -4615,9 +4615,18 @@ app.post('/api/generate-invoice', requireAuth, requirePage('deals'), async (req,
       : (package_name || benefitsArr.length ? [{ title: clean(package_name), items: benefitsArr.map(clean).filter(Boolean) }] : []);
     const notesText = String(additional_notes || '').trim();
     const has_vat = parseFloat(String(vat_amount).replace(/[^0-9.]/g, '')) > 0;
+    // What to make: the invoice and the agreement (the usual), the invoice on
+    // its own (e.g. a paid copy to send) or the agreement on its own.
+    const kind = ['invoice', 'agreement'].includes(req.body.doc_kind) ? req.body.doc_kind : 'both';
+    const show_invoice = kind !== 'agreement', show_agreement = kind !== 'invoice';
+    const events = String(event_name || '').split('\n').map(clean).filter(Boolean);
+    // Under "Sponsorship & benefits" on the invoice: a pointer to page 2, or
+    // with no agreement attached, the events and packages themselves.
+    const items_note = show_agreement ? 'Please refer to your sponsorship & benefits on page 2'
+      : [events.join(' · '), packages.map(p => p.title.replace(/:\s*$/, '')).filter(Boolean).join(' · ')].filter(Boolean).join('\n');
     // Paid copy: the same invoice marked PAID, for clients who need a receipt
-    // (Stripe bookings get none from us otherwise).
-    const paid = req.body.paid === true;
+    // (Stripe bookings get none from us otherwise). Only the invoice says so.
+    const paid = req.body.paid === true && show_invoice;
     const paidDate = clean(req.body.paid_date), paidMethod = clean(req.body.paid_method);
     const due = paid ? '' : invoiceDueText(req.body.payment_due);
     const terms_main = paid
@@ -4626,7 +4635,8 @@ app.post('/api/generate-invoice', requireAuth, requirePage('deals'), async (req,
     const terms_extra = paid ? ['This invoice is your receipt.']
       : due ? [] : ['Immediate payment is due if booking has been made 30 days prior to the start of the conference date.'];
     doc.render({ contact_name, company_name, address, email, invoice_number, date,
-      events: String(event_name || '').split('\n').map(clean).filter(Boolean),
+      events, show_invoice, show_agreement, items_note,
+      page_count: (show_invoice ? 1 : 0) + (show_agreement ? 2 : 0),
       amount_ex_vat, vat_amount, total_due, client_name,
       packages, additional_notes: notesText,
       // The template wraps the "Additional comments" label and its text in a
@@ -4638,7 +4648,7 @@ app.post('/api/generate-invoice', requireAuth, requirePage('deals'), async (req,
       due_value: paid ? (paidDate || 'In full') : (due || 'Within 7 days'),
       terms_main, terms_extra });
     const buf = doc.getZip().generate({ type: 'nodebuffer', compression: 'DEFLATE' });
-    const filename = `LPGPCONNECTCOMLTD${invoice_number || 'DRAFT'}${paid ? '-PAID' : ''}.docx`;
+    const filename = `LPGPCONNECTCOMLTD${invoice_number || 'DRAFT'}${{ invoice: '-INVOICE', agreement: '-AGREEMENT' }[kind] || ''}${paid ? '-PAID' : ''}.docx`;
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.send(buf);
