@@ -48,6 +48,8 @@ for (const name of ['Spotlight Presentation', 'Event Partner']) assert.ok(!ops(n
 for (const name of ['Headline Sponsor', 'Lead Sponsor']) assert.ok(ops(name).includes('10-minute standalone showcase presentation'), name + ': 10-minute presentation');
 assert.ok(!ops('Co-sponsor').some((b) => /minute/.test(b)), 'Co-sponsor: no presentation');
 assert.ok(ops('Spotlight Presentation').includes('15-minute case study presentation'));
+// Reception passes as in the table: 4, 3, 2, then 1 each
+for (const [name, n] of [['Headline Sponsor', 4], ['Lead Sponsor', 3], ['Co-sponsor', 2]]) assert.ok(ops(name).includes(`${n} passes to the LPGP drinks and canapés reception`), name + ': reception passes');
 
 // Every 2027 programme event either has a brochure or is a series without one
 const noBrochure = new Set(['data-tech', 'sports-investing']);

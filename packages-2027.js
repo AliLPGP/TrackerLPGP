@@ -344,7 +344,7 @@ const OPERATING_PARTNERS = [
       '3 LinkedIn advert posts prior to the conference',
       'Dedicated on-site account manager',
       'One-page A4 advert in the conference brochure',
-      '3 passes to the LPGP drinks and canapés reception',
+      '2 passes to the LPGP drinks and canapés reception',
       'Additional delegate passes at a 50% discount for your firm',
       BRANDING, EMAILS, MEDIA, ROOMS,
     ] },
