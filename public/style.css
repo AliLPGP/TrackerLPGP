@@ -6047,36 +6047,34 @@ tbody tr { transition: background .14s var(--ease); }
 
 /* Row actions live on hover. */
 #dealsTable td.deal-act-cell { text-align: right; padding-right: 8px; white-space: nowrap; overflow: visible; }
-.deal-act-invoice, .deal-act-add, .deal-act-del {
+.deal-act-invoice, .deal-act-del {
   display: inline-flex; align-items: center; justify-content: center; vertical-align: middle;
   width: 26px; height: 26px; padding: 0; margin-left: 2px; border-radius: 3px; cursor: pointer;
   background: transparent; border: 1px solid transparent; color: var(--muted);
   opacity: 0; transition: opacity .1s, color .12s, border-color .12s, background .12s;
 }
-#dealsTable tbody tr:hover .deal-act-invoice, #dealsTable tbody tr:hover .deal-act-add, #dealsTable tbody tr:hover .deal-act-del,
-.deal-act-invoice:focus-visible, .deal-act-add:focus-visible, .deal-act-del:focus-visible { opacity: 1; }
+#dealsTable tbody tr:hover .deal-act-invoice, #dealsTable tbody tr:hover .deal-act-del,
+.deal-act-invoice:focus-visible, .deal-act-del:focus-visible { opacity: 1; }
 .deal-act-invoice:hover { color: var(--text); border-color: var(--border); background: var(--surface); }
-/* Add deal and Generate invoice: labelled buttons that show on the row you
-   point at, over the end of the notes. On touch screens, where nothing is
-   pointed at, they stay small icons that are always there. */
+/* Generate invoice: a labelled button that shows on the row you point at,
+   over the end of the notes. On touch screens, where nothing is pointed at,
+   it stays a small icon that is always there. */
 #dealsTable td.deal-act-cell { position: relative; }
 #dealsTable .deal-act-float {
   position: absolute; right: 40px; top: 50%; transform: translateY(-50%); z-index: 2;
   display: inline-flex; align-items: center; gap: 6px;
 }
-#dealsTable .deal-act-invoice, #dealsTable .deal-act-add {
+#dealsTable .deal-act-invoice {
   width: auto; height: 28px; padding: 0 11px 0 9px; margin: 0; gap: 6px;
   font: 600 12px/1 var(--font-sans); white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,.18);
 }
 #dealsTable .deal-act-invoice { background: var(--accent); border-color: var(--accent); color: #fff; }
-#dealsTable .deal-act-add { background: var(--surface); border-color: var(--border-bright); color: var(--text); }
-#dealsTable .deal-act-invoice svg, #dealsTable .deal-act-add svg { width: 13px; height: 13px; flex: none; }
+#dealsTable .deal-act-invoice svg { width: 13px; height: 13px; flex: none; }
 #dealsTable .deal-act-invoice:hover { background: var(--accent); border-color: var(--accent); color: #fff; filter: brightness(.92); }
-#dealsTable .deal-act-add:hover { background: var(--surface-2); border-color: var(--text); color: var(--text); }
 @media (hover: none) {
   #dealsTable .deal-act-float { position: static; transform: none; gap: 2px; vertical-align: middle; }
-  #dealsTable .deal-act-invoice, #dealsTable .deal-act-add { opacity: 1; width: 26px; height: 26px; padding: 0; box-shadow: none; }
-  #dealsTable .deal-act-invoice span, #dealsTable .deal-act-add span { display: none; }
+  #dealsTable .deal-act-invoice { opacity: 1; width: 26px; height: 26px; padding: 0; box-shadow: none; }
+  #dealsTable .deal-act-invoice span { display: none; }
   #dealsTable .deal-act-del { opacity: 1; }
 }
 
@@ -9458,6 +9456,9 @@ button.dl-sum-cell:focus-visible { outline: 2px solid var(--accent); outline-off
 .dl-pick.is-on svg { color: var(--accent); }
 .dl-pick.is-on .dl-pick-tick { opacity: 1; }
 .dl-count #dealShown { margin-left: 4px; }
+/* Add deal: a blank row at the top of the table, typed straight into */
+.dl-count .dl-add-row { margin-left: auto; display: inline-flex; align-items: center; gap: 7px; color: var(--text); border: 1px solid var(--border-bright); }
+.dl-count .dl-add-row:hover { border-color: var(--text); }
 
 @media (max-width: 1100px) {
   .dl-inv { align-items: flex-start; }
