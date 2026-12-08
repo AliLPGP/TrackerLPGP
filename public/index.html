@@ -619,18 +619,18 @@
       <colgroup>
         <col style="width:44px">   <!-- Flag + select -->
         <col style="width:80px">   <!-- Month -->
-        <col style="width:154px">  <!-- Company -->
+        <col>                      <!-- Company (takes the spare width) -->
         <col style="width:104px">  <!-- Deal -->
         <col style="width:104px">  <!-- Paid -->
         <col style="width:92px">   <!-- VAT -->
-        <col style="width:94px">   <!-- Invoiced -->
-        <col style="width:94px">   <!-- Paid on -->
-        <col style="width:72px">   <!-- Bank -->
+        <col style="width:88px">   <!-- Invoiced -->
+        <col style="width:92px">   <!-- Paid on, or when payment is due -->
+        <col style="width:66px">   <!-- Bank -->
         <col style="width:94px">   <!-- Inv # -->
         <col style="width:46px">   <!-- Files -->
         <col style="width:40px">   <!-- Signed -->
-        <col style="width:44px">   <!-- By -->
-        <col>                      <!-- Notes (fills remaining) -->
+        <col style="width:66px">   <!-- Sold by -->
+        <col class="dl-col-notes">  <!-- Notes: a set share, so Company gets the rest -->
         <col style="width:64px">   <!-- Actions, on hover -->
       </colgroup>
       <thead><tr>
@@ -646,7 +646,7 @@
         <th>Inv #</th>
         <th class="dt-c" title="Invoice and agreement on file"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></th>
         <th class="dt-c" title="Signed copy received">&#10003;</th>
-        <th class="dt-c">By</th>
+        <th class="dt-c" title="Who sold the deal · click a row's cell to choose">Sold by</th>
         <th>Notes</th>
         <th></th>
       </tr></thead>
@@ -1751,12 +1751,11 @@
           <div class="dm-field">
             <label for="dealSoldBy">Sold by</label>
             <select id="dealSoldBy" data-search="person" onchange="dealSoldByChanged()"><option value="">Not set</option></select>
-          </div>
-          <div class="dm-field">
-            <label for="dealInitials">Rep</label>
-            <input type="text" id="dealInitials" class="dm-initials" placeholder="AB" maxlength="4">
+            <div class="dm-hint" id="dealSoldByHint"></div>
           </div>
         </div>
+        <!-- The initials the table shows: set from whoever is picked in Sold by -->
+        <input type="hidden" id="dealInitials">
         <div class="dm-row dm-row--2">
           <div class="dm-field">
             <label for="dealPeriodMonth">Month signed</label>
@@ -1777,7 +1776,7 @@
         <div class="dm-row dm-row--money">
           <div class="dm-field">
             <label for="dealCurrency">Currency</label>
-            <select id="dealCurrency" onchange="updateDealSplitPreview();updateDealMoneySummary()">
+            <select id="dealCurrency" onchange="updateDealSplitPreview();updateDealMoneySummary();dealBrochureRecheck()">
               <option value="GBP">£ GBP</option><option value="USD">$ USD</option>
               <option value="AED">AED</option><option value="PHP">₱ PHP</option><option value="EUR">€ EUR</option>
             </select>
@@ -1823,6 +1822,12 @@
           </div>
           <input type="hidden" id="dealBank" value="">
         </div>
+        <div class="dm-row dm-row--2">
+          <div class="dm-field">
+            <label for="dealPaymentDue">Payment due <span class="dm-opt">optional</span></label>
+            <input type="date" id="dealPaymentDue">
+          </div>
+        </div>
       </section>
 
       <section class="dm-sec">
@@ -1836,6 +1841,13 @@
         </div>
         <div id="dealSplitPreview" class="dm-hint"></div>
         <div id="dealPackageSingle" class="deal-package-single dm-field">
+          <div id="dealBrochureWrap" class="deal-brochure" hidden>
+            <div class="deal-brochure-pick">
+              <label for="dealBrochurePkg">Package from the brochure <span class="dm-opt">fills the package, its details and the price</span></label>
+              <select id="dealBrochurePkg" data-search onchange="dealUseBrochurePackage(this.value)"></select>
+            </div>
+            <div id="dealBrochureNote" class="deal-brochure-note" aria-live="polite"></div>
+          </div>
           <label for="dealPackageLabel">Package</label>
           <input type="text" id="dealPackageLabel" placeholder="e.g. Exhibitor, Speaker, Delegate tickets" maxlength="120">
           <label for="dealPackageDetails" class="deal-package-details-lbl">Package details <span class="dm-opt">one per line · goes on the invoice</span></label>
