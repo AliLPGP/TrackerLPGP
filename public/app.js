@@ -8753,7 +8753,8 @@ async function loadDeals() {
   try {
     const [dealsRes, invRes] = await Promise.all([
       fetch('/api/deals'),
-      fetch('/api/deals/last-invoice')
+      fetch('/api/deals/last-invoice'),
+      dealSalesTeamLoad(true),   // the rep filter lists the whole sales team, as it is now
     ]);
     dealsData = await dealsRes.json();
     // Populate event filter dropdown from deals' events arrays
@@ -9067,21 +9068,27 @@ function renderDealsTable() {
   }
   empty.classList.add('hidden');
 
-  // The rep filter: the people deals are down to, by name, then any initials
-  // typed on deals that are not linked to anyone on the staff list
+  // The rep filter: the whole sales team (with deals or not yet), anyone else
+  // deals are down to, then any initials typed on deals that are not linked
+  // to anyone on the staff list
   const byEl = document.getElementById('dealByFilter');
   if (byEl) {
     const currentBy = byEl.value;
-    const reps = new Map();
+    const reps = new Map(), team = new Set();
+    (_dealSalesTeam || []).forEach(e => { reps.set('p' + e.id, e.name); team.add('p' + e.id); });
     dealsData.forEach(d => {
       const k = dealRepKey(d);
       if (k && !reps.has(k)) reps.set(k, d.sales_employee_id ? (d.sales_name || d.initials || 'Someone') : k.slice(1));
     });
     const sorted = [...reps].sort((a, b) => a[1].localeCompare(b[1]));
     const opts = list => list.map(([k, label]) => `<option value="${esc(k)}"${k === currentBy ? ' selected' : ''}>${esc(label)}</option>`).join('');
-    const people = sorted.filter(([k]) => k[0] === 'p'), loose = sorted.filter(([k]) => k[0] === 'i');
+    const groups = [
+      ['Sales team', sorted.filter(([k]) => team.has(k))],
+      ['Other staff', sorted.filter(([k]) => k[0] === 'p' && !team.has(k))],
+      ['Initials only', sorted.filter(([k]) => k[0] === 'i')],
+    ].filter(g => g[1].length);
     byEl.innerHTML = '<option value="">All reps</option>'
-      + (people.length && loose.length ? `<optgroup label="Staff">${opts(people)}</optgroup><optgroup label="Initials only">${opts(loose)}</optgroup>` : opts(people) + opts(loose));
+      + (groups.length > 1 ? groups.map(([label, list]) => `<optgroup label="${label}">${opts(list)}</optgroup>`).join('') : groups.map(g => opts(g[1])).join(''));
     if (currentBy && !reps.has(currentBy)) byEl.value = '';
   }
 
@@ -12052,12 +12059,23 @@ function dealStaffLoad() {
   }
   return _dealStaffLoading;
 }
+// The sales team (a sales department, or the sales person on a producer team)
+let _dealSalesTeam = null;
+function dealSalesTeamLoad(fresh) {
+  if (_dealSalesTeam && !fresh) return Promise.resolve(_dealSalesTeam);
+  return fetch('/api/deals/sales-team')
+    .then(r => (r.ok ? r.json() : null))
+    .catch(() => null)
+    .then(list => (Array.isArray(list) ? (_dealSalesTeam = list) : []));
+}
 // The choices for who sold a deal: no one, the sales team, then everyone else
 function dealSoldByOptions(selectedId) {
   const sid = Number(selectedId) || null;
   const staff = (_dealStaffCache || []).filter(e => e.active || e.id === sid).sort((a, b) => a.name.localeCompare(b.name));
-  const sales = staff.filter(e => /sales/i.test(e.department || ''));
-  const rest = staff.filter(e => !/sales/i.test(e.department || ''));
+  const teamIds = new Set((_dealSalesTeam || []).map(e => e.id));
+  const inSales = e => /sales/i.test(e.department || '') || teamIds.has(e.id);
+  const sales = staff.filter(inSales);
+  const rest = staff.filter(e => !inSales(e));
   const opt = e => `<option value="${e.id}">${esc(e.name)}</option>`;
   return '<option value="">Not set</option>'
     + (sales.length ? `<optgroup label="Sales">${sales.map(opt).join('')}</optgroup>` : '')
@@ -12145,11 +12163,13 @@ function dealSoldByChanged() {
   dealSoldByHint();
 }
 // Who typed initials clearly point to: the one person on the staff list with
-// them, or, when several share them, the one in sales (the server's rule too)
+// them (or that first name, when a name was typed in instead), or, when
+// several match, the one in sales (the server's rule too)
 function dealSellerGuess(initials) {
   const key = String(initials || '').toUpperCase().replace(/[^A-Z]/g, '');
   if (!key) return { guess: null, count: 0 };
-  const all = (_dealStaffCache || []).filter(e => dealNameInitials(e.name) === key);
+  const firstName = e => String(e.name || '').trim().split(/\s+/)[0].toUpperCase().replace(/[^A-Z]/g, '');
+  const all = (_dealStaffCache || []).filter(e => dealNameInitials(e.name) === key || (key.length > 3 && firstName(e) === key));
   const sales = all.filter(e => /sales/i.test(e.department || ''));
   return { guess: all.length === 1 ? all[0] : sales.length === 1 ? sales[0] : null, count: all.length };
 }
@@ -12925,7 +12945,8 @@ async function saveDeal() {
   const body = {
     title: existingTitle || company,
     company,
-    contact_name: '', initials: document.getElementById('dealInitials').value.trim().toUpperCase(),
+    // No contact name here: the one saved from the invoice window (or the staff portal) stays
+    initials: document.getElementById('dealInitials').value.trim().toUpperCase(),
     currency: document.getElementById('dealCurrency').value,
     amount, stage: document.getElementById('dealStage').value || 'Prospect',
     tax_vat: taxVat ? parseFloat(taxVat) : null,
@@ -14787,10 +14808,11 @@ async function openInvoiceGenModal(dealId) {
     : '';
 
   document.getElementById('igDealId').value = dealId;
-  document.getElementById('igContact').value = '';
-  document.getElementById('igCompany').value = deal.company || deal.title || '';
-  document.getElementById('igAddress').value = '';
-  document.getElementById('igEmail').value = '';
+  // Who the invoice is for: as saved from this window last time
+  document.getElementById('igContact').value = deal.contact_name || '';
+  document.getElementById('igCompany').value = deal.invoice_company || deal.company || deal.title || '';
+  document.getElementById('igAddress').value = deal.contact_address || '';
+  document.getElementById('igEmail').value = deal.contact_email || '';
   document.getElementById('igInvoiceNum').value = deal.invoice_number || '';
   document.getElementById('igDate').value = new Date().toLocaleDateString('en-GB');
   document.getElementById('igPaymentDue').value = dealIso(deal.payment_due);
@@ -14825,7 +14847,7 @@ async function openInvoiceGenModal(dealId) {
   document.getElementById('igEventsCount').textContent = keys.length ? `${keys.length} selected` : '';
   document.getElementById('igVatAmount').value = vatAmt;
   document.getElementById('igTotalDue').value = totalDue;
-  document.getElementById('igAdditionalNotes').value = '';
+  document.getElementById('igAdditionalNotes').value = deal.invoice_notes || '';
   // A deal with money in starts as a paid copy, dated and sourced from the deal.
   const paidIn = parseFloat(deal.paid_inc_vat) > 0;
   document.getElementById('igPaid').checked = paidIn;
@@ -15096,7 +15118,9 @@ async function igSaveToDeal(p) {
   const dealId = parseInt(document.getElementById('igDealId').value, 10);
   const amount = igParseMoney(document.getElementById('igAmountExVat').value);
   const vat = document.getElementById('igVatAmount').value.trim();
-  const body = { invoice_number: p.invoice_number, amount, tax_vat: vat ? igParseMoney(vat) : null };
+  const body = { invoice_number: p.invoice_number, amount, tax_vat: vat ? igParseMoney(vat) : null,
+    contact_name: p.contact_name, contact_email: p.email, contact_address: p.address,
+    invoice_company: p.company_name, invoice_notes: p.additional_notes };
   if (igIsoDate(p.date)) body.invoice_date = igIsoDate(p.date);
   if (!p.paid) body.payment_due = p.payment_due || null;
   if (_igEventsLoaded) {
@@ -15115,6 +15139,13 @@ async function igSaveToDeal(p) {
   }).catch(() => null);
   const out = r ? await r.json().catch(() => ({})) : {};
   if (!r || !r.ok) { showToast(out.error || 'Could not save to the deal', 'error'); return false; }
+  // Opened again before the list reloads, the window still shows what was saved
+  const deal = dealsData.find(d => d.id === dealId);
+  if (deal) {
+    const own = String(deal.company || deal.title || '').trim().toLowerCase();
+    Object.assign(deal, { contact_name: body.contact_name, contact_email: body.contact_email, contact_address: body.contact_address,
+      invoice_notes: body.invoice_notes, invoice_company: body.invoice_company.toLowerCase() === own ? '' : body.invoice_company });
+  }
   return true;
 }
 
@@ -15952,7 +15983,21 @@ function cbxEnhance(sel) {
   sel.addEventListener('focus', () => input.focus());
 
   input.addEventListener('focus', () => { cbxSync(st); input.select(); });
-  input.addEventListener('click', () => { if (_cbxOpen !== st) { cbxShow(st); if (!st.typing) input.select(); } });
+  // A click opens the list; a click on the box or its arrow while the list is open
+  // (and nothing has been typed) folds it away again, like an ordinary dropdown
+  input.addEventListener('click', () => {
+    if (_cbxOpen !== st) { cbxShow(st); if (!st.typing) input.select(); }
+    else if (!st.typing) cbxHide(st);
+  });
+  const caret = wrap.querySelector('.cbx-caret');
+  caret.addEventListener('mousedown', e => e.preventDefault());
+  caret.addEventListener('click', () => {
+    if (sel.disabled) return;
+    if (_cbxOpen === st) { cbxHide(st); if (document.activeElement !== input) input.focus(); return; }
+    if (document.activeElement !== input) input.focus();
+    cbxShow(st);
+    if (!st.typing) input.select();
+  });
   input.addEventListener('input', () => {
     st.typing = true;
     if (_cbxOpen !== st) cbxShow(st); else { cbxDraw(st); cbxPlace(st); }
