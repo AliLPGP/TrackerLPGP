@@ -5989,6 +5989,36 @@ tbody tr { transition: background .14s var(--ease); }
    While choosing, the type-to-search box spills left over the cells beside it. */
 .deal-by.is-loose { color: var(--dim); font-weight: 500; }
 #dealsTable td.deal-td-by.is-editing { overflow: visible; position: relative; }
+/* Company takes the spare width; Notes keeps a set share of it */
+#dealsTable col.dl-col-notes { width: 11%; }
+@media (max-width: 1360px) { #dealsTable col.dl-col-notes { width: 7%; } }
+/* Too narrow for notes to show anything: the column closes up (they stay in the deal window) */
+@media (max-width: 1250px) {
+  #dealsTable col.dl-col-notes { width: 0; }
+  #dealsTable th:nth-child(14), #dealsTable td.deal-td-notes { padding: 0; font-size: 0; }
+  #dealsTable td.deal-td-notes > * { display: none; }
+}
+
+/* Paid on: until a deal is paid, the date its payment is due, amber, and red
+   once that has passed. Clicking it opens both dates in a small box. */
+.deal-due { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 3px; line-height: 1.1; color: var(--warning); font-weight: 500; }
+.deal-due small { font: 600 9.5px/1 var(--font-sans); letter-spacing: .05em; text-transform: uppercase; }
+.deal-due.is-late { color: var(--negative); }
+#dealsTable td.deal-td-paid { text-overflow: clip; }
+.deal-paydates {
+  position: fixed; z-index: 60; width: 220px; padding: 12px; display: grid; gap: 10px;
+  background: var(--surface); border: 1px solid var(--border-bright); border-radius: 4px;
+  box-shadow: 0 10px 30px rgba(0,0,0,.22); white-space: normal; cursor: default; text-align: left;
+}
+.deal-paydates-f label { display: block; margin-bottom: 4px; font: 500 11.5px/1.2 var(--font-sans); color: var(--muted); }
+.deal-paydates-in { display: flex; gap: 4px; }
+:root .deal-paydates-in input {
+  flex: 1; min-width: 0; height: 32px; padding: 0 8px; margin: 0; border: 1px solid var(--border-bright); border-radius: 3px;
+  background: var(--surface); color: var(--text); font: 400 13px/1 var(--font-sans);
+}
+:root .deal-paydates-in input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.deal-paydates-x { width: 30px; flex: none; border: 1px solid var(--border); border-radius: 3px; background: none; color: var(--dim); cursor: pointer; }
+.deal-paydates-x:hover { color: var(--text); background: var(--surface-2); }
 #dealsTable td.deal-td-by .cbx { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 220px; min-width: 0; max-width: none; z-index: 6; text-align: left; }
 #dealsTable td.deal-td-notes { color: var(--muted); font-size: 12.5px; }
 .deal-notes-cell { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

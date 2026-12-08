@@ -619,18 +619,18 @@
       <colgroup>
         <col style="width:44px">   <!-- Flag + select -->
         <col style="width:80px">   <!-- Month -->
-        <col style="width:154px">  <!-- Company -->
+        <col>                      <!-- Company (takes the spare width) -->
         <col style="width:104px">  <!-- Deal -->
         <col style="width:104px">  <!-- Paid -->
         <col style="width:92px">   <!-- VAT -->
-        <col style="width:94px">   <!-- Invoiced -->
-        <col style="width:94px">   <!-- Paid on -->
-        <col style="width:72px">   <!-- Bank -->
+        <col style="width:88px">   <!-- Invoiced -->
+        <col style="width:92px">   <!-- Paid on, or when payment is due -->
+        <col style="width:66px">   <!-- Bank -->
         <col style="width:94px">   <!-- Inv # -->
         <col style="width:46px">   <!-- Files -->
         <col style="width:40px">   <!-- Signed -->
-        <col style="width:72px">   <!-- Sold by -->
-        <col>                      <!-- Notes (fills remaining) -->
+        <col style="width:66px">   <!-- Sold by -->
+        <col class="dl-col-notes">  <!-- Notes: a set share, so Company gets the rest -->
         <col style="width:64px">   <!-- Actions, on hover -->
       </colgroup>
       <thead><tr>
@@ -1822,6 +1822,12 @@
             <button type="button" class="deal-pay-btn" id="dealPayStripe" onclick="selectDealPayment('Stripe')">Stripe</button>
           </div>
           <input type="hidden" id="dealBank" value="">
+        </div>
+        <div class="dm-row dm-row--2">
+          <div class="dm-field">
+            <label for="dealPaymentDue">Payment due <span class="dm-opt">optional</span></label>
+            <input type="date" id="dealPaymentDue">
+          </div>
         </div>
       </section>
 

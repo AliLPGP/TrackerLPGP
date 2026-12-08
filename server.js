@@ -243,6 +243,8 @@ async function runLateMigrations() {
     `ALTER TABLE deals ADD COLUMN IF NOT EXISTS sales_employee_id INT REFERENCES employees(id) ON DELETE SET NULL`,
     `ALTER TABLE deals ADD COLUMN IF NOT EXISTS from_portal BOOLEAN NOT NULL DEFAULT FALSE`,
     `ALTER TABLE deals ADD COLUMN IF NOT EXISTS office_seen BOOLEAN NOT NULL DEFAULT TRUE`,
+    // When a client has been told to pay by, on the deals where there is a date
+    `ALTER TABLE deals ADD COLUMN IF NOT EXISTS payment_due DATE`,
   ];
   for (const step of steps) {
     try { await sql(step); } catch(e) { console.warn('Migration step skipped:', e.message); }
@@ -3593,6 +3595,15 @@ async function programmeYearForEvents(eventIds) {
   return distinct.length === 1 ? distinct[0] : null;
 }
 
+// A deal's date field: "YYYY-MM-DD", or null for none. Anything else is refused.
+function dealDate(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const m = String(v).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return undefined;
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3] ? m[0] : undefined;
+}
+
 // "Alice Brown" -> "AB": the initials the Deals table shows for who sold a deal
 function nameInitials(name) {
   return String(name || '').split(/\s+/).filter(Boolean).map(w => w[0]).join('').slice(0, 3).toUpperCase();
@@ -3636,6 +3647,10 @@ app.post('/api/deals', requireAuth, requirePage('deals'), async (req, res) => {
     const deal = rows[0];
     await insertDealEvents(deal.id, amount, event_ids, event_packages);
     if ('sales_employee_id' in req.body) await setDealSalesPerson(deal.id, req.body.sales_employee_id);
+    if (dealDate(req.body.payment_due)) {
+      await q('UPDATE deals SET payment_due=? WHERE id=?', [dealDate(req.body.payment_due), deal.id]);
+      deal.payment_due = dealDate(req.body.payment_due);
+    }
     res.json(deal);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -3653,18 +3668,21 @@ app.put('/api/deals/:id', requireAuth, requirePage('deals'), async (req, res) =>
       `UPDATE deals SET title=?, company=?, contact_name=?, amount=?, currency=?, stage=?, notes=?,
         invoice1_name=COALESCE(?,invoice1_name), invoice1_data=COALESCE(?,invoice1_data),
         invoice2_name=COALESCE(?,invoice2_name), invoice2_data=COALESCE(?,invoice2_data),
-        paid_inc_vat=?, tax_vat=?, invoice_date=?, paid_date=?, bank=?, invoice_number=?,
+        paid_inc_vat=?, tax_vat=?, invoice_date=?,
+        paid_date=CASE WHEN ? THEN ?::date ELSE paid_date END, bank=?, invoice_number=?,
         invoice_agreement_sent=?, signature_received=?, initials=?, deal_month=?,
-        fiscal_year=COALESCE(?,fiscal_year)
+        fiscal_year=COALESCE(?,fiscal_year),
+        payment_due=CASE WHEN ? THEN ?::date ELSE payment_due END
        WHERE id=? RETURNING *`,
       [title, company||'', contact_name||'', parseFloat(amount)||0, currency||'GBP',
        stage||'Prospect', notes||'',
        invoice1_name||null, invoice1_data||null, invoice2_name||null, invoice2_data||null,
        paid_inc_vat != null ? parseFloat(paid_inc_vat) : null,
        tax_vat != null ? parseFloat(tax_vat) : null,
-       invoice_date||null, paid_date||null, bank||'', invoice_number||'',
+       invoice_date||null, 'paid_date' in req.body, paid_date||null, bank||'', invoice_number||'',
        invoice_agreement_sent ? true : false, signature_received ? true : false, initials||'',
-       deal_month||'', Number.isInteger(fiscal_year) ? fiscal_year : null, req.params.id]
+       deal_month||'', Number.isInteger(fiscal_year) ? fiscal_year : null,
+       'payment_due' in req.body, dealDate(req.body.payment_due) || null, req.params.id]
     );
     if (!rows.length) return res.status(404).json({ error: 'Not found' });
     if (Array.isArray(event_ids) || Array.isArray(event_packages)) {
@@ -3820,10 +3838,14 @@ app.patch('/api/deals/:id/row-status', requireAuth, requirePage('deals'), async 
 app.patch('/api/deals/:id/field', requireAuth, requirePage('deals'), async (req, res) => {
   const ALLOWED = ['title','company','initials','stage','amount','currency','paid_inc_vat',
     'tax_vat','invoice_number','invoice_date','paid_date','bank','deal_month','fiscal_year',
-    'invoice_agreement_sent','signature_received','notes','cancelled_reason','is_flagged'];
+    'invoice_agreement_sent','signature_received','notes','cancelled_reason','is_flagged','payment_due'];
   try {
-    const { field, value } = req.body;
+    let { field, value } = req.body;
     if (!ALLOWED.includes(field)) return res.status(400).json({ error: 'Field not allowed' });
+    if (['invoice_date', 'paid_date', 'payment_due'].includes(field)) {
+      value = dealDate(value);
+      if (value === undefined) return res.status(400).json({ error: 'That is not a date' });
+    }
     const { rows: before } = field === 'amount' ? await q('SELECT amount FROM deals WHERE id=?', [req.params.id]) : { rows: [] };
     const { rows } = await q(`UPDATE deals SET ${field}=? WHERE id=? RETURNING id`, [value, req.params.id]);
     if (!rows.length) return res.status(404).json({ error: 'Not found' });

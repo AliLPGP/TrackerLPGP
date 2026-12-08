@@ -9107,7 +9107,7 @@ function renderDealsTable() {
       ${ec('paid_inc_vat', 'number', d.paid_inc_vat ?? '', paidDisplay, `deal-num dt-r${paidOff ? ' deal-cell-check' : ''}`, `oncontextmenu="dealCellContextMenu(event,this)"${paidTitle}`)}
       ${ec('tax_vat', 'number', d.tax_vat ?? '', d.tax_vat ? `${sym}${fmt(parseFloat(d.tax_vat))}` : dash, 'deal-num dt-r')}`}
       ${ec('invoice_date', 'date', d.invoice_date || '', dateCell(d.invoice_date), 'deal-td-date')}
-      ${ec('paid_date', 'date', d.paid_date || '', dateCell(d.paid_date), 'deal-td-date')}
+      ${ec('paid_date', 'paydates', d.paid_date || '', dealPaidOnHtml(d, paidAmt >= expectedAmt - 0.01 && hasPaid, dash), 'deal-td-date deal-td-paid', `title="${esc(dealPaidOnTitle(d, paidAmt >= expectedAmt - 0.01 && hasPaid))}"`)}
       ${ec('bank', 'select-bank', d.bank || '', esc(d.bank || '') || dash, 'deal-td-bank')}
       ${ec('invoice_number', 'text', d.invoice_number || '', d.invoice_number ? `<span class="deal-inv-num">${esc(d.invoice_number)}</span>` : dash)}
       <td class="deal-td-files" onclick="openDealInvoicePanel(${d.id})" title="${esc(st.title)} · click to view or upload"><span class="deal-files${filesCls}">${filesGlyph}</span></td>
@@ -9182,6 +9182,7 @@ function dealCellClick(td) {
   // Already editing
   if (td.querySelector('input,select')) return;
   if (td.dataset.type === 'person') { dealSoldByCellEdit(td); return; }
+  if (td.dataset.type === 'paydates') { dealPayDatesEdit(td); return; }
   const id = parseInt(td.dataset.id);
   const field = td.dataset.field;
   const type = td.dataset.type;
@@ -9467,6 +9468,86 @@ async function dealToggleBool(id, field, currentVal) {
     if (idx !== -1) dealsData[idx][field] = newVal;
     renderDealsTable();
   }
+}
+
+// ── Paid on, and when payment is due ────────────────────────────────────────
+// A deal can carry the date its client was asked to pay by. Until it is paid,
+// the Paid on cell shows that date: "due", or "overdue" once it has passed.
+const dealIso = v => (v ? String(v).slice(0, 10) : '');
+const dealTodayIso = () => new Date().toLocaleDateString('en-CA');
+function dealPaidOnHtml(d, paidInFull, dash) {
+  if (d.paid_date) return dealShortDate(d.paid_date);
+  const due = dealIso(d.payment_due);
+  if (!due || paidInFull) return dash;
+  const late = due < dealTodayIso();
+  return `<span class="deal-due${late ? ' is-late' : ''}"><span>${dealShortDate(due)}</span><small>${late ? 'overdue' : 'due'}</small></span>`;
+}
+function dealPaidOnTitle(d, paidInFull) {
+  const due = dealIso(d.payment_due);
+  if (d.paid_date) return `Paid on ${dealShortDate(d.paid_date)}${due ? ` · was due by ${dealShortDate(due)}` : ''} · click to change`;
+  if (due && !paidInFull) return `Payment due by ${dealShortDate(due)}${due < dealTodayIso() ? ', now overdue' : ''} · click to change it or add the paid date`;
+  return 'Click to add the paid date, or the date payment is due';
+}
+
+// Click the Paid on cell: the paid date and the due date, side by side.
+// Saved when you click away or press Enter; Escape leaves both as they were.
+// The box floats on the page (the table's card would clip it), over the cell.
+function dealPayDatesEdit(td) {
+  const id = parseInt(td.dataset.id, 10);
+  const d = dealsData.find(x => x.id === id);
+  if (!d || td.classList.contains('is-editing')) return;
+  td.classList.add('is-editing');
+  const box = document.createElement('div');
+  box.className = 'deal-paydates';
+  box.setAttribute('role', 'group');
+  box.setAttribute('aria-label', 'Paid on and payment due');
+  const field = (key, label, val) => `<div class="deal-paydates-f"><label for="dpd-${key}">${label}</label>
+      <div class="deal-paydates-in"><input type="date" id="dpd-${key}" data-k="${key}" value="${val}"><button type="button" class="deal-paydates-x" data-clear="${key}" title="Clear ${label.toLowerCase()}" aria-label="Clear ${label.toLowerCase()}">✕</button></div></div>`;
+  box.innerHTML = field('paid_date', 'Paid on', dealIso(d.paid_date)) + field('payment_due', 'Payment due', dealIso(d.payment_due));
+  document.body.appendChild(box);
+  const place = () => {
+    const r = td.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight;
+    const fitsDown = window.innerHeight - r.top - 8 >= h;
+    box.style.left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)) + 'px';
+    box.style.top = (fitsDown ? r.top : Math.max(8, r.bottom - h)) + 'px';
+  };
+  place();
+  window.addEventListener('scroll', place, true);
+  window.addEventListener('resize', place);
+  const inputs = [...box.querySelectorAll('input')];
+  let done = false;
+  const finish = async (save) => {
+    if (done) return;
+    done = true;
+    window.removeEventListener('scroll', place, true);
+    window.removeEventListener('resize', place);
+    const now = Object.fromEntries(inputs.map(i => [i.dataset.k, i.value || null]));
+    box.remove();
+    td.classList.remove('is-editing');
+    if (!save) return;
+    const changed = Object.keys(now).filter(k => (now[k] || '') !== dealIso(d[k]));
+    for (const k of changed) {
+      if (!(await dealPatchField(id, k, now[k]))) { renderDealsTable(); return; }
+      d[k] = now[k];
+    }
+    if (changed.length) renderDealsTable();
+  };
+  // A click on the box itself (not a date) keeps the date it was in
+  box.addEventListener('mousedown', e => { if (!e.target.closest('input')) e.preventDefault(); });
+  box.addEventListener('click', e => {
+    const k = e.target.closest('[data-clear]')?.dataset.clear;
+    if (!k) return;
+    const inp = inputs.find(i => i.dataset.k === k);
+    inp.value = '';
+    inp.focus();
+  });
+  // Only when focus has left the whole box, not when it moves between its fields
+  box.addEventListener('focusout', () => setTimeout(() => { if (!box.contains(document.activeElement)) finish(true); }, 0));
+  box.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+    if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+  });
+  (d.paid_date || !d.payment_due ? inputs[0] : inputs[1]).focus();
 }
 
 async function dealPatchField(id, field, value) {
@@ -12064,6 +12145,7 @@ async function openDealModal(id, defaultStage) {
     document.getElementById('dealTaxVat').value = d.tax_vat || '';
     document.getElementById('dealInvoiceNumber').value = d.invoice_number || '';
     document.getElementById('dealInvoiceDate').value = d.invoice_date ? d.invoice_date.split('T')[0] : '';
+    document.getElementById('dealPaymentDue').value = d.payment_due ? String(d.payment_due).slice(0, 10) : '';
     // Period: month from the stored business month (falling back to the invoice
     // date, then when the deal was created); year from wherever the tab comes from
     const parsed = parseDealMonth(d.deal_month);
@@ -12102,6 +12184,7 @@ async function openDealModal(id, defaultStage) {
     document.getElementById('dealTaxVat').value = '';
     document.getElementById('dealInvoiceNumber').value = '';
     document.getElementById('dealInvoiceDate').value = '';
+    document.getElementById('dealPaymentDue').value = '';
     // Period defaults to this month, in whichever year tab is open — so a deal
     // added while viewing 2027 lands in 2027, not only under All Years
     const now = new Date();
@@ -12745,7 +12828,8 @@ async function saveDeal() {
     invoice_date: document.getElementById('dealInvoiceDate').value || null,
     deal_month: getDealPeriod().deal_month,
     fiscal_year: getDealPeriod().fiscal_year,
-    paid_date: null,
+    // The paid date is set in the table (Paid on); the window leaves it as it is
+    payment_due: document.getElementById('dealPaymentDue').value || null,
     bank: document.getElementById('dealBank').value,
     invoice_agreement_sent: document.getElementById('dealInvSent').value === 'true',
     signature_received: document.getElementById('dealSigReceived').value === 'true',
