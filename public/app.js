@@ -1838,6 +1838,14 @@ function renderDashOverview(o) {
   const pctCollected = totals.due > 0 ? Math.round((totals.due - totals.out) / totals.due * 100) : 0;
   const pounds = v => '£' + Math.round(v).toLocaleString('en-GB');
 
+  // ── Overdue payments: the date the client was asked to pay by has passed and
+  // money is still owed (with VAT). A deal given a paid date with no amount
+  // recorded counts as paid. The longest overdue first.
+  const todayIso = dealTodayIso();
+  const overdue = deals.map(d => ({ d, m: dashDealMoney(d), due: dealIso(d.payment_due) }))
+    .filter(x => x.due && x.due < todayIso && x.m.out > 0.5 && !(x.d.paid_date && x.m.paid <= 0))
+    .sort((a, b) => a.due.localeCompare(b.due) || b.m.out - a.m.out);
+
   const kpi = (label, value, sub, page, tone) => `
     <button type="button" class="db-kpi" onclick="navigate('${page}')">
       <span class="db-kpi-label">${label}</span>
@@ -1853,7 +1861,9 @@ function renderDashOverview(o) {
             o.payLeftOver > 0 ? `${o.payLeftOver} from earlier months` : ''].filter(Boolean).join(' · '),
           'salary', (o.unpaidCount > 0 && payWeekStarted()) || o.payLeftOver > 0 ? 'is-alert' : o.unpaidCount > 0 ? '' : 'is-good')}
     ${kpi(`Salary left in ${o.year}`, pounds(o.totalGBPRemaining), 'All currencies, in GBP', 'salary')}
-    ${dealsKpi ? kpi('Deals to collect', pounds(totals.out), `of ${pounds(totals.due)} inc VAT · ${pctCollected}% collected`, 'deals') : ''}
+    ${dealsKpi ? (overdue.length
+      ? kpi('Deals to collect', pounds(totals.out), `${overdue.length} payment${overdue.length === 1 ? '' : 's'} overdue · ${pctCollected}% collected`, 'deals', 'is-alert')
+      : kpi('Deals to collect', pounds(totals.out), `of ${pounds(totals.due)} inc VAT · ${pctCollected}% collected`, 'deals')) : ''}
   </div>`;
 
   // ── Deals signed, by month (last 12 months)
@@ -1958,6 +1968,25 @@ function renderDashOverview(o) {
     </ul>${owing.length > 5 ? `<div class="db-coll-more">and ${owing.length - 5} more in the Deal Tracker</div>` : ''}`
     : '<div class="db-coll-more">Every deal is paid.</div>'}` : dashEmpty('No deals yet.'));
 
+  // Each currency added up on its own
+  const overdueByCur = {};
+  overdue.forEach(x => { const c = x.d.currency || 'GBP'; overdueByCur[c] = (overdueByCur[c] || 0) + x.m.out; });
+  const overdueSum = Object.entries(overdueByCur).map(([c, v]) => dealCurrencySymbol(c) + Math.round(v).toLocaleString('en-GB')).join(' + ');
+  const daysLate = due => Math.round((Date.parse(todayIso) - Date.parse(due)) / 86400000);
+  const overdueCard = dashCard('Overdue payments', { page: 'deals', label: 'Deals' }, overdue.length ? `
+    <div class="db-card-meta"><b class="db-overdue-sum">${overdueSum}</b> overdue, with VAT · ${overdue.length} deal${overdue.length === 1 ? '' : 's'}</div>
+    <ul class="db-list">
+      ${overdue.slice(0, 5).map(x => {
+        const n = daysLate(x.due);
+        return `<li><button type="button" class="db-row db-row-btn" onclick="goToDeal(${Number(x.d.id)})" title="Open this deal">
+          <span class="db-list-name">${esc(x.d.company || x.d.title || 'Deal')}<small>Was due ${fmtDateShort(x.due)}${x.m.paid > 0 ? ' · part paid' : ''}</small></span>
+          <span class="db-list-amt">${dealCurrencySymbol(x.d.currency)}${fmt(x.m.out)}</span>
+          <span class="db-tag is-alert">${n} day${n === 1 ? '' : 's'} late</span>
+        </button></li>`;
+      }).join('')}
+    </ul>${overdue.length > 5 ? `<div class="db-coll-more">and ${overdue.length - 5} more in the Deal Tracker</div>` : ''}`
+    : dashEmpty('Nothing overdue. A deal shows here once its payment due date has passed and money is still owed.'));
+
   // ── Hotels still to pay, and contracts ending
   // Each says which year's event it is for, the nearest year first
   const hotelsOpen = (o.hotelData || []).filter(h => h.status !== 'paid')
@@ -2015,8 +2044,8 @@ function renderDashOverview(o) {
     </ul>`) : '';
   // A card belongs to a page: with that page switched off for this sign-in, the card is not drawn
   const midRow = [teamCard, canOpen('deals') || canOpen('portfolio') ? eventsCard : '', canOpen('hotels') ? hotelsCard : ''].filter(Boolean);
-  const lastRow = [canOpen('calendar') ? soonCard : '', contractsCard, probationCard].filter(Boolean);
-  const cols = n => (n >= 3 ? 'db-grid-3' : n === 2 ? 'db-grid-2' : '');
+  const lastRow = [canOpen('deals') ? overdueCard : '', canOpen('calendar') ? soonCard : '', contractsCard, probationCard].filter(Boolean);
+  const cols = n => (n === 3 ? 'db-grid-3' : n === 2 || n === 4 ? 'db-grid-2' : '');
 
   el.innerHTML = `${kpis}
     ${canOpen('deals') ? `<div class="db-grid db-grid-3">${chartCard}${collectCard}</div>` : ''}
@@ -6739,10 +6768,16 @@ async function dismissPortalDeal(id) {
 }
 async function openPortalDeal(id) {
   document.getElementById('notifPanel')?.classList.add('hidden');
+  if (!(await goToDeal(id))) markPortalDealSeen(id);
+}
+// Open the Deal Tracker and the deal's window, once the deals have loaded.
+// False when the deal is not there.
+async function goToDeal(id) {
   navigate('deals');
   for (let i = 0; i < 40 && !(dealsData || []).some(x => x.id === id); i++) await new Promise(r => setTimeout(r, 100));
-  if ((dealsData || []).some(x => x.id === id)) openDealModal(id);
-  else markPortalDealSeen(id);
+  if (!(dealsData || []).some(x => x.id === id)) return false;
+  openDealModal(id);
+  return true;
 }
 
 async function reviewHolidayRequest(id, action) {
@@ -9475,6 +9510,7 @@ async function dealToggleBool(id, field, currentVal) {
 // A deal can carry the date its client was asked to pay by. Until it is paid,
 // the Paid on cell shows that date: "due", or "overdue" once it has passed.
 const dealIso = v => (v ? String(v).slice(0, 10) : '');
+const dealCurrencySymbol = c => ({ USD: '$', EUR: '€', AED: 'AED ', PHP: '₱' }[c] || '£');
 const dealTodayIso = () => new Date().toLocaleDateString('en-CA');
 function dealPaidOnHtml(d, paidInFull, dash) {
   if (d.paid_date) return dealShortDate(d.paid_date);
@@ -14939,7 +14975,7 @@ function previewInvoice() {
     ${head}
     <div class="ig-body">
       <div class="ig-lbl">Agreement · Sponsorship &amp; benefits</div>
-      <div class="ig-doc-title">LPGP Connect Agreement 2026</div>
+      <div class="ig-doc-title">LPGP Connect Agreement</div>
       <div class="ig-doc-meta">${p.company_name ? `Prepared for ${esc(p.company_name)} · ` : ''}Invoice ${esc(p.invoice_number || '—')} · ${esc(p.date || '—')}</div>
       <div class="ig-h">Events</div>
       ${events.length ? `<ul class="ig-bul">${events.map(l => `<li>${esc(l)}</li>`).join('')}</ul>` : '<div class="ig-muted">No events picked</div>'}

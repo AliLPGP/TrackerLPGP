@@ -6204,6 +6204,11 @@ tbody tr { transition: background .14s var(--ease); }
 }
 .db-tag.is-warn  { color: var(--warning); background: var(--warning-soft); }
 .db-tag.is-alert { color: var(--negative); background: var(--negative-soft); }
+/* A row that opens what it lists (Overdue payments opens the deal) */
+.db-row-btn { width: 100%; margin: 0; border: 0; border-radius: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.db-row-btn:hover .db-list-name { color: var(--accent); }
+.db-row-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.db-overdue-sum { font-weight: 600; color: var(--negative); }
 .db-ev { padding: 10px 0; }
 .db-ev-top { display: flex; align-items: baseline; gap: 12px; }
 .db-ev-bar { height: 5px; margin: 8px 0 6px; border-radius: 1px; background: var(--surface-3); overflow: hidden; }
