@@ -10381,3 +10381,81 @@ body.is-staff .topbar-date { display: none; }
   :root .wm-launcher { width: 46px; height: 46px; right: 14px; bottom: calc(72px + env(safe-area-inset-bottom)); }
   :root .sub-action-btn { min-height: 36px; min-width: 36px; }
 }
+
+/* ── Deals on a phone: one card per deal ─────────────────────────────────────
+   Company and value at the top, the month under the name, then the other
+   columns as labelled pairs. Tapping a value edits it as in the table. */
+@media (max-width: 768px) {
+  :root .deal-table-card { background: none; border: none; box-shadow: none; overflow: visible; }
+  :root #dealsTable, :root #dealsTable tbody, :root #dealsTable tfoot { display: block; width: 100%; min-width: 0; }
+  :root #dealsTable thead, :root #dealsTable colgroup { display: none; }
+  :root #dealsTable tbody tr.deal-row {
+    position: relative; display: grid; grid-template-columns: 1fr 1fr; column-gap: 14px;
+    margin: 0 0 10px; padding: 12px 14px 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface);
+  }
+  :root #dealsTable tbody tr.deal-row > td {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0;
+    height: auto; min-height: 34px; padding: 5px 0; border: none; border-bottom: 1px solid var(--ledger-line);
+    background: none !important; text-align: right; white-space: nowrap; overflow: hidden; font-size: 13px;
+  }
+  :root #dealsTable tbody tr.deal-row > td::before {
+    content: attr(data-label); flex: none; font: 600 10.5px/1.2 var(--font-sans); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); text-align: left;
+  }
+  /* Labels, column by column */
+  #dealsTable tbody tr.deal-row > td:nth-child(5)::before  { content: 'Paid'; }
+  #dealsTable tbody tr.deal-row > td:nth-child(6)::before  { content: 'VAT'; }
+  #dealsTable tbody tr.deal-row > td:nth-child(7)::before  { content: 'Invoiced'; }
+  #dealsTable tbody tr.deal-row > td:nth-child(8)::before  { content: 'Paid on'; }
+  #dealsTable tbody tr.deal-row > td:nth-child(9)::before  { content: 'Bank'; }
+  #dealsTable tbody tr.deal-row > td:nth-child(10)::before { content: 'Inv #'; }
+  #dealsTable tbody tr.deal-row > td:nth-child(11)::before { content: 'Files'; }
+  #dealsTable tbody tr.deal-row > td:nth-child(12)::before { content: 'Signed'; }
+  #dealsTable tbody tr.deal-row > td:nth-child(13)::before { content: 'Sold by'; }
+  #dealsTable tbody tr.deal-row > td:nth-child(14)::before { content: 'Notes'; }
+  /* Flag and select: top right of the card */
+  :root #dealsTable tbody tr.deal-row > td.deal-td-mark { position: absolute; top: 8px; right: 8px; min-height: 0; padding: 0; border: none; }
+  :root #dealsTable tbody tr.deal-row > td.deal-td-mark::before { content: none; }
+  :root #dealsTable .deal-select-cb { opacity: 1; width: 18px; height: 18px; }
+  :root #dealsTable .deal-flag svg { width: 17px; height: 17px; }
+  /* Company across the top, the month under it on the left, the value on the right */
+  :root #dealsTable tbody tr.deal-row > td:nth-child(3) {
+    grid-column: 1 / -1; order: -2; justify-content: flex-start; min-height: 0; padding: 0 64px 4px 0 !important; border: none; text-align: left; white-space: normal;
+  }
+  :root #dealsTable tbody tr.deal-row > td:nth-child(3) .deal-co-link { font-size: 15.5px; }
+  :root #dealsTable tbody tr.deal-row > td:nth-child(2) { order: -1; justify-content: flex-start; text-align: left; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+  :root #dealsTable tbody tr.deal-row > td:nth-child(4) { order: -1; justify-content: flex-end; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+  :root #dealsTable tbody tr.deal-row > td:nth-child(4) .deal-figure { font-size: 17px; }
+  :root #dealsTable tbody tr.deal-row > td:nth-child(2)::before, :root #dealsTable tbody tr.deal-row > td:nth-child(4)::before { content: none; }
+  :root #dealsTable td.deal-share { flex-direction: row; }
+  :root #dealsTable td.deal-share small { display: none; }
+  /* Notes across the card, shown even where the wide table hides them */
+  :root #dealsTable tbody tr.deal-row > td.deal-td-notes { grid-column: 1 / -1; padding: 6px 0; font-size: 13px; }
+  :root #dealsTable tbody tr.deal-row > td.deal-td-notes > * { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  /* Actions: always there, along the bottom */
+  :root #dealsTable tbody tr.deal-row > td.deal-act-cell { grid-column: 1 / -1; justify-content: flex-end; gap: 8px; padding: 8px 0 2px; border: none; overflow: visible; }
+  :root #dealsTable tbody tr.deal-row > td.deal-act-cell::before { content: none; }
+  :root #dealsTable .deal-act-float { position: static; transform: none; }
+  :root #dealsTable .deal-act-invoice { opacity: 1; width: auto; height: 36px; padding: 0 14px; box-shadow: none; }
+  :root #dealsTable .deal-act-invoice span { display: inline; }
+  :root #dealsTable .deal-act-del { opacity: 1; width: 36px; height: 36px; border-color: var(--border); }
+  /* The new deal row is a card of boxes too */
+  :root #dealsTable tbody tr.deal-draft { background: var(--accent-soft); border-color: var(--accent); }
+  :root #dealsTable tbody tr.deal-draft > td { overflow: visible; }
+  :root #dealsTable tbody tr.deal-draft > td:nth-child(2)::before { content: none; }
+  :root #dealsTable tbody tr.deal-draft > td.deal-td-mark { position: static; grid-column: 1 / -1; order: -3; }
+  :root #dealsTable tbody tr.deal-draft > td:nth-child(3) { padding-right: 0 !important; }
+  :root #dealsTable tr.deal-draft .deal-inline-input, :root #dealsTable tr.deal-draft select.deal-inline-select { width: 60%; height: 34px; font-size: 14px; }
+  :root #dealsTable tr.deal-draft > td:nth-child(3) .deal-inline-input { width: 100%; }
+  :root #dealsTable tr.deal-draft .deal-inline-period { flex-direction: row; gap: 6px; }
+  :root #dealsTable tr.deal-draft .deal-inline-period select.deal-inline-select { width: 72px; }
+  :root #dealsTable tr.deal-draft .deal-draft-money { width: 100%; }
+  :root #dealsTable tr.deal-draft .deal-draft-money .deal-inline-input { width: auto; flex: 1; }
+  :root #dealsTable tr.deal-draft .deal-draft-money select.deal-inline-select { width: 44px; }
+  :root #dealsTable tr.deal-draft td.deal-td-by .cbx { width: 60%; }
+  :root #dealsTable tr.deal-draft td.deal-td-by .cbx:focus-within { position: static; transform: none; width: 60%; }
+  :root .deal-draft-save, :root .deal-draft-cancel { width: 40px; height: 36px; }
+  /* Totals: one card under the list */
+  :root #dealsTable tfoot tr { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-2); }
+  :root #dealsTable tfoot td { display: block; padding: 0 !important; border: none !important; background: none !important; }
+  :root #dealsTable tfoot td:last-child { flex-basis: 100%; }
+}
