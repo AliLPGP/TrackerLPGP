@@ -159,6 +159,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       window.history.replaceState({}, '', '/');
     }
   } catch (e) { /* no-op */ }
+  histInit();
 
   // Notification bell — admin only
   if (currentUser.role === 'admin') {
@@ -359,6 +360,7 @@ function navigate(page) {
   // Opening a page always fetches it fresh, so what colleagues changed shows up
   if (page !== 'employee' && PAGE_LOADERS[page]) PAGE_LOADERS[page]();
   _lastPageRefresh = Date.now();
+  histPagePushed(page);
 }
 
 // ─── SPENDING (admin) ────────────────────────────────────────────────────────
@@ -2163,6 +2165,8 @@ async function openEmployeeProfile(empId, opts = {}) {
   }
   _profileMode = asPage ? 'page' : 'drawer';
   _profileEmpId = empId;
+  // Back to this person's page brings them up again
+  if (asPage && history.state?.page === 'employee') history.replaceState({ ...history.state, emp: empId }, '');
   if (asPage) document.getElementById('pageTitle').textContent = 'Employee profile';
 
   const year = new Date().getFullYear();
@@ -6042,20 +6046,114 @@ function calNextMonth() {
 function openModal(id) { document.getElementById(id).classList.add('open'); }
 function closeModal(id) { document.getElementById(id).classList.remove('open'); }
 
-// Esc closes the topmost open modal (covers class-based and inline-display overlays)
-document.addEventListener('keydown', e => {
-  if (e.key !== 'Escape') return;
-  const overlays = Array.from(document.querySelectorAll('.modal-overlay')).filter(m =>
+// The windows open over the page (covers class-based and inline-display overlays)
+function openOverlays() {
+  return Array.from(document.querySelectorAll('.modal-overlay')).filter(m =>
     m.classList.contains('open') || m.classList.contains('active') || m.style.display === 'flex');
+}
+// Close the topmost open window; false when none is open
+function closeTopModal() {
+  const overlays = openOverlays();
   // (on top: the highest layer, and among equals the one opened last, which is later in the page)
   const layer = m => Number(getComputedStyle(m).zIndex) || 0;
   const top = overlays.reduce((best, m) => (!best || layer(m) >= layer(best) ? m : best), null);
-  if (!top) return;
-  if (top.id === 'paySlipsModal') { closePaySlips(); return; }
+  if (!top) return false;
+  if (top.id === 'paySlipsModal') { closePaySlips(); return true; }
   if (top.classList.contains('open')) top.classList.remove('open');
   else if (top.classList.contains('active')) top.remove();
   else top.style.display = 'none';
-});
+  return true;
+}
+// Esc closes the topmost open window
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeTopModal(); });
+
+// ── The phone's Back button ─────────────────────────────────────────────────
+// Every page opened, and every window or menu opened over it, is a step in the
+// browser history, so Back closes what is open, then goes to the page before,
+// instead of leaving the app. On the first page Back says so once, and leaves
+// on the second press.
+let _histReady = false;     // set up once the first page is showing
+let _histFromPop = false;   // a page change that Back itself asked for
+let _histLayers = 0;        // history steps standing for open windows and menus
+let _histSkip = 0;          // Back presses the app made itself, to ignore
+let _histHome = 'dashboard';
+let _histExitAt = 0;
+function histPage() { return (document.querySelector('.page.active')?.id || 'page-dashboard').replace('page-', ''); }
+// Windows, the quick search and the phone menu, all counted as layers over the page
+function histOpenLayers() {
+  return openOverlays().length
+    + (document.getElementById('qsOverlay')?.classList.contains('open') ? 1 : 0)
+    + (document.querySelector('.sidebar')?.classList.contains('open') ? 1 : 0)
+    + (document.getElementById('empDrawer')?.classList.contains('open') ? 1 : 0);
+}
+function histCloseTopLayer() {
+  if (document.getElementById('qsOverlay')?.classList.contains('open')) { qsClose(); return true; }
+  if (closeTopModal()) return true;
+  if (document.getElementById('empDrawer')?.classList.contains('open')) { closeEmployeeProfile(); return true; }
+  if (document.querySelector('.sidebar')?.classList.contains('open')) { closeMobileNav(); return true; }
+  return false;
+}
+function histPagePushed(page) {
+  if (!_histReady || _histFromPop || history.state?.page === page && !history.state?.layer) return;
+  // A page opened from a window or the menu takes over that step (any further
+  // steps under it are skipped by Back), so no press is wasted
+  if (_histLayers > 0) { _histLayers = 0; history.replaceState({ lpgp: 1, page }, ''); return; }
+  history.pushState({ lpgp: 1, page }, '');
+}
+let _histSyncQueued = false;
+function histSyncLayers() {
+  if (_histSyncQueued) return;
+  _histSyncQueued = true;
+  queueMicrotask(() => {
+    _histSyncQueued = false;
+    if (!_histReady) return;
+    const n = histOpenLayers();
+    while (n > _histLayers) { _histLayers++; history.pushState({ lpgp: 1, page: histPage(), layer: _histLayers }, ''); }
+    // Closed with its own button: take its step off too, so Back is not wasted on it
+    if (n < _histLayers) { const k = _histLayers - n; _histLayers = n; _histSkip += k; history.go(-k); }
+  });
+}
+// Back (or forward) to a page: a person's page opens that person again
+function histShow(st) {
+  _histFromPop = true;
+  try {
+    if (st.page === 'employee' && st.emp) openEmployeeProfile(st.emp);
+    else if (st.page !== 'employee') navigate(st.page);
+    else history.back();   // a person's page with no one to show
+  } finally { _histFromPop = false; }
+}
+function histInit() {
+  _histHome = histPage();
+  history.replaceState({ lpgp: 1, root: true }, '', '/');
+  history.pushState({ lpgp: 1, page: _histHome }, '');
+  _histReady = true;
+  new MutationObserver(histSyncLayers).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'style'] });
+  window.addEventListener('popstate', e => {
+    if (_histSkip > 0) { _histSkip--; return; }
+    const st = e.state || {};
+    if (_histLayers > 0) {
+      _histLayers--;
+      if (!histCloseTopLayer()) _histLayers = histOpenLayers();
+      return;
+    }
+    // A step left by a window that a page change replaced: nothing to close, so carry on back
+    if (st.layer) { if (st.page && st.page !== histPage()) histShow(st); else history.back(); return; }
+    if (st.root) {
+      if (histPage() !== _histHome) {
+        history.pushState({ lpgp: 1, page: _histHome }, '');
+        _histFromPop = true; try { navigate(_histHome); } finally { _histFromPop = false; }
+      } else if (Date.now() - _histExitAt < 2500) {
+        history.back();      // the second press: leave the app
+      } else {
+        _histExitAt = Date.now();
+        history.pushState({ lpgp: 1, page: _histHome }, '');
+        showToast('Press back again to close the app', 'info', 2500);
+      }
+      return;
+    }
+    if (st.page && (st.page !== histPage() || st.page === 'employee' && st.emp && st.emp !== _profileEmpId)) histShow(st);
+  });
+}
 function today() { return new Date().toISOString().slice(0, 10); }
 function formatDate(d) {
   return new Date(d + 'T12:00:00').toLocaleDateString('en-US', { weekday:'long', year:'numeric', month:'long', day:'numeric' });
