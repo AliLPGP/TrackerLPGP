@@ -13155,7 +13155,7 @@ function renderDealPackageRows() {
   const checked = Array.from(document.querySelectorAll('#dealEventsCheckboxes input[type="checkbox"]:checked'));
   const sym = { GBP:'£', USD:'$', AED:'AED ', PHP:'₱', EUR:'€' }[document.getElementById('dealCurrency')?.value] || '';
   if (!checked.length) {
-    rows.innerHTML = '<div style="font:500 12px/1 var(--font-mono);color:var(--muted);padding:6px 0">Select events above to allocate a custom package to each.</div>';
+    rows.innerHTML = '<div style="font:500 12px/1 var(--font-mono);color:var(--muted);padding:6px 0">Press + Add event, or tick events above, to give each its own package.</div>';
     return;
   }
   rows.innerHTML = checked.map(cb => {
@@ -13164,18 +13164,19 @@ function renderDealPackageRows() {
     const existing = _dealPackages[evId] || {};
     const seriesId = pkgSeriesId(_dealEvsCache.find(e => e.id === evId));
     const brochure = seriesId ? `<div class="dpr-brochure"><span class="pkg-pick-lbl" aria-hidden="true">Brochure package</span><select data-search aria-label="Package from the brochure for ${esc(label)}" onchange="dealUseRowPackage(${evId}, '${esc(seriesId)}', this.value)">${pkgOptions(seriesId, existing.label)}</select></div>` : '';
-    return `<div class="deal-package-item"><div class="deal-package-row">
+    return `<div class="deal-package-item" data-ev="${evId}"><div class="deal-package-row">
       <span class="dpr-name" title="${esc(label)}">${esc(label)}</span>
-      <input type="text" placeholder="Package e.g. Exhibitor" value="${esc(existing.label || '')}"
+      <input type="text" class="dpr-label" placeholder="Package e.g. Exhibitor" value="${esc(existing.label || '')}"
         style="width:150px" oninput="dealPackageEdit(${evId},'label',this.value)">
       <span style="font:600 12px/1 var(--font-mono);color:var(--muted)">${sym}</span>
       <input type="number" min="0" step="0.01" placeholder="0.00" value="${existing.amount != null ? existing.amount : ''}"
         style="width:100px" oninput="dealPackageEdit(${evId},'amount',this.value)">
+      <button type="button" class="ig-ev-del" title="Take this event off" aria-label="Take ${esc(label)} off" onclick="dealRemoveEvent(${evId})">✕</button>
     </div>${brochure}
     <textarea class="dpr-details" rows="2" placeholder="Package details for this event, one per line (goes on the invoice)"
       oninput="dealPackageEdit(${evId},'details',this.value)">${esc(existing.details || '')}</textarea></div>`;
   }).join('');
-  const total = Object.values(_dealPackages).reduce((s, p) => s + (parseFloat(p.amount) || 0), 0);
+  const total = dealPackageSum();
   const dealAmount = parseFloat(document.getElementById('dealAmount').value) || 0;
   const diff = dealAmount - total;
   rows.innerHTML += `<div style="font:600 11px/1 var(--font-mono);color:${Math.abs(diff) < 0.01 ? 'var(--positive)' : 'var(--warning)'};padding:2px 2px 0">
@@ -13183,14 +13184,59 @@ function renderDealPackageRows() {
   </div>`;
 }
 
+// What the ticked events' own amounts add up to
+function dealPackageSum() {
+  return Array.from(document.querySelectorAll('#dealEventsCheckboxes input[type="checkbox"]:checked'))
+    .reduce((s, cb) => s + (parseFloat(_dealPackages[parseInt(cb.value, 10)]?.amount) || 0), 0);
+}
+
+// A deal value that was empty, or matched the events' amounts, stays their total
+function dealPackageKeepTotal(before) {
+  const el = document.getElementById('dealAmount');
+  const now = parseFloat(el.value);
+  if (el.value !== '' && !(Math.abs(now - before) < 0.005)) return;
+  const sum = Math.round(dealPackageSum() * 100) / 100;
+  const next = sum ? String(sum) : (el.value === '' ? '' : el.value);
+  if (next === el.value) return;
+  el.value = next;
+  updateDealMoneySummary();
+}
+
+// + Add event: another event on the deal, with its own package, details and
+// amount. Turns the custom package split on.
+function dealAddEvent(btn) {
+  if (!_dealPackageMode) toggleDealPackageMode();
+  const taken = new Set(Array.from(document.querySelectorAll('#dealEventsCheckboxes input[type="checkbox"]:checked')).map(cb => parseInt(cb.value, 10)));
+  evAddPicker(btn, _dealEvsCache, taken, getDealPeriod().fiscal_year || '', v => {
+    const cb = document.querySelector(`#dealEventsCheckboxes input[type="checkbox"][value="${CSS.escape(v)}"]`);
+    if (!cb) return;
+    cb.checked = true;
+    onDealEventCheck(cb);
+    const row = document.querySelector(`#dealPackageRows .deal-package-item[data-ev="${CSS.escape(v)}"]`);
+    if (row) { row.scrollIntoView({ block: 'nearest' }); row.querySelector('.dpr-label')?.focus(); }
+  });
+}
+
+function dealRemoveEvent(evId) {
+  const cb = document.querySelector(`#dealEventsCheckboxes input[type="checkbox"][value="${evId}"]`);
+  if (!cb) return;
+  const before = dealPackageSum();
+  cb.checked = false;
+  delete _dealPackages[evId];
+  dealPackageKeepTotal(before);
+  onDealEventCheck(cb);
+}
+
 function dealPackageEdit(evId, field, value) {
   if (!_dealPackages[evId]) _dealPackages[evId] = {};
-  _dealPackages[evId][field] = field === 'amount' ? value : value;
+  const before = dealPackageSum();
+  _dealPackages[evId][field] = value;
+  if (field === 'amount') dealPackageKeepTotal(before);
   // Re-render just the totals line without losing focus: recompute totals only
   const rows = document.getElementById('dealPackageRows');
   const totalLine = rows?.lastElementChild;
   const sym = { GBP:'£', USD:'$', AED:'AED ', PHP:'₱', EUR:'€' }[document.getElementById('dealCurrency')?.value] || '';
-  const total = Object.values(_dealPackages).reduce((s, p) => s + (parseFloat(p.amount) || 0), 0);
+  const total = dealPackageSum();
   const dealAmount = parseFloat(document.getElementById('dealAmount').value) || 0;
   const diff = dealAmount - total;
   if (totalLine && totalLine.tagName === 'DIV' && totalLine.textContent.includes('Allocated')) {
@@ -13776,21 +13822,51 @@ function dsEventsBox(it) {
 }
 
 function dsEventOptions(taken) {
+  return evPickOptions(_dsEvents, taken, _ds.year);
+}
+
+// The events to pick from in a searchable list, by year (the given year first,
+// then the newest; events with no date yet last), each in date order
+function evPickOptions(evs, taken, firstYear) {
   const yearOf = ev => String(ev.programme_year || String(ev.event_date || '').slice(0, 4) || '') || 'No date yet';
   const when = ev => (ev.date_tbc === 'date' || !ev.event_date) ? '9999' : String(ev.event_date).slice(0, 10);
   const groups = new Map();
-  for (const ev of _dsEvents) {
+  for (const ev of evs) {
     if (taken.has(ev.id)) continue;
     const y = yearOf(ev);
     if (!groups.has(y)) groups.set(y, []);
     groups.get(y).push(ev);
   }
-  // The sheet's year first, then the newest; events with no date yet last
-  const rank = y => (y === String(_ds.year) ? 0 : y === 'No date yet' ? 2 : 1);
+  const rank = y => (y === String(firstYear) ? 0 : y === 'No date yet' ? 2 : 1);
   const years = [...groups.keys()].sort((a, b) => rank(a) - rank(b) || b.localeCompare(a));
   const opt = ev => `<option value="${ev.id}" data-sub="${esc([fmtEventDate(ev, { long: true }), ev.location].filter(Boolean).join(' · '))}">${esc(ev.name)}</option>`;
   return '<option value="">Type to search the events</option>' + years.map(y =>
     `<optgroup label="${esc(y)}">${groups.get(y).sort((a, b) => when(a).localeCompare(when(b)) || a.name.localeCompare(b.name)).map(opt).join('')}</optgroup>`).join('');
+}
+
+// "+ Add event": the button turns into a searchable list of the events not on
+// yet. Picking one hands it to onPick; leaving without a pick brings the button back.
+function evAddPicker(btn, evs, taken, firstYear, onPick, otherLabel) {
+  const sel = document.createElement('select');
+  sel.dataset.search = '';
+  sel.className = 'ev-add-pick';
+  sel.setAttribute('aria-label', 'Event to add');
+  sel.innerHTML = evPickOptions(evs, taken, firstYear) +
+    (otherLabel ? `<optgroup label="Not in the list"><option value="other">${esc(otherLabel)}</option></optgroup>` : '');
+  btn.hidden = true;
+  btn.after(sel);
+  cbxEnhance(sel);
+  const st = _cbxOf.get(sel);
+  const done = () => { (st ? st.wrap : sel).remove(); btn.hidden = false; };
+  sel.addEventListener('change', () => {
+    const v = sel.value;
+    if (!v) return;
+    setTimeout(() => { done(); onPick(v); }, 0);
+  });
+  if (!st) return;
+  st.input.addEventListener('blur', () => setTimeout(() => { if (sel.isConnected && !sel.value && _cbxOpen !== st) done(); }, 120));
+  st.input.focus();
+  cbxShow(st);
 }
 
 function dsOpenEventPick(line, btn) {
@@ -14906,7 +14982,7 @@ function igApplySplit() {
 function igRenderRows() {
   const rows = document.getElementById('igPackageRows');
   const sel = igSelected();
-  if (!sel.length) { rows.innerHTML = '<div class="ig-rows-empty">Tick events above to give each its own package.</div>'; return; }
+  if (!sel.length) { rows.innerHTML = '<div class="ig-rows-empty">Press + Add event, or tick events above, to give each its own package.</div>'; return; }
   const sym = igSym().trim();
   rows.innerHTML = sel.map(s => {
     const r = _igRows[s.key] || {};
@@ -14917,9 +14993,38 @@ function igRenderRows() {
       <input type="text" class="igr-label" placeholder="Package e.g. Exhibitor" value="${esc(r.label || '')}" oninput="igRowEdit('${s.key}','label',this.value)">
       <span class="dpr-sym">${esc(sym)}</span>
       <input type="number" class="igr-amount" min="0" step="0.01" placeholder="0.00" value="${r.amount != null ? esc(String(r.amount)) : ''}" oninput="igRowEdit('${s.key}','amount',this.value)">
+      <button type="button" class="ig-ev-del" title="Take this event off" aria-label="Take ${esc(s.name)} off" onclick="igRemoveEvent('${s.key}')">✕</button>
     </div>${brochure}
     <textarea class="dpr-details igr-details" rows="2" placeholder="Package details for this event, one per line (goes on the invoice)" oninput="igRowEdit('${s.key}','details',this.value)">${esc(r.details || '')}</textarea></div>`;
   }).join('');
+}
+
+// + Add event: another event on the invoice, with its own package, details and
+// amount (the amounts add up to the invoice amount). Turns the custom split on.
+function igAddEvent(btn) {
+  if (!_igSplit) igToggleSplit();
+  const taken = new Set(igSelected().filter(s => s.ev).map(s => s.ev.id));
+  const deal = dealsData.find(d => d.id === parseInt(document.getElementById('igDealId').value, 10));
+  evAddPicker(btn, _igEvents, taken, deal ? dealYearOf(deal) : '', v => {
+    if (v === 'other') { igAddOtherEvent(); return; }
+    const cb = document.querySelector(`#igEventsChecks input[type="checkbox"][value="${CSS.escape(v)}"]`);
+    if (!cb) return;
+    cb.checked = true;
+    igOnEventCheck(cb);
+    const row = document.querySelector(`#igPackageRows .deal-package-item[data-key="e${CSS.escape(v)}"]`);
+    if (row) { row.scrollIntoView({ block: 'nearest' }); row.querySelector('.igr-label')?.focus(); }
+  }, 'Type an event that is not in the list');
+}
+
+function igRemoveEvent(key) {
+  if (key.startsWith('e')) {
+    const cb = document.querySelector(`#igEventsChecks input[type="checkbox"][value="${CSS.escape(key.slice(1))}"]`);
+    if (cb) { cb.checked = false; igOnEventCheck(cb); }
+  } else {
+    document.querySelector(`#igOtherEvents input[data-key="${CSS.escape(key)}"]`)?.closest('.ig-other')?.remove();
+    delete _igRows[key];
+    igEventsChanged();
+  }
 }
 
 function igRowEdit(key, field, value) {
