@@ -10459,3 +10459,23 @@ body.is-staff .topbar-date { display: none; }
   :root #dealsTable tfoot td { display: block; padding: 0 !important; border: none !important; background: none !important; }
   :root #dealsTable tfoot td:last-child { flex-basis: 100%; }
 }
+
+/* ── "+ Add event" in the deal and invoice windows: another event, its own package ── */
+.ev-add-btn {
+  display: inline-flex; align-items: center; min-height: 34px; margin-top: 10px; padding: 0 14px;
+  border: 1px dashed var(--border-bright); border-radius: 3px; background: none;
+  color: var(--accent); font: 600 13px/1 var(--font-sans); cursor: pointer;
+}
+.ev-add-btn:hover, .ev-add-btn:focus-visible { border-color: var(--accent); background: var(--accent-soft); }
+.ev-add-btn[hidden] { display: none; }
+.ev-add-btn + .cbx { display: flex; width: 100%; margin-top: 10px; }
+.deal-package-row .ig-ev-del { width: 26px; height: 26px; }
+/* On a phone each event's row reads: the event, then its package, then the price and ✕ */
+@media (max-width: 768px) {
+  .deal-package-row { flex-wrap: wrap; }
+  .deal-package-row .dpr-name, .ig-evsec .deal-package-row .dpr-name { flex: 1 1 100%; }
+  :root .dm .deal-package-row input[type="text"], .ig-evsec .deal-package-row input.igr-label { flex: 1 1 100%; width: auto !important; }
+  :root .dm .deal-package-row input[type="number"], .ig-evsec .deal-package-row input.igr-amount { flex: 1 1 0; width: auto !important; min-width: 0; }
+  .deal-package-row .ig-ev-del { width: 36px; height: 36px; }
+  .ev-add-btn { min-height: 40px; }
+}

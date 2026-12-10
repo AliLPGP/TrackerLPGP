@@ -1850,9 +1850,10 @@
           <input type="text" id="dealPackageLabel" placeholder="e.g. Exhibitor, Speaker, Delegate tickets" maxlength="120">
           <label for="dealPackageDetails" class="deal-package-details-lbl">Package details <span class="dm-opt">one per line · goes on the invoice</span></label>
           <textarea id="dealPackageDetails" rows="3" placeholder="e.g.&#10;Speaker on a Panel (subject to availability)&#10;2 delegate passes"></textarea>
-          <div class="deal-package-single-hint">The package and details apply to every linked event. For a different package or amount per event, use Custom package split.</div>
+          <div class="deal-package-single-hint">The package and details apply to every linked event. For a different package or price per event, press + Add event or use Custom package split.</div>
         </div>
         <div id="dealPackageRows" class="hidden dm-package-rows"></div>
+        <button type="button" class="ev-add-btn" id="dealAddEventBtn" onclick="dealAddEvent(this)" title="Another event for this company, with its own package and price">+ Add event</button>
       </section>
 
       <section class="dm-sec">
@@ -2075,7 +2076,6 @@
         <div id="igEventsChecks" class="deal-event-checkboxes"></div>
       </div>
       <div id="igOtherEvents" class="ig-others"></div>
-      <button type="button" class="dm-link ig-add-other" onclick="igAddOtherEvent()">+ Event not in the list</button>
       <div id="igPackageSingle" class="deal-package-single">
         <div id="igBrochureWrap" class="deal-brochure" hidden>
           <div class="deal-brochure-pick">
@@ -2088,9 +2088,10 @@
         <input type="text" id="igPackageLabel" placeholder="e.g. Exhibitor, Speaker, Delegate tickets" maxlength="120">
         <label for="igPackageDetails" class="deal-package-details-lbl">Package details <span class="dm-opt">one per line · goes on the invoice</span></label>
         <textarea id="igPackageDetails" rows="3" placeholder="e.g.&#10;Speaker on a Panel (subject to availability)&#10;2 delegate passes"></textarea>
-        <div class="deal-package-single-hint">The package and details apply to every event on the invoice. For a different package or amount per event, use Custom package split.</div>
+        <div class="deal-package-single-hint">The package and details apply to every event on the invoice. For a different package or price per event, press + Add event or use Custom package split.</div>
       </div>
       <div id="igPackageRows" class="hidden dm-package-rows"></div>
+      <button type="button" class="ev-add-btn" id="igAddEventBtn" onclick="igAddEvent(this)" title="Another event for this company, with its own package and price">+ Add event</button>
     </section>
     <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin-bottom:14px">
       <div class="form-group">
