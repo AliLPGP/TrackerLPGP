@@ -98,6 +98,14 @@ function timingSafeCompare(a, b) {
   return crypto.timingSafeEqual(ah, bh);
 }
 
+// A date column as YYYY-MM-DD, whether the driver hands back a Date or a string; null when empty.
+function dateOnly(v) {
+  if (!v) return null;
+  if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v.toISOString().slice(0, 10);
+  const m = String(v).match(/^(\d{4}-\d{2}-\d{2})/);
+  return m ? m[1] : null;
+}
+
 function toNum(v) {
   if (v == null || v === '') return null;
   const n = typeof v === 'number' ? v : parseFloat(v);
@@ -277,8 +285,13 @@ function parseDate(v) {
  * @param {(dealId: number, amount: any, eventIds: any, packages: any, previous?: Record<number, string>) => Promise<void>} [deps.insertDealEvents]
  *   The tracker's own allocation writer, passed in so there is exactly one
  *   implementation of "how a deal's money is split across events".
+ * @param {(id: any, body: object) => Promise<{status: number, json: object}>} [deps.saveInvoiceDetails]
+ * @param {(body: object) => {buf: Buffer, filename: string}} [deps.renderInvoiceDoc]
+ * @param {() => Promise<{next_number: number|null, invoice_number: string|null}>} [deps.lastInvoice]
+ *   The invoice window's own save, generator and numbering (server.js), so a
+ *   document made from the sales CRM is the one the panel makes.
  */
-function createBridgeRouter({ q, ensureDb, insertDealEvents }) {
+function createBridgeRouter({ q, ensureDb, insertDealEvents, saveInvoiceDetails, renderInvoiceDoc, lastInvoice }) {
   const router = express.Router();
 
   // What the deals-only key may open: reading deals, and the handshake.
@@ -829,6 +842,91 @@ function createBridgeRouter({ q, ensureDb, insertDealEvents }) {
       );
       if (!rows.length) return res.status(404).json({ error: 'Deal not found' });
       res.json({ ok: true, deal_id: id, slot: n, name });
+    })
+  );
+
+  // --- The invoice window, from the sales CRM -------------------------------
+  // The same three steps as the panel's own window: read what the deal holds
+  // for its invoice, save what the window says back on the deal, make the
+  // Word file. Each goes through the panel's own code (server.js).
+
+  // GET /api/bridge/deals/:id/invoice-form — what the window opens with.
+  router.get(
+    '/deals/:id/invoice-form',
+    handle(async (req, res) => {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid deal id' });
+      const { rows } = await q(
+        `SELECT d.id, d.company, d.title, d.contact_name, d.contact_email, d.contact_address, d.invoice_company,
+                d.invoice_notes, d.invoice_number, d.invoice_date, d.payment_due, d.amount, d.tax_vat, d.currency,
+                d.paid_inc_vat, d.paid_date, d.bank
+           FROM deals d WHERE d.id = ?`,
+        [id]
+      );
+      if (!rows.length) return res.status(404).json({ error: 'Deal not found' });
+      const d = rows[0];
+      const { rows: events } = await q(
+        `SELECT pe.id AS event_id, pe.name AS event_name, de.allocated_amount, de.package_label, de.package_details
+           FROM deal_events de JOIN portfolio_events pe ON pe.id = de.event_id
+          WHERE de.deal_id = ? ORDER BY pe.event_date NULLS LAST, pe.name`,
+        [id]
+      );
+      const last = typeof lastInvoice === 'function' ? await lastInvoice() : { next_number: null, invoice_number: null };
+      res.json({
+        id: d.id,
+        company: d.company || d.title || '',
+        invoice_company: d.invoice_company || '',
+        contact_name: d.contact_name || '',
+        contact_email: d.contact_email || '',
+        contact_address: d.contact_address || '',
+        invoice_notes: d.invoice_notes || '',
+        invoice_number: d.invoice_number || '',
+        invoice_date: dateOnly(d.invoice_date),
+        payment_due: dateOnly(d.payment_due),
+        amount: toNum(d.amount) ?? 0,
+        tax_vat: toNum(d.tax_vat),
+        currency: d.currency || 'GBP',
+        paid_inc_vat: toNum(d.paid_inc_vat),
+        paid_date: dateOnly(d.paid_date),
+        bank: d.bank || '',
+        events: events.map((e) => ({
+          event_id: e.event_id,
+          event_name: e.event_name || '',
+          allocated_amount: toNum(e.allocated_amount) ?? 0,
+          package_label: e.package_label || '',
+          package_details: e.package_details || '',
+        })),
+        last_invoice_number: last.invoice_number || null,
+        next_invoice_number: last.next_number ?? null,
+      });
+    })
+  );
+
+  // POST /api/bridge/deals/:id/invoice-details — save the window on the deal.
+  router.post(
+    '/deals/:id/invoice-details',
+    requireWriteKey,
+    handle(async (req, res) => {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid deal id' });
+      if (typeof saveInvoiceDetails !== 'function') return res.status(501).json({ error: 'This tracker cannot save invoice details over the bridge.' });
+      const out = await saveInvoiceDetails(id, req.body || {});
+      res.status(out.status).json(out.json);
+    })
+  );
+
+  // POST /api/bridge/invoice-doc — the Word file, as base64 JSON (the bridge speaks JSON).
+  router.post(
+    '/invoice-doc',
+    requireWriteKey,
+    handle(async (req, res) => {
+      if (typeof renderInvoiceDoc !== 'function') return res.status(501).json({ error: 'This tracker cannot make invoices over the bridge.' });
+      try {
+        const { buf, filename } = renderInvoiceDoc(req.body || {});
+        res.json({ name: filename, type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', data: buf.toString('base64') });
+      } catch (e) {
+        res.status(e.status || 500).json({ error: e.message });
+      }
     })
   );
 

@@ -849,7 +849,7 @@ async function calcExcessDeductions(empId, year, annualSalary, allowance) {
 // Read-only surface for the Sales CRM (LPGP-CRM). Authenticated by the shared
 // OPS_BRIDGE_KEY secret rather than an admin cookie — the caller is a server,
 // not a browser. Mounted before the auth routes so it never inherits them.
-app.use('/api/bridge', createBridgeRouter({ q, ensureDb, insertDealEvents }));
+app.use('/api/bridge', createBridgeRouter({ q, ensureDb, insertDealEvents, saveInvoiceDetails, renderInvoiceDoc, lastInvoice }));
 // The confirmed programme, reconciled against existing events. Admin-only:
 // applying it renames rows that deals are allocated to.
 // Filling the events list from the calendar is Portfolio work: a manager needs that page
@@ -3534,16 +3534,19 @@ app.get('/api/employee/portfolio', requireAuth, async (req, res) => {
 });
 
 // GET /api/deals/last-invoice — return last invoice number used (must be before /:id routes)
+// The last invoice number used and the next one: the panel's banner and the CRM's invoice window both offer it.
+async function lastInvoice() {
+  const { rows } = await q(`SELECT id, invoice_number FROM deals WHERE invoice_number IS NOT NULL AND invoice_number != '' ORDER BY created_at DESC LIMIT 20`);
+  let maxNum = 0; let lastRow = null;
+  for (const r of rows) {
+    const m = r.invoice_number.match(/(\d+)$/);
+    if (m && parseInt(m[1]) > maxNum) { maxNum = parseInt(m[1]); lastRow = r; }
+  }
+  return lastRow ? { id: lastRow.id, invoice_number: lastRow.invoice_number, next_number: maxNum + 1 } : { id: null, invoice_number: null, next_number: null };
+}
 app.get('/api/deals/last-invoice', requireAuth, requirePage('deals'), async (req, res) => {
-  try {
-    const { rows } = await q(`SELECT id, invoice_number FROM deals WHERE invoice_number IS NOT NULL AND invoice_number != '' ORDER BY created_at DESC LIMIT 20`);
-    let maxNum = 0; let lastRow = null;
-    for (const r of rows) {
-      const m = r.invoice_number.match(/(\d+)$/);
-      if (m && parseInt(m[1]) > maxNum) { maxNum = parseInt(m[1]); lastRow = r; }
-    }
-    res.json(lastRow ? { id: lastRow.id, invoice_number: lastRow.invoice_number, next_number: maxNum + 1 } : { id: null, invoice_number: null, next_number: null });
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  try { res.json(await lastInvoice()); }
+  catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 // Each linked event's package details as they stand, read before a deal's
@@ -3772,11 +3775,12 @@ app.post('/api/deals/link-sellers', requireAuth, requirePage('deals'), async (_r
 // Save & generate in the invoice window: the invoice number and date, the
 // amount and VAT, the payment due date, and the events with their packages go
 // back on the deal. Only what is sent changes.
-app.patch('/api/deals/:id/invoice-details', requireAuth, requirePage('deals'), async (req, res) => {
-  try {
-    const b = req.body || {};
-    const { rows: [deal] } = await q('SELECT id, amount, company, title FROM deals WHERE id=?', [req.params.id]);
-    if (!deal) return res.status(404).json({ error: 'Not found' });
+// What the invoice window saves on a deal: who it is for, the number, the
+// dates, the amount and VAT, the events and packages. The ops panel's own
+// window and the sales CRM (through the bridge) both save through this.
+async function saveInvoiceDetails(id, b) {
+    const { rows: [deal] } = await q('SELECT id, amount, company, title FROM deals WHERE id=?', [id]);
+    if (!deal) return { status: 404, json: { error: 'Not found' } };
     const sets = [], params = [];
     if ('invoice_number' in b) { sets.push('invoice_number=?'); params.push(String(b.invoice_number || '').trim().slice(0, 60)); }
     // Who the invoice is for, so the window shows it again next time
@@ -3793,18 +3797,18 @@ app.patch('/api/deals/:id/invoice-details', requireAuth, requirePage('deals'), a
     for (const [k, label] of [['invoice_date', 'invoice date'], ['payment_due', 'payment due date']]) {
       if (!(k in b)) continue;
       const d = dealDate(b[k]);
-      if (d === undefined) return res.status(400).json({ error: `The ${label} is not a date` });
+      if (d === undefined) return { status: 400, json: { error: `The ${label} is not a date` } };
       sets.push(`${k}=?`); params.push(d);
     }
     let amount = parseFloat(deal.amount) || 0;
     if ('amount' in b) {
       amount = parseFloat(b.amount);
-      if (!(amount >= 0)) return res.status(400).json({ error: 'Enter the amount' });
+      if (!(amount >= 0)) return { status: 400, json: { error: 'Enter the amount' } };
       sets.push('amount=?'); params.push(amount);
     }
     if ('tax_vat' in b) {
       const vat = b.tax_vat === null || b.tax_vat === '' ? null : parseFloat(b.tax_vat);
-      if (vat !== null && !(vat >= 0)) return res.status(400).json({ error: 'Enter the VAT as a number' });
+      if (vat !== null && !(vat >= 0)) return { status: 400, json: { error: 'Enter the VAT as a number' } };
       sets.push('tax_vat=?'); params.push(vat);
     }
     if (sets.length) await q(`UPDATE deals SET ${sets.join(', ')} WHERE id=?`, [...params, deal.id]);
@@ -3817,7 +3821,12 @@ app.patch('/api/deals/:id/invoice-details', requireAuth, requirePage('deals'), a
       const fy = await programmeYearForEvents(pkgs.map(p => p.event_id));
       if (Number.isInteger(fy)) await q('UPDATE deals SET fiscal_year=? WHERE id=?', [fy, deal.id]);
     }
-    res.json({ ok: true });
+  return { status: 200, json: { ok: true } };
+}
+app.patch('/api/deals/:id/invoice-details', requireAuth, requirePage('deals'), async (req, res) => {
+  try {
+    const out = await saveInvoiceDetails(req.params.id, req.body || {});
+    res.status(out.status).json(out.json);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 app.patch('/api/deals/:id/stage', requireAuth, requirePage('deals'), async (req, res) => {
@@ -4636,10 +4645,12 @@ function invoiceBoxes(packages, events) {
   });
 }
 
-app.post('/api/generate-invoice', requireAuth, requirePage('deals'), async (req, res) => {
-  try {
+// The invoice and agreement as a Word file, from what the invoice window
+// collected. The ops panel and the sales CRM (through the bridge) both make
+// their documents here, so the two are the same file.
+function renderInvoiceDoc(body = {}) {
     const templatePath = path.join(__dirname, 'public', 'invoice_template.docx');
-    if (!fs.existsSync(templatePath)) return res.status(404).json({ error: 'Invoice template not found' });
+    if (!fs.existsSync(templatePath)) throw Object.assign(new Error('Invoice template not found'), { status: 404 });
     const content = fs.readFileSync(templatePath, 'binary');
     const zip = new PizZip(content);
     const doc = new Docxtemplater(zip, {
@@ -4652,13 +4663,13 @@ app.post('/api/generate-invoice', requireAuth, requirePage('deals'), async (req,
       invoice_number = '', date = '', event_name = '', package_name = '',
       amount_ex_vat = '', vat_amount = '', total_due = '', client_name = '',
       benefits = [], additional_notes = ''
-    } = req.body;
+    } = body;
     const benefitsArr = Array.isArray(benefits) ? benefits : String(benefits).split('\n').map(s => s.trim()).filter(Boolean);
     // Each package is a "Package name:" line with its bullet points under it.
     // Older callers send one flat benefits list under package_name.
     const clean = v => String(v == null ? '' : v).trim();
-    const packages = Array.isArray(req.body.packages)
-      ? req.body.packages.map(p => ({ title: clean(p && p.title), items: (Array.isArray(p && p.items) ? p.items : []).map(clean).filter(Boolean),
+    const packages = Array.isArray(body.packages)
+      ? body.packages.map(p => ({ title: clean(p && p.title), items: (Array.isArray(p && p.items) ? p.items : []).map(clean).filter(Boolean),
                                       events: Array.isArray(p && p.events) ? p.events.map(clean).filter(Boolean) : null }))
           .filter(p => p.title || p.items.length || (p.events && p.events.length))
       : (package_name || benefitsArr.length ? [{ title: clean(package_name), items: benefitsArr.map(clean).filter(Boolean) }] : []);
@@ -4666,7 +4677,7 @@ app.post('/api/generate-invoice', requireAuth, requirePage('deals'), async (req,
     const has_vat = parseFloat(String(vat_amount).replace(/[^0-9.]/g, '')) > 0;
     // What to make: the invoice and the agreement (the usual), the invoice on
     // its own (e.g. a paid copy to send) or the agreement on its own.
-    const kind = ['invoice', 'agreement'].includes(req.body.doc_kind) ? req.body.doc_kind : 'both';
+    const kind = ['invoice', 'agreement'].includes(body.doc_kind) ? body.doc_kind : 'both';
     const show_invoice = kind !== 'agreement', show_agreement = kind !== 'invoice';
     const events = String(event_name || '').split('\n').map(clean).filter(Boolean);
     const boxes = invoiceBoxes(packages, events);
@@ -4676,9 +4687,9 @@ app.post('/api/generate-invoice', requireAuth, requirePage('deals'), async (req,
       : [events.join(' · '), boxes.map(b => b.pkg).filter(Boolean).join(' · ')].filter(Boolean).join('\n');
     // Paid copy: the same invoice marked PAID, for clients who need a receipt
     // (Stripe bookings get none from us otherwise). Only the invoice says so.
-    const paid = req.body.paid === true && show_invoice;
-    const paidDate = clean(req.body.paid_date), paidMethod = clean(req.body.paid_method);
-    const due = paid ? '' : invoiceDueText(req.body.payment_due);
+    const paid = body.paid === true && show_invoice;
+    const paidDate = clean(body.paid_date), paidMethod = clean(body.paid_method);
+    const due = paid ? '' : invoiceDueText(body.payment_due);
     const terms_main = paid
       ? `Paid in full${paidDate ? ` on ${paidDate}` : ''}${paidMethod ? ` by ${paidMethod}` : ''}. Thank you.`
       : due ? `Payment is due by ${due}` : 'Payment is due within 7 days from invoice date';
@@ -4700,10 +4711,15 @@ app.post('/api/generate-invoice', requireAuth, requirePage('deals'), async (req,
       terms_main, terms_extra });
     const buf = doc.getZip().generate({ type: 'nodebuffer', compression: 'DEFLATE' });
     const filename = `LPGPCONNECTCOMLTD${invoice_number || 'DRAFT'}${{ invoice: '-INVOICE', agreement: '-AGREEMENT' }[kind] || ''}${paid ? '-PAID' : ''}.docx`;
+  return { buf, filename };
+}
+app.post('/api/generate-invoice', requireAuth, requirePage('deals'), async (req, res) => {
+  try {
+    const { buf, filename } = renderInvoiceDoc(req.body || {});
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.send(buf);
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 
 // ── Wasteman memory helpers ───────────────────────────────────────────────────
