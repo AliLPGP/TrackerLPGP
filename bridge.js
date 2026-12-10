@@ -909,6 +909,36 @@ function createBridgeRouter({ q, ensureDb, insertDealEvents, saveInvoiceDetails,
     })
   );
 
+  // GET /api/bridge/deals/:id/invoice/:n — the file on the deal (1: invoice or agreement, 2: the signed copy), as base64 JSON.
+  router.get(
+    '/deals/:id/invoice/:n',
+    handle(async (req, res) => {
+      const id = Number(req.params.id);
+      const n = Number(req.params.n);
+      if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid deal id' });
+      if (n !== 1 && n !== 2) return res.status(400).json({ error: 'Invoice slot must be 1 or 2' });
+      const { rows } = await q(`SELECT invoice${n}_name AS name, invoice${n}_data AS data FROM deals WHERE id = ?`, [id]);
+      if (!rows.length) return res.status(404).json({ error: 'Deal not found' });
+      if (!rows[0].data) return res.status(404).json({ error: 'No file on the deal' });
+      res.json({ name: rows[0].name || `Invoice ${n}`, data: rows[0].data });
+    })
+  );
+
+  // DELETE /api/bridge/deals/:id/invoice/:n — take the file off the deal, as the panel's own remove does.
+  router.delete(
+    '/deals/:id/invoice/:n',
+    requireWriteKey,
+    handle(async (req, res) => {
+      const id = Number(req.params.id);
+      const n = Number(req.params.n);
+      if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid deal id' });
+      if (n !== 1 && n !== 2) return res.status(400).json({ error: 'Invoice slot must be 1 or 2' });
+      const { rows } = await q(`UPDATE deals SET invoice${n}_name = NULL, invoice${n}_data = NULL WHERE id = ? RETURNING id`, [id]);
+      if (!rows.length) return res.status(404).json({ error: 'Deal not found' });
+      res.json({ ok: true, deal_id: id, slot: n });
+    })
+  );
+
   // --- The invoice window, from the sales CRM -------------------------------
   // The same three steps as the panel's own window: read what the deal holds
   // for its invoice, save what the window says back on the deal, make the
@@ -923,7 +953,7 @@ function createBridgeRouter({ q, ensureDb, insertDealEvents, saveInvoiceDetails,
       const { rows } = await q(
         `SELECT d.id, d.company, d.title, d.contact_name, d.contact_email, d.contact_address, d.invoice_company,
                 d.invoice_notes, d.invoice_number, d.invoice_date, d.payment_due, d.amount, d.tax_vat, d.currency,
-                d.paid_inc_vat, d.paid_date, d.bank
+                d.paid_inc_vat, d.paid_date, d.bank, d.invoice1_name, d.invoice2_name, d.invoice_agreement_sent
            FROM deals d WHERE d.id = ?`,
         [id]
       );
@@ -953,6 +983,9 @@ function createBridgeRouter({ q, ensureDb, insertDealEvents, saveInvoiceDetails,
         paid_inc_vat: toNum(d.paid_inc_vat),
         paid_date: dateOnly(d.paid_date),
         bank: d.bank || '',
+        invoice_file: d.invoice1_name || '',
+        signed_file: d.invoice2_name || '',
+        invoice_agreement_sent: Boolean(d.invoice_agreement_sent),
         events: events.map((e) => ({
           event_id: e.event_id,
           event_name: e.event_name || '',

@@ -142,6 +142,17 @@ async function q(sql, params = []) {
     }
     return { rows: deal ? [{ id: deal.id }] : [] };
   }
+  if (/^\s*UPDATE deals SET invoice(\d)_name = NULL/i.test(sql)) {
+    const n = sql.match(/invoice(\d)_name/)[1];
+    const deal = DB.deals.find((d) => d.id === Number(params[0]));
+    if (deal) { deal[`invoice${n}_name`] = null; deal[`invoice${n}_data`] = null; }
+    return { rows: deal ? [{ id: deal.id }] : [] };
+  }
+  if (/^\s*SELECT invoice(\d)_name AS name, invoice\d_data AS data FROM deals/i.test(sql)) {
+    const n = sql.match(/invoice(\d)_name/)[1];
+    const deal = DB.deals.find((d) => d.id === Number(params[0]));
+    return { rows: deal ? [{ name: deal[`invoice${n}_name`], data: deal[`invoice${n}_data`] }] : [] };
+  }
   if (/^\s*UPDATE deals SET invoice\d_name/i.test(sql)) {
     const [name, data, id] = params;
     const deal = DB.deals.find((d) => d.id === Number(id));
@@ -484,6 +495,13 @@ const server = app.listen(0, async () => {
     (await post(`/deals/${created.id}/invoice/3`, { name: 'a', data: 'b' })).status === 400
   );
   check('missing data → 400', (await post(`/deals/${created.id}/invoice/1`, { name: 'a' })).status === 400);
+  const got = await (await fetch(`${base}/deals/${created.id}/invoice/1`, { headers: KEY })).json();
+  check('the attached file reads back', got.name === 'INV-2001.pdf' && got.data === 'JVBERi0x', JSON.stringify(got));
+  check('removing needs the write key',
+    (await fetch(`${base}/deals/${created.id}/invoice/1`, { method: 'DELETE', headers: KEY })).status === 401);
+  const rm = await fetch(`${base}/deals/${created.id}/invoice/1`, { method: 'DELETE', headers: WKEY });
+  check('the file comes off the deal', rm.status === 200 && (await rm.json()).slot === 1);
+  check('...and reads as gone', (await fetch(`${base}/deals/${created.id}/invoice/1`, { headers: KEY })).status === 404);
 
   console.log('\nProgramme reconcile');
   const pbase = `http://127.0.0.1:${server.address().port}/api/programme/2027`;
