@@ -36,9 +36,9 @@ assert.deepStrictEqual(pp.planSchedule([{ month: '2027-01', amount: 15570 }, { m
 // ── The invoice: one row per month in the Payment terms box, none without a split
 const root = path.join(__dirname, '..');
 const template = fs.readFileSync(path.join(root, 'public/invoice_template.docx'), 'binary');
-function render(schedule) {
+function render(schedule, currency_symbol = '£') {
   const doc = new Docxtemplater(new PizZip(template), { delimiters: { start: '{{', end: '}}' }, paragraphLoop: true, linebreaks: true });
-  doc.render({ contact_name: 'Jane Example', company_name: 'Example Partners', invoice_number: 'INV-1', date: '01/12/2026',
+  doc.render({ currency_symbol, contact_name: 'Jane Example', company_name: 'Example Partners', invoice_number: 'INV-1', date: '01/12/2026',
     events: [], show_invoice: true, show_agreement: false, items_note: '', boxes: [], packages: [], notes_block: [],
     amount_ex_vat: '15,000', vat_amount: '', total_due: '15,000', has_vat: false, paid: false, total_label: 'TOTAL DUE',
     due_label: 'Payment due', due_value: schedule.length ? `In ${schedule.length} instalments` : 'Within 7 days',
@@ -53,6 +53,8 @@ assert.ok(!withPlan.includes('{{'), 'every placeholder filled');
 assert.ok(text(withPlan).includes('Payment is due in 3 instalments'));
 assert.ok(text(withPlan).includes('January 2027\t£5,000February 2027\t£5,000March 2027\t£5,000'), 'the months in order, each with its amount');
 assert.strictEqual((withPlan.match(/<w:between /g) || []).length, 3, 'a ruled row per month');
+// An invoice in another currency prints its sign on each instalment too
+assert.ok(text(render(three, '$')).includes('January 2027\t$5,000February 2027\t$5,000March 2027\t$5,000'), 'instalments in the invoice currency');
 const without = render([]);
 assert.ok(!without.includes('{{'), 'every placeholder filled');
 assert.strictEqual((without.match(/<w:between /g) || []).length, 0, 'no rows without a split payment');
