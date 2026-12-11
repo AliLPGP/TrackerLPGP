@@ -4016,9 +4016,34 @@ app.patch('/api/deals/:id/uncancel', requireAuth, requirePage('deals'), async (r
 // has seen what would change and said yes, row by row.
 const dealSheet = require('./deal-sheet');
 const SHEET_DEAL_COLS = `id, title, company, amount, currency, tax_vat, paid_inc_vat, paid_date, bank, invoice_number,
-  invoice_date, notes, invoice_agreement_sent, signature_received, initials, deal_month, fiscal_year, stage_cancelled`;
+  invoice_date, notes, invoice_agreement_sent, signature_received, initials, sales_employee_id, deal_month, fiscal_year, stage_cancelled`;
 const sheetYear = (v) => { const y = parseInt(v, 10); return y >= 2000 && y <= 2100 ? y : null; };
 const SHEET_MAX_ROWS = 2000;
+
+// Who sold each deal, from the sheet's Rep column: a name or initials that
+// clearly belong to one person on the staff list. Where that is someone other
+// than the deal's seller here, it is one more change to the deal, shown and
+// saved like the others (the deal is linked to them, with their initials).
+function addSellerChanges(items, deals, staff) {
+  const byId = new Map(deals.map((d) => [d.id, d]));
+  const nameOf = new Map(staff.map((e) => [e.id, e.name]));
+  const fix = (row, d, changes) => {
+    const emp = d && row.initials ? sellerFromInitials(row.initials, staff) : null;
+    if (!emp || Number(d.sales_employee_id) === emp.id) return changes;
+    const was = d.sales_employee_id ? nameOf.get(Number(d.sales_employee_id)) || '' : String(d.initials || '').trim();
+    return [...changes.filter((c) => c.field !== 'initials'),
+      { field: 'seller', label: 'Sold by', from: was, to: emp.name, to_id: emp.id, to_initials: nameInitials(emp.name) }];
+  };
+  for (const it of items) {
+    if (it.deal) {
+      it.changes = fix(it.row, byId.get(it.deal.id), it.changes || []);
+      if (it.status === 'same' && it.changes.length) it.status = 'update';
+    }
+    if (Array.isArray(it.candidates)) for (const c of it.candidates) c.changes = fix(it.row, byId.get(c.id), c.changes || []);
+  }
+  return items;
+}
+const sheetStaff = async () => (await q('SELECT id, name, department FROM employees')).rows;
 
 // The events a sheet's Events column can be matched to (deal-sheet.js eventHint)
 async function sheetEvents() {
@@ -4031,7 +4056,8 @@ app.post('/api/deals/sheet/preview', requireAuth, requirePage('deals'), async (r
     const rows = Array.isArray(req.body.rows) ? req.body.rows.slice(0, SHEET_MAX_ROWS) : [];
     const { rows: deals } = await q(`SELECT ${SHEET_DEAL_COLS} FROM deals`);
     const withEvents = rows.some((r) => r && String(r.events_text || '').trim());
-    const items = dealSheet.planSheet(rows, deals, sheetYear(req.body.year), withEvents ? await sheetEvents() : undefined);
+    const items = addSellerChanges(dealSheet.planSheet(rows, deals, sheetYear(req.body.year), withEvents ? await sheetEvents() : undefined),
+      deals, await sheetStaff());
     res.json({ items, counts: dealSheet.countPlan(items) });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -4050,18 +4076,14 @@ app.post('/api/deals/sheet/apply', requireAuth, requirePage('deals'), async (req
       .filter((x) => x && Number.isInteger(x.line)).map((x) => [x.line, x]));
     const { rows: deals } = await q(`SELECT ${SHEET_DEAL_COLS} FROM deals`);
     const byId = new Map(deals.map((d) => [d.id, d]));
-    const items = dealSheet.planSheet(rows, deals, year);
+    const staffList = await sheetStaff();
+    const items = addSellerChanges(dealSheet.planSheet(rows, deals, year), deals, staffList);
     const out = { added: 0, no_events: 0, updated: 0, unchanged: 0, skipped: 0, already: 0, kept: 0, errors: [] };
     const touched = new Set();
     // Who sold a new deal: a rep's name or initials on the sheet that clearly
     // belong to one person on the staff list link the deal to them, as the
     // Deals page does for initials typed in by hand
-    let staff = null;
-    const sellerOf = async (initials) => {
-      if (!String(initials || '').trim()) return null;
-      if (!staff) staff = (await q('SELECT id, name, department FROM employees')).rows;
-      return sellerFromInitials(initials, staff);
-    };
+    const sellerOf = async (initials) => (String(initials || '').trim() ? sellerFromInitials(initials, staffList) : null);
 
     for (const it of items) {
       const dec = decisions.get(it.line);
@@ -4122,7 +4144,9 @@ app.post('/api/deals/sheet/apply', requireAuth, requirePage('deals'), async (req
         touched.add(id);
         const d = byId.get(id);
         const set = {};
-        for (const c of changes) set[c.field] = c.to;
+        for (const c of changes) {
+          if (c.field === 'seller') { set.sales_employee_id = c.to_id; set.initials = c.to_initials; } else set[c.field] = c.to;
+        }
         if (dec.paid_in_full) {
           const paid = set.paid_inc_vat != null ? set.paid_inc_vat : parseFloat(d.paid_inc_vat) || 0;
           const vat = set.tax_vat != null ? set.tax_vat : parseFloat(d.tax_vat) || 0;
