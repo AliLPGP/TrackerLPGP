@@ -1844,9 +1844,15 @@ function renderDashOverview(o) {
   // money is still owed (with VAT). A deal given a paid date with no amount
   // recorded counts as paid. The longest overdue first.
   const todayIso = dealTodayIso();
-  const overdue = deals.map(d => ({ d, m: dashDealMoney(d), due: dealIso(d.payment_due) }))
-    .filter(x => x.due && x.due < todayIso && x.m.out > 0.5 && !(x.d.paid_date && x.m.paid <= 0))
-    .sort((a, b) => a.due.localeCompare(b.due) || b.m.out - a.m.out);
+  // A split payment is overdue once an instalment's month has ended unpaid, and
+  // only the instalments already due count as late.
+  const overdue = deals.map(d => {
+    const m = dashDealMoney(d), plan = dealPlanState(d, m.paid);
+    return plan ? { d, m, plan, due: plan.next ? plan.next.due : '', late: plan.late }
+      : { d, m, due: dealIso(d.payment_due), late: m.out };
+  })
+    .filter(x => x.due && x.due < todayIso && x.late > 0.5 && x.m.out > 0.5 && !(x.d.paid_date && x.m.paid <= 0))
+    .sort((a, b) => a.due.localeCompare(b.due) || b.late - a.late);
 
   const kpi = (label, value, sub, page, tone) => `
     <button type="button" class="db-kpi" onclick="navigate('${page}')">
@@ -1972,7 +1978,7 @@ function renderDashOverview(o) {
 
   // Each currency added up on its own
   const overdueByCur = {};
-  overdue.forEach(x => { const c = x.d.currency || 'GBP'; overdueByCur[c] = (overdueByCur[c] || 0) + x.m.out; });
+  overdue.forEach(x => { const c = x.d.currency || 'GBP'; overdueByCur[c] = (overdueByCur[c] || 0) + x.late; });
   const overdueSum = Object.entries(overdueByCur).map(([c, v]) => dealCurrencySymbol(c) + Math.round(v).toLocaleString('en-GB')).join(' + ');
   const daysLate = due => Math.round((Date.parse(todayIso) - Date.parse(due)) / 86400000);
   const overdueCard = dashCard('Overdue payments', { page: 'deals', label: 'Deals' }, overdue.length ? `
@@ -1981,13 +1987,13 @@ function renderDashOverview(o) {
       ${overdue.slice(0, 5).map(x => {
         const n = daysLate(x.due);
         return `<li><button type="button" class="db-row db-row-btn" onclick="goToDeal(${Number(x.d.id)})" title="Open this deal">
-          <span class="db-list-name">${esc(x.d.company || x.d.title || 'Deal')}<small>Was due ${fmtDateShort(x.due)}${x.m.paid > 0 ? ' · part paid' : ''}</small></span>
-          <span class="db-list-amt">${dealCurrencySymbol(x.d.currency)}${fmt(x.m.out)}</span>
+          <span class="db-list-name">${esc(x.d.company || x.d.title || 'Deal')}<small>${x.plan ? `Instalment ${x.plan.next.n} of ${x.plan.count} was due` : 'Was due'} ${fmtDateShort(x.due)}${x.m.paid > 0 ? ' · part paid' : ''}</small></span>
+          <span class="db-list-amt">${dealCurrencySymbol(x.d.currency)}${fmt(x.late)}</span>
           <span class="db-tag is-alert">${n} day${n === 1 ? '' : 's'} late</span>
         </button></li>`;
       }).join('')}
     </ul>${overdue.length > 5 ? `<div class="db-coll-more">and ${overdue.length - 5} more in the Deal Tracker</div>` : ''}`
-    : dashEmpty('Nothing overdue. A deal shows here once its payment due date has passed and money is still owed.'));
+    : dashEmpty('Nothing overdue. A deal shows here once its payment due date, or a month of its split payment, has passed and money is still owed.'));
 
   // ── Hotels still to pay, and contracts ending
   // Each says which year's event it is for, the nearest year first
@@ -9811,16 +9817,86 @@ const dealCurrencySymbol = c => ({ USD: '$', EUR: '€', AED: 'AED ', PHP: '₱'
 const dealTodayIso = () => new Date().toLocaleDateString('en-CA');
 function dealPaidOnHtml(d, paidInFull, dash) {
   if (d.paid_date) return dealShortDate(d.paid_date);
-  const due = dealIso(d.payment_due);
+  const plan = dealPlanState(d);
+  const due = plan ? (plan.next ? plan.next.due : '') : dealIso(d.payment_due);
   if (!due || paidInFull) return dash;
   const late = due < dealTodayIso();
-  return `<span class="deal-due${late ? ' is-late' : ''}"><span>${dealShortDate(due)}</span><small>${late ? 'overdue' : 'due'}</small></span>`;
+  return `<span class="deal-due${late ? ' is-late' : ''}"><span>${dealShortDate(due)}</span><small>${plan ? `${plan.next.n} of ${plan.count} ` : ''}${late ? 'overdue' : 'due'}</small></span>`;
 }
 function dealPaidOnTitle(d, paidInFull) {
-  const due = dealIso(d.payment_due);
-  if (d.paid_date) return `Paid on ${dealShortDate(d.paid_date)}${due ? ` · was due by ${dealShortDate(due)}` : ''} · click to change`;
+  const plan = dealPlanState(d);
+  const due = plan ? (plan.next ? plan.next.due : '') : dealIso(d.payment_due);
+  if (d.paid_date) return `Paid on ${dealShortDate(d.paid_date)}${due && !plan ? ` · was due by ${dealShortDate(due)}` : ''} · click to change`;
+  if (plan && plan.next && !paidInFull) return `Split payment: instalment ${plan.next.n} of ${plan.count}, ${dealCurrencySymbol(d.currency)}${planMoney(plan.next.amount)} for ${planMonthName(plan.next.month)}${due < dealTodayIso() ? ', now overdue' : ''} · click to add the paid date`;
   if (due && !paidInFull) return `Payment due by ${dealShortDate(due)}${due < dealTodayIso() ? ', now overdue' : ''} · click to change it or add the paid date`;
   return 'Click to add the paid date, or the date payment is due';
+}
+
+// ── Split payment ────────────────────────────────────────────────────────────
+// A deal paid in instalments (Split payment in the invoice window) keeps each
+// month and how much: [{ month: '2027-01', amount: 5000 }, …], VAT included.
+// Each month's instalment is due by the month's last day. payment-plan.js does
+// the same on the server.
+const PLAN_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+// "2027-01" → "January 2027" (short: "Jan 2027")
+function planMonthName(month, short) {
+  const m = String(month || '').match(/^(\d{4})-(\d{2})$/);
+  if (!m) return '';
+  const name = PLAN_MONTHS[+m[2] - 1];
+  return `${short ? name.slice(0, 3) : name} ${m[1]}`;
+}
+// "2027-02" → "2027-02-28"
+function planMonthEnd(month) {
+  const m = String(month || '').match(/^(\d{4})-(\d{2})$/);
+  if (!m) return '';
+  return `${month}-${String(new Date(Date.UTC(+m[1], +m[2], 0)).getUTCDate()).padStart(2, '0')}`;
+}
+// "2027-12" and 1 → "2028-01"
+function planMonthAdd(month, n) {
+  const [y, m] = String(month).split('-').map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + n, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+// 5000 → "5,000"; 5000.5 → "5,000.50" (pence: always show the pence)
+function planMoney(n, pence) {
+  const v = Math.round((Number(n) || 0) * 100) / 100;
+  const two = pence || !Number.isInteger(v);
+  return v.toLocaleString('en-GB', { minimumFractionDigits: two ? 2 : 0, maximumFractionDigits: 2 });
+}
+// The deal's instalments in month order; [] when it is paid in one go
+function dealPlan(d) {
+  let p = d && d.payment_plan;
+  if (typeof p === 'string') { try { p = JSON.parse(p); } catch { p = null; } }
+  return Array.isArray(p)
+    ? p.filter(r => r && /^\d{4}-\d{2}$/.test(r.month) && Number(r.amount) > 0)
+        .map(r => ({ month: r.month, amount: Number(r.amount) })).sort((a, b) => a.month.localeCompare(b.month))
+    : [];
+}
+// Where a split payment stands, given what has come in (with VAT): the next
+// instalment that money has not yet covered, and how much of the instalments
+// already past their month is unpaid. null for a deal paid in one go.
+function dealPlanState(d, paid) {
+  const plan = dealPlan(d);
+  if (plan.length < 2) return null;
+  if (paid === undefined) paid = parseFloat(d.paid_inc_vat) || 0;
+  const today = dealTodayIso();
+  let sum = 0, pastDue = 0, next = null;
+  plan.forEach((r, i) => {
+    sum += r.amount;
+    if (!next && sum > paid + 0.5) next = { n: i + 1, month: r.month, due: planMonthEnd(r.month), amount: r.amount };
+    if (planMonthEnd(r.month) < today) pastDue = sum;
+  });
+  return { plan, count: plan.length, next, late: Math.max(0, pastDue - paid) };
+}
+// The deal window: a deal paid in instalments lists its months under Payment
+// due, whose date (the end of the last month) is then set by the split
+function dealShowPlanHint(d) {
+  const plan = d ? dealPlan(d) : [];
+  const split = plan.length > 1;
+  document.getElementById('dealPaymentDue').disabled = split;
+  document.getElementById('dealPlanHint').textContent = split
+    ? `Split payment: ${plan.map(r => `${planMonthName(r.month, true)} ${dealCurrencySymbol(d.currency)}${planMoney(r.amount)}`).join(' · ')}. Change it in Generate invoice.`
+    : '';
 }
 
 // Click the Paid on cell: the paid date and the due date, side by side.
@@ -9837,7 +9913,13 @@ function dealPayDatesEdit(td) {
   box.setAttribute('aria-label', 'Paid on and payment due');
   const field = (key, label, val) => `<div class="deal-paydates-f"><label for="dpd-${key}">${label}</label>
       <div class="deal-paydates-in"><input type="date" id="dpd-${key}" data-k="${key}" value="${val}"><button type="button" class="deal-paydates-x" data-clear="${key}" title="Clear ${label.toLowerCase()}" aria-label="Clear ${label.toLowerCase()}">✕</button></div></div>`;
-  box.innerHTML = field('paid_date', 'Paid on', dealIso(d.paid_date)) + field('payment_due', 'Payment due', dealIso(d.payment_due));
+  // A split payment has a month per instalment: they are changed in the invoice window
+  const plan = dealPlan(d);
+  box.innerHTML = field('paid_date', 'Paid on', dealIso(d.paid_date)) + (plan.length > 1
+    ? `<div class="deal-paydates-f deal-paydates-plan"><span class="deal-paydates-lbl">Split payment</span>
+        <ul>${plan.map(r => `<li><span>${planMonthName(r.month, true)}</span><b>${dealCurrencySymbol(d.currency)}${planMoney(r.amount)}</b></li>`).join('')}</ul>
+        <small>Change the months in Generate invoice</small></div>`
+    : field('payment_due', 'Payment due', dealIso(d.payment_due)));
   document.body.appendChild(box);
   const place = () => {
     const r = td.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight;
@@ -9881,7 +9963,7 @@ function dealPayDatesEdit(td) {
     if (e.key === 'Enter') { e.preventDefault(); finish(true); }
     if (e.key === 'Escape') { e.preventDefault(); finish(false); }
   });
-  (d.paid_date || !d.payment_due ? inputs[0] : inputs[1]).focus();
+  (d.paid_date || !d.payment_due || !inputs[1] ? inputs[0] : inputs[1]).focus();
 }
 
 async function dealPatchField(id, field, value) {
@@ -12605,6 +12687,7 @@ async function openDealModal(id, defaultStage) {
     document.getElementById('dealInvoiceNumber').value = d.invoice_number || '';
     document.getElementById('dealInvoiceDate').value = d.invoice_date ? d.invoice_date.split('T')[0] : '';
     document.getElementById('dealPaymentDue').value = d.payment_due ? String(d.payment_due).slice(0, 10) : '';
+    dealShowPlanHint(d);
     // Period: month from the stored business month (falling back to the invoice
     // date, then when the deal was created); year from wherever the tab comes from
     const parsed = parseDealMonth(d.deal_month);
@@ -12643,6 +12726,7 @@ async function openDealModal(id, defaultStage) {
     document.getElementById('dealInvoiceNumber').value = '';
     document.getElementById('dealInvoiceDate').value = '';
     document.getElementById('dealPaymentDue').value = '';
+    dealShowPlanHint(null);
     // Period defaults to this month, in whichever year tab is open — so a deal
     // added while viewing 2027 lands in 2027, not only under All Years
     const now = new Date();
@@ -13429,12 +13513,31 @@ function openDealSheet() {
   const years = dsYears();
   const withDeals = (dealsData || []).map(dealYearOf).filter(Boolean).map(String).sort().pop();
   const year = _dealYearFilter !== 'all' ? _dealYearFilter : (withDeals || String(new Date().getFullYear()));
-  _ds = { year, book: null, tab: '', fileName: '', rows: [], items: null, dec: new Map(), picks: new Map(), busy: false, done: null };
+  _ds = { year, book: null, tab: '', fileName: '', rows: [], items: null, dec: new Map(), picks: new Map(), touched: new Set(), auto: new Map(),
+    onlyNew: dsOnlyNewSaved(), busy: false, done: null };
   dsLoadEvents();
+  // Who a rep's name or initials on the sheet is: the person the deal is linked to when added
+  dealStaffLoad().then(() => { if (_ds && _ds.items && !_ds.busy && !_ds.done) dsRender(); });
   const sel = document.getElementById('dsYear');
   sel.innerHTML = (years.includes(year) ? years : [year, ...years]).map(y => `<option value="${y}"${y === year ? ' selected' : ''}>${y}</option>`).join('');
+  document.querySelectorAll('#dealSheetModal input[name="dsMode"]').forEach(r => { r.checked = r.value === (_ds.onlyNew ? 'new' : 'update'); });
   dsRender();
   openModal('dealSheetModal');
+}
+
+// What happens to deals that are already here: updated from the sheet, or left
+// exactly as they are so that only the missing ones are added. Remembered on
+// this device.
+const DS_MODE_KEY = 'lpgp:dsOnlyNew';
+function dsOnlyNewSaved() {
+  try { return localStorage.getItem(DS_MODE_KEY) === '1'; } catch { return false; }
+}
+function dsSetMode(v) {
+  if (!_ds) return;
+  _ds.onlyNew = v === 'new';
+  try { localStorage.setItem(DS_MODE_KEY, _ds.onlyNew ? '1' : '0'); } catch { /* kept until the window closes */ }
+  if (_ds.items) dsDefaults();
+  dsRender();
 }
 
 function closeDealSheet() {
@@ -13451,7 +13554,7 @@ function dsSetYear(y) {
 function dsSetTab(name) {
   if (!_ds || !_ds.book) return;
   _ds.tab = name;
-  _ds.picks = new Map();
+  _ds.picks = new Map(); _ds.touched = new Set(); _ds.auto = new Map();
   dsReadTab();
 }
 
@@ -13459,7 +13562,7 @@ async function dsPickFile(input) {
   const file = input.files && input.files[0];
   if (!file || !_ds) return;
   try { if (input.tagName) input.value = ''; } catch {}
-  _ds.fileName = file.name; _ds.book = null; _ds.picks = new Map();
+  _ds.fileName = file.name; _ds.book = null; _ds.picks = new Map(); _ds.touched = new Set(); _ds.auto = new Map();
   _ds.items = null; _ds.rows = []; _ds.error = ''; _ds.busy = 'Reading the spreadsheet…';
   dsRender();
   // A CSV is read as the text it is: the spreadsheet reader would guess at its
@@ -13564,7 +13667,8 @@ function dsField(head) {
   if (h.startsWith('deal') || h.includes('amount') || h === 'net' || h === 'value') return 'amount';
   if (h.includes('bank') || h === 'paymentvia' || h === 'bari' || h === 'method') return 'bank';
   if (h.startsWith('note') || h.startsWith('comment')) return 'notes';
-  if (h.startsWith('initial') || h === 'by' || h === 'rep') return 'initials';
+  if (h.startsWith('initial') || ['by', 'rep', 'reps', 'salesperson', 'salesrep', 'seller', 'soldby'].includes(h)) return 'initials';
+  if (/^events?(names?|booked|sold)?$/.test(h) || /^conferences?$/.test(h)) return 'events_text';
   if (h === 'currency' || h === 'ccy') return 'currency';
   return null;
 }
@@ -13679,6 +13783,7 @@ function dsRowsFromGrid(grid) {
       invoice_agreement_sent: dsYes(cell('invoice_agreement_sent')),
       signature_received: dsYes(cell('signature_received')),
       initials: dsText(cell('initials')),
+      events_text: dsText(cell('events_text')),
       currency: dsText(cell('currency')).toUpperCase() || dsCurrency(cell('amount'), cell('paid_inc_vat'), cell('tax_vat')),
       green: [cell('company'), cell('paid_inc_vat'), r.cells[0]].some(dsGreen),
       unclear_dates: [],
@@ -13711,15 +13816,65 @@ async function dsPreview() {
     if (!res.ok) throw new Error(data.error || 'Could not compare the sheet');
     _ds.items = data.items; _ds.counts = data.counts;
     _ds.dec = new Map();
-    for (const it of data.items) {
-      if (it.status === 'new') _ds.dec.set(it.line, { action: 'new' });
-      else if (it.status === 'update') _ds.dec.set(it.line, { action: 'update', deal_id: it.deal.id });
-      else if (it.status === 'check') _ds.dec.set(it.line, it.suggest ? { action: 'update', deal_id: it.suggest } : { action: 'new' });
-    }
+    dsAutoPicks();
+    dsDefaults();
     _ds.busy = false;
   } catch (e) { _ds.busy = false; _ds.error = e.message; }
   dsRender();
 }
+
+// What each row does unless the person says otherwise. Updating: a row that is
+// a deal here takes the sheet's changes. Only adding what is missing: a row that
+// is a deal here is left as it is, and a row that may be one is taken to be it
+// when the name and the amount or the month agree (never two rows to one deal).
+function dsDefaults() {
+  const was = _ds.dec;
+  _ds.dec = new Map();
+  const taken = new Set();
+  for (const it of _ds.items) {
+    const pif = (was.get(it.line) || {}).paid_in_full ? { paid_in_full: true } : {};
+    let dec = null;
+    if (it.status === 'new') dec = { action: 'new', ...pif };
+    else if (it.status === 'update' || it.status === 'same') {
+      if (_ds.onlyNew) dec = { action: 'skip', here: it.deal.id };
+      else if (it.status === 'update') dec = { action: 'update', deal_id: it.deal.id, ...pif };
+    } else if (it.status === 'check') {
+      if (_ds.onlyNew) {
+        const c = it.candidates.find(c => !taken.has(c.id) && ((c.exact && (c.same_amount || c.same_month)) || (c.same_amount && c.same_month) || (c.exact && c.id === it.suggest)));
+        if (c) taken.add(c.id);
+        dec = c ? { action: 'skip', here: c.id } : { action: 'new', ...pif };
+      } else dec = it.suggest ? { action: 'update', deal_id: it.suggest, ...pif } : { action: 'new', ...pif };
+    }
+    if (dec) _ds.dec.set(it.line, dec);
+  }
+}
+
+// The events the sheet's Events column names clearly are picked for each row,
+// unless the person has changed that row's events already
+function dsAutoPicks() {
+  _ds.auto = new Map();
+  for (const it of _ds.items) {
+    if (_ds.touched.has(it.line)) continue;
+    const ids = (it.event_hint && it.event_hint.picked) || [];
+    if (ids.length) { _ds.picks.set(it.line, ids.slice()); _ds.auto.set(it.line, ids.slice()); }
+    else _ds.picks.delete(it.line);
+  }
+}
+
+// What the sheet's rows add up to: already here, to add, and left out
+function dsTotals() {
+  const sums = { all: {}, here: {}, add: {}, out: {} };
+  const put = (k, cur, n) => { if (n) sums[k][cur] = (sums[k][cur] || 0) + n; };
+  for (const it of _ds.items) {
+    const r = it.row, cur = r.currency || (it.deal && it.deal.currency) || 'GBP', dec = _ds.dec.get(it.line) || { action: 'skip' };
+    put('all', cur, r.amount || 0);
+    if (dec.action === 'new' && it.status !== 'update' && it.status !== 'same') put('add', cur, dsNewAmount(it));
+    else if (it.status === 'update' || it.status === 'same' || dec.action === 'update' || dec.here) put('here', cur, r.amount || 0);
+    else put('out', cur, r.amount || 0);
+  }
+  return sums;
+}
+const dsFmtSums = sums => Object.entries(sums).filter(([, n]) => Math.abs(n) >= 0.005).map(([cur, n]) => dsFmtMoney(Math.round(n * 100) / 100, cur)).join(' + ') || '£0';
 
 const dsFmtMoney = (n, cur) => n == null ? '—' : (DS_SYM[cur] || (cur ? cur + ' ' : '£')) + Number(n).toLocaleString('en-GB', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
 const dsFmtDate = s => { const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${+m[3]} ${DS_MON[+m[2] - 1]} ${m[1]}` : '—'; };
@@ -13761,32 +13916,83 @@ function dsRowMeta(r) {
   return [r.deal_month, r.amount != null ? dsFmtMoney(r.amount, r.currency || 'GBP') : '', r.invoice_number, `row ${r.line}`].filter(Boolean).map(esc).join(' · ');
 }
 
+// A deal here, as a row of the sheet may be it
+const dsDealText = c => `${c.company} · ${dsFmtMoney(c.amount, c.currency)}${c.deal_month ? ' · ' + c.deal_month : ''}${c.year ? ' · filed under ' + c.year : ''}${c.cancelled ? ' · cancelled' : ''}`;
+
+// A row taken to be a deal that is here: nothing on the deal changes. Where the
+// sheet and the deal disagree on the amount, that is said, for a person to see.
+function dsHereNote(it, d) {
+  const r = it.row, cur = d.currency || r.currency || 'GBP';
+  const differs = r.amount != null && d.amount != null && Math.abs(r.amount - d.amount) >= 0.005;
+  const sheet = esc(dsFmtMoney(r.amount, r.currency || cur));
+  const wide = differs ? `Left as it is: the sheet says ${sheet}, the deal here is ${esc(dsFmtMoney(d.amount, cur))}.` : 'Left as it is.';
+  // On a phone the choice above is cut short, so which deal it is is said again
+  const narrow = `Left as it is: ${esc(dsDealText(d))}.${differs ? ` The sheet says ${sheet}.` : ''}`;
+  return `<p class="ds-quiet"><span class="ds-here-wide">${wide}</span><span class="ds-here-narrow">${narrow}</span></p>`;
+}
+
+// A row to add whose company already has a deal here: a second deal, or the
+// same one written down twice? Said, for a person to tell. A deal that no other
+// row of the sheet is matched to is the likelier double, and is said louder.
+function dsRelatedNote(it) {
+  const rel = it.related || [];
+  if (!rel.length) return '';
+  const one = d => esc(dsDealText(d)) + (d.row ? ` (row ${d.row} of the sheet)` : '');
+  const named = rel.every(d => d.same_name)
+    ? (rel.length === 1 ? 'A deal under this name is already here' : 'Deals under this name are already here')
+    : (rel.length === 1 ? 'A deal with a name like this is already here' : 'Deals with names like this are already here');
+  const loose = rel.some(d => !d.row);
+  return `<div class="ds-warn${loose ? '' : ' ds-warn--info'}"><p>${named}: ${rel.map(one).join('; ')}. ${loose
+    ? 'If it is this same deal, untick this row so it is not added twice.'
+    : 'Keep this row only if it is a different deal.'}</p></div>`;
+}
+
 function dsItem(it) {
   const r = it.row, dec = _ds.dec.get(it.line) || { action: 'skip' };
   const on = dec.action !== 'skip';
   if (it.status === 'check') {
-    const opts = it.candidates.map(c => `<option value="u${c.id}"${dec.action === 'update' && dec.deal_id === c.id ? ' selected' : ''}>Same as: ${esc(c.company)} · ${esc(dsFmtMoney(c.amount, c.currency))}${c.deal_month ? ' · ' + esc(c.deal_month) : ''}${c.year ? ' · filed under ' + c.year : ''}${c.cancelled ? ' · cancelled' : ''}</option>`).join('');
-    const picked = dec.action === 'update' ? it.candidates.find(c => c.id === dec.deal_id) : null;
-    return `<div class="ds-item ds-item--check${on ? '' : ' is-off'}">
+    const only = _ds.onlyNew;
+    const opts = it.candidates.map(c => only
+      ? `<option value="h${c.id}"${dec.here === c.id ? ' selected' : ''}>Yes, it is already here: ${esc(dsDealText(c))}</option>`
+      : `<option value="u${c.id}"${dec.action === 'update' && dec.deal_id === c.id ? ' selected' : ''}>Same as: ${esc(dsDealText(c))}</option>`).join('');
+    const picked = !only && dec.action === 'update' ? it.candidates.find(c => c.id === dec.deal_id) : null;
+    const here = only && dec.here ? it.candidates.find(c => c.id === dec.here) : null;
+    return `<div class="ds-item ds-item--check${on || here ? '' : ' is-off'}">
       <div class="ds-main">
         <div class="ds-top"><b>${esc(r.company)}</b><span class="ds-meta">${dsRowMeta(r)}</span></div>
         <label class="ds-choose"><span>Is this a deal that is already here?</span>
           <select onchange="dsChoose(${it.line}, this.value)">
             ${opts}
-            <option value="new"${dec.action === 'new' ? ' selected' : ''}>No, add it as a new deal</option>
-            <option value="skip"${dec.action === 'skip' ? ' selected' : ''}>Leave this row out</option>
+            <option value="new"${dec.action === 'new' ? ' selected' : ''}>${only ? 'No, it is not here yet: add it' : 'No, add it as a new deal'}</option>
+            <option value="skip"${dec.action === 'skip' && !dec.here ? ' selected' : ''}>Leave this row out</option>
           </select></label>
-        ${picked ? dsChangeList(picked.changes, picked.currency) + dsWarnings(it, picked.warnings, picked.currency) : dec.action === 'new' ? dsWarnings(it, it.warnings, r.currency || 'GBP') + dsEventsBox(it) : ''}
+        ${picked ? dsChangeList(picked.changes, picked.currency) + dsWarnings(it, picked.warnings, picked.currency)
+          : here ? dsHereNote(it, here)
+          : dec.action === 'new' ? dsWarnings(it, it.warnings, r.currency || 'GBP') + dsEventsBox(it) : ''}
       </div></div>`;
   }
   const cur = it.deal ? it.deal.currency : (r.currency || 'GBP');
   const head = it.status === 'new'
     ? `<div class="ds-top"><b>${esc(r.company)}</b><span class="ds-meta">${dsRowMeta(r)}</span></div>
-       <p class="ds-quiet">${[r.paid_inc_vat ? `Paid ${dsFmtMoney(r.paid_inc_vat, cur)}${r.paid_date ? ' on ' + dsFmtDate(r.paid_date) : ''}` : 'Not paid yet', r.invoice_date ? 'invoiced ' + dsFmtDate(r.invoice_date) : '', r.initials ? 'by ' + esc(r.initials) : ''].filter(Boolean).join(' · ')}</p>`
+       <p class="ds-quiet">${[r.paid_inc_vat ? `Paid ${dsFmtMoney(r.paid_inc_vat, cur)}${r.paid_date ? ' on ' + dsFmtDate(r.paid_date) : ''}` : 'Not paid yet', r.invoice_date ? 'invoiced ' + dsFmtDate(r.invoice_date) : '', r.initials ? esc(dsSoldBy(r.initials)) : ''].filter(Boolean).join(' · ')}</p>`
     : `<div class="ds-top"><b>${esc(it.deal.company)}</b><span class="ds-meta">${it.how === 'invoice' ? 'Matched by invoice number' : 'Matched by name'} · row ${r.line}</span></div>${dsChangeList(it.changes, cur)}`;
   return `<div class="ds-item${on ? '' : ' is-off'}">
     <label class="ds-inc" title="Include this row"><input type="checkbox" ${on ? 'checked' : ''} onchange="dsInclude(${it.line}, this.checked)" aria-label="Include ${esc(r.company)}"></label>
-    <div class="ds-main">${head}${dsWarnings(it, it.warnings, cur)}${it.status === 'new' && on ? dsEventsBox(it) : ''}</div></div>`;
+    <div class="ds-main">${head}${dsWarnings(it, it.warnings, cur)}${it.status === 'new' ? dsRelatedNote(it) : ''}${it.status === 'new' && on ? dsEventsBox(it) : ''}</div></div>`;
+}
+
+// Who sold a deal to be added: the person on the staff list the sheet's name or
+// initials clearly are (the deal is linked to them), else what the sheet says
+function dsSoldBy(ini) {
+  const { guess } = dealSellerGuess(ini);
+  return guess ? `sold by ${guess.name}` : `by ${ini}`;
+}
+
+// A row that is a deal here, in the list of those left as they are
+function dsHereRow(it) {
+  const r = it.row, d = it.deal, cur = d.currency || r.currency || 'GBP';
+  const differs = r.amount != null && d.amount != null && Math.abs(r.amount - d.amount) >= 0.005;
+  return `<li><b>${esc(d.company)}</b><span>${esc([r.deal_month, r.amount != null ? dsFmtMoney(r.amount, r.currency || cur) : '', 'row ' + r.line].filter(Boolean).join(' · '))}</span>${differs ? `<span class="ds-diff">${esc(dsFmtMoney(d.amount, cur))} here</span>` : ''}</li>`;
 }
 
 // The events a new deal is for. Optional: a deal can be brought in without any and
@@ -13808,15 +14014,33 @@ function dsNewAmount(it) {
 function dsEventsBox(it) {
   if (!_dsEvents.length) return '';
   const line = it.line;
-  const evs = (_ds.picks.get(line) || []).map(id => _dsEvents.find(e => e.id === id)).filter(Boolean);
+  const ids = _ds.picks.get(line) || [];
+  const evs = ids.map(id => _dsEvents.find(e => e.id === id)).filter(Boolean);
   const amt = dsNewAmount(it), cur = it.row.currency || 'GBP';
+  const said = it.row.events_text || '';
+  const hint = it.event_hint || {};
+  const fromSheet = evs.length && !_ds.touched.has(line) && (_ds.auto.get(line) || []).length;
+  const evName = id => (_dsEvents.find(e => e.id === id) || {}).name || '';
+  // A place on the sheet that could be more than one event: the choices, to add with a click
+  const open = (hint.ask || []).filter(a => !a.ids.some(id => ids.includes(id)))
+    .map(a => ({ text: a.text, opts: a.ids.filter(id => _dsEvents.some(e => e.id === id)) })).filter(a => a.opts.length);
+  const flat = t => String(t).replace(/\s+/g, ' ').trim().toLowerCase();
+  // The sheet names just that one place: said once, with its choices
+  const whole = !evs.length && open.length === 1 && !(hint.none || []).length && flat(open[0].text) === flat(said);
+  const askLine = (a, lead) => a.opts.length <= 4
+    ? `<p class="ds-evs-ask"><span>${lead} ${a.opts.length === 1 ? 'may be' : 'could be'}</span>${a.opts.map(id => `<button type="button" class="ds-ev-sug" onclick="dsAddEvent(${line}, ${id})">+ ${esc(evName(id))}</button>`).join('')}</p>`
+    : `<p class="ds-evs-ask"><span>${lead} could be any of ${a.opts.length} events: pick it with + ${evs.length ? 'Another event' : 'Add event'}.</span></p>`;
+  const asks = whole ? askLine(open[0], `The sheet says “${esc(said)}”, which`) : open.map(a => askLine(a, `“${esc(a.text)}”`)).join('');
+  const none = (hint.none || []).length ? `<p class="ds-evs-ask"><span>No ${esc(_ds.year)} event looks like ${hint.none.map(t => '“' + esc(t) + '”').join(' or ')}.</span></p>` : '';
   return `<div class="ds-evs" data-line="${line}">
     <span class="ds-evs-k">Events</span>
     <div class="ds-evs-list">
       ${evs.map(ev => `<span class="ds-ev"><span class="ds-ev-name">${esc(ev.name)}</span><span class="ds-ev-when">${esc(fmtEventDate(ev))}</span><button type="button" class="ds-ev-x" onclick="dsDropEvent(${line}, ${ev.id})" aria-label="Remove ${esc(ev.name)}" title="Remove">✕</button></span>`).join('')}
       <button type="button" class="ds-ev-add" onclick="dsOpenEventPick(${line}, this)">+ ${evs.length ? 'Another event' : 'Add event'}</button>
-      ${evs.length ? '' : '<span class="ds-ev-opt">Optional</span>'}
+      ${evs.length || said ? '' : '<span class="ds-ev-opt">Optional</span>'}
     </div>
+    ${said && !whole ? `<p class="ds-evs-sheet">The sheet says “${esc(said)}”.${fromSheet ? ` ${evs.length === 1 ? 'The event above was' : 'The events above were'} picked from that: remove any that are wrong.` : ''}</p>` : ''}
+    ${asks}${none}
     ${evs.length > 1 && amt > 0 ? `<p class="ds-evs-split">The amount is split evenly: ${esc(dsFmtMoney(Math.round(amt / evs.length * 100) / 100, cur))} for each. The split can be changed on the deal later.</p>` : ''}
   </div>`;
 }
@@ -13896,12 +14120,14 @@ function dsRedrawEvents(line, focusAdd) {
 }
 
 function dsAddEvent(line, id) {
+  _ds.touched.add(line);
   const ids = _ds.picks.get(line) || [];
   if (!ids.includes(id)) _ds.picks.set(line, [...ids, id]);
   dsRedrawEvents(line, true);
 }
 
 function dsDropEvent(line, id) {
+  _ds.touched.add(line);
   _ds.picks.set(line, (_ds.picks.get(line) || []).filter(x => x !== id));
   dsRedrawEvents(line, true);
 }
@@ -13916,7 +14142,10 @@ function dsInclude(line, on) {
 
 function dsChoose(line, v) {
   const keep = _ds.dec.get(line) || {};
-  _ds.dec.set(line, v === 'new' ? { action: 'new', paid_in_full: keep.paid_in_full } : v === 'skip' ? { action: 'skip' } : { action: 'update', deal_id: parseInt(v.slice(1), 10), paid_in_full: keep.paid_in_full });
+  _ds.dec.set(line, v === 'new' ? { action: 'new', paid_in_full: keep.paid_in_full }
+    : v === 'skip' ? { action: 'skip' }
+    : v[0] === 'h' ? { action: 'skip', here: parseInt(v.slice(1), 10) }
+    : { action: 'update', deal_id: parseInt(v.slice(1), 10), paid_in_full: keep.paid_in_full });
   dsRender();
 }
 
@@ -13948,10 +14177,11 @@ function dsRender() {
 
   if (_ds.done) {
     const d = _ds.done;
-    const bits = [d.added && `${d.added} deal${d.added === 1 ? '' : 's'} added`, d.updated && `${d.updated} updated`, d.already && `${d.already} already here, not added again`].filter(Boolean);
+    const bits = [d.added && `${d.added} deal${d.added === 1 ? '' : 's'} added`, d.updated && `${d.updated} updated`,
+      d.kept && `${d.kept} already here, left as ${d.kept === 1 ? 'it was' : 'they were'}`, d.already && `${d.already} already here, not added again`].filter(Boolean);
     body.innerHTML = `<div class="ds-done">
       <h3>${bits.length ? esc(bits.join(' · ')) : 'Nothing was changed'}</h3>
-      ${d.no_events ? `<p>${d.no_events === d.added ? (d.added === 1 ? 'The new deal has' : 'The new deals have') : (d.no_events === 1 ? 'One new deal has' : d.no_events + ' new deals have')} no events yet. Open ${d.no_events === 1 ? 'it' : 'each one'} in the list to pick the events when you know them.</p>` : ''}
+      ${d.no_events ? `<p>${d.no_events === d.added ? (d.added === 1 ? 'The new deal has' : 'The new deals have') : (d.no_events === 1 ? 'One new deal has' : d.no_events + ' new deals have')} no events yet. Open ${d.no_events === 1 ? 'it' : 'each one'} in the list to pick the events when you know them.${d.sheet_noted ? ' What the sheet says about their events is in their notes.' : ''}</p>` : ''}
       ${d.errors && d.errors.length ? `<p class="ds-err">${d.errors.length} row${d.errors.length === 1 ? '' : 's'} could not be saved: ${d.errors.map(e => 'row ' + e.line + ' (' + esc(e.error) + ')').join(', ')}</p>` : ''}
     </div>`;
     btn.style.display = 'none'; note.textContent = '';
@@ -13964,38 +14194,68 @@ function dsRender() {
 
   const by = s => _ds.items.filter(it => it.status === s);
   const check = by('check'), add = by('new'), upd = by('update'), same = by('same');
+  const only = _ds.onlyNew;
   const tabs = _ds.book && _ds.book.SheetNames.length > 1
     ? `<label class="ds-tab"><span>Tab</span><select onchange="dsSetTab(this.value)">${_ds.book.SheetNames.map(n => `<option${n === _ds.tab ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>` : '';
   const chip = (n, label, mod) => `<span class="ds-chip${mod ? ' ds-chip--' + mod : ''}"><b>${n}</b> ${label}</span>`;
   const section = (title, hint, list) => list.length ? `<section class="ds-sec"><h3>${title}</h3>${hint ? `<p class="ds-hint">${hint}</p>` : ''}${list.map(dsItem).join('')}</section>` : '';
-  body.innerHTML = `
-    <div class="ds-sum">
-      ${chip(add.length, 'to add')}${chip(upd.length, 'to update')}${check.length ? chip(check.length, 'to check', 'check') : ''}${chip(same.length, 'already up to date', 'quiet')}
-      ${tabs}
-    </div>
-    ${section('Check these', 'A deal with this name is already here, but it is not certain it is the same one. Pick what each row is.', check)}
-    ${section('New deals', 'Not in the tracker yet. They are added under ' + esc(_ds.year) + '. Pick the events each one is for if you know them, or leave it for later.', add)}
-    ${section('Changes to deals already here', 'Only what the sheet fills in or corrects. A blank cell never clears anything.', upd)}
-    ${same.length ? `<details class="ds-same"><summary>${same.length} row${same.length === 1 ? '' : 's'} already up to date</summary><p>${same.map(it => esc(it.deal.company)).join(', ')}</p></details>` : ''}
-    ${!check.length && !add.length && !upd.length ? '<p class="ds-quiet">Everything in the sheet is already in the tracker.</p>' : ''}`;
+  // What the sheet adds up to, and how much of it is here already: the figure
+  // to set beside the Deals page's own total
+  const sums = dsTotals();
+  const hasOut = Object.keys(sums.out).length;
+  const totals = Object.keys(sums.all).length ? `<p class="ds-total">The sheet adds up to <b>${dsFmtSums(sums.all)}</b>: ${dsFmtSums(sums.here)} already here, <b>${dsFmtSums(sums.add)}</b> to add${hasOut ? `, ${dsFmtSums(sums.out)} left out` : ''}.</p>` : '';
+  const eventsHint = add.some(it => it.row.events_text)
+    ? 'Their events are picked from the sheet where it is clear which events it means. Check them, add any it leaves open, or leave them for later.'
+    : 'Pick the events each one is for if you know them, or leave it for later.';
+  if (only) {
+    const hereRows = [...upd, ...same];
+    const differ = hereRows.filter(it => it.row.amount != null && it.deal.amount != null && Math.abs(it.row.amount - it.deal.amount) >= 0.005).length;
+    body.innerHTML = `
+      <div class="ds-sum">
+        ${chip(add.length, 'to add')}${check.length ? chip(check.length, 'to check', 'check') : ''}${chip(hereRows.length, 'already here', 'quiet')}
+        ${tabs}
+      </div>
+      ${totals}
+      ${section('Check these', 'A deal with this name is already here, but it is not certain it is the same one. Say whether each row is already here. Nothing already here is changed.', check)}
+      ${section('Not here yet', 'These are added under ' + esc(_ds.year) + '. ' + eventsHint, add)}
+      ${hereRows.length ? `<details class="ds-same ds-here"><summary>${hereRows.length} already here, left as ${hereRows.length === 1 ? 'it is' : 'they are'}${differ ? ` (${differ} with a different amount here)` : ''}</summary><ul>${hereRows.map(dsHereRow).join('')}</ul></details>` : ''}
+      ${add.length ? '' : `<p class="ds-quiet">${check.length ? 'Every other deal in the sheet is already here.' : 'Every deal in the sheet is already here, so there is nothing to add.'}</p>`}`;
+  } else {
+    body.innerHTML = `
+      <div class="ds-sum">
+        ${chip(add.length, 'to add')}${chip(upd.length, 'to update')}${check.length ? chip(check.length, 'to check', 'check') : ''}${chip(same.length, 'already up to date', 'quiet')}
+        ${tabs}
+      </div>
+      ${totals}
+      ${section('Check these', 'A deal with this name is already here, but it is not certain it is the same one. Pick what each row is.', check)}
+      ${section('New deals', 'Not in the tracker yet. They are added under ' + esc(_ds.year) + '. ' + eventsHint, add)}
+      ${section('Changes to deals already here', 'Only what the sheet fills in or corrects. A blank cell never clears anything.', upd)}
+      ${same.length ? `<details class="ds-same"><summary>${same.length} row${same.length === 1 ? '' : 's'} already up to date</summary><p>${same.map(it => esc(it.deal.company)).join(', ')}</p></details>` : ''}
+      ${!check.length && !add.length && !upd.length ? '<p class="ds-quiet">Everything in the sheet is already in the tracker.</p>' : ''}`;
+  }
   const n = dsToApply();
   btn.disabled = !n;
-  btn.textContent = n ? `Apply ${n} change${n === 1 ? '' : 's'}` : 'Apply changes';
-  note.textContent = n ? 'Nothing is saved until you click Apply.' : '';
+  btn.textContent = only ? (n ? `Add ${n} deal${n === 1 ? '' : 's'}` : 'Add deals') : n ? `Apply ${n} change${n === 1 ? '' : 's'}` : 'Apply changes';
+  note.textContent = n ? (only ? 'Deals already here are not changed. Nothing is saved until you click Add.' : 'Nothing is saved until you click Apply.') : '';
 }
 
 async function dsApply() {
   if (!_ds || !_ds.items || _ds.busy) return;
   const decisions = [..._ds.dec.entries()].map(([line, d]) => ({ line, ...d, ...(d.action === 'new' ? { event_ids: _ds.picks.get(line) || [] } : {}) }));
+  // Whether any deal being added has words from the sheet's Events column that
+  // its events do not cover: the server keeps those in its notes
+  const sheetNoted = _ds.items.some(it => (_ds.dec.get(it.line) || {}).action === 'new' && it.row.events_text && !(_ds.picks.get(it.line) || []).length);
   const btn = document.getElementById('dsApply');
   btn.disabled = true; btn.textContent = 'Saving…';
   try {
-    const res = await fetch('/api/deals/sheet/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ year: _ds.year, rows: _ds.rows, decisions }) });
+    const res = await fetch('/api/deals/sheet/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ year: _ds.year, rows: _ds.rows, decisions, only_new: !!_ds.onlyNew }) });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Could not save');
-    _ds.done = data;
+    _ds.done = { ...data, sheet_noted: sheetNoted };
     dsRender();
-    showToast(`Deals updated from the spreadsheet${data.added ? ` · ${data.added} added` : ''}${data.updated ? ` · ${data.updated} updated` : ''}`, 'success');
+    showToast(_ds.onlyNew
+      ? (data.added ? `${data.added} deal${data.added === 1 ? '' : 's'} added from the spreadsheet` : 'Nothing was added')
+      : `Deals updated from the spreadsheet${data.added ? ` · ${data.added} added` : ''}${data.updated ? ` · ${data.updated} updated` : ''}`, 'success');
     loadDeals();
   } catch (e) {
     showToast('Could not save: ' + e.message, 'error');
@@ -15166,6 +15426,7 @@ function igRecalcTotals(fromEvents) {
   const ex = igParseMoney(document.getElementById('igAmountExVat').value);
   const vat = igParseMoney(document.getElementById('igVatAmount').value);
   document.getElementById('igTotalDue').value = (ex || vat) ? (ex + vat).toLocaleString('en-GB', { maximumFractionDigits: 2 }) : '';
+  igPlanCheck();
 }
 
 function igCollectEventObjs() {
@@ -15236,13 +15497,20 @@ async function openInvoiceGenModal(dealId) {
   document.getElementById('igVatAmount').value = vatAmt;
   document.getElementById('igTotalDue').value = totalDue;
   document.getElementById('igAdditionalNotes').value = deal.invoice_notes || '';
-  // A deal with money in starts as a paid copy, dated and sourced from the deal.
-  const paidIn = parseFloat(deal.paid_inc_vat) > 0;
+  // A deal with money in starts as a paid copy, dated and sourced from the deal;
+  // one paid in instalments only once the last of them is in.
+  const splitLeft = dealPlanState(deal);
+  const paidIn = parseFloat(deal.paid_inc_vat) > 0 && !(splitLeft && splitLeft.next);
   document.getElementById('igPaid').checked = paidIn;
   document.getElementById('igPaidDate').value = deal.paid_date ? String(deal.paid_date).slice(0, 10) : (paidIn ? today() : '');
   document.getElementById('igPaidMethod').value = /stripe/i.test(deal.bank || '') ? 'Stripe' : deal.bank ? 'bank transfer' : 'Stripe';
   // What to make: the invoice and agreement, or for a paid copy the invoice on its own
   document.querySelector(`input[name="igKind"][value="${paidIn ? 'invoice' : 'both'}"]`).checked = true;
+  // A split payment saved on the deal comes back ticked, with its months
+  const plan = dealPlan(deal);
+  document.getElementById('igPlanOn').checked = plan.length > 1;
+  igPlanRender(plan.length > 1 ? plan.map(r => ({ month: r.month, amount: planMoney(r.amount) })) : []);
+  igPlanShow();
   igKindChanged();
   igApplySplit();
   igRecalcTotals(false);
@@ -15295,6 +15563,8 @@ function igCollectPayload() {
     paid_date:      igUkDate(document.getElementById('igPaidDate').value),
     paid_method:    document.getElementById('igPaidMethod').value,
     payment_due:    document.getElementById('igPaymentDue').value,
+    // Split payment: each month and how much (none on a paid copy, which is paid in full)
+    payment_plan:   igPlanOn() && !(document.getElementById('igPaid').checked && igKind() !== 'agreement') ? igPlanRead() : [],
   };
 }
 
@@ -15308,10 +15578,144 @@ function igDueHint() {
   const el = document.getElementById('igDueHint');
   if (!el) return;
   const due = document.getElementById('igPaymentDue').value;
-  el.textContent = igKind() === 'agreement' ? 'Only shown on the invoice'
+  const split = igPlanOn();
+  document.getElementById('igPaymentDue').disabled = split;
+  el.textContent = split ? 'Split payment: each month below has its own amount'
+    : igKind() === 'agreement' ? 'Only shown on the invoice'
     : document.getElementById('igPaid').checked ? 'Not shown on a paid copy'
     : due ? `The invoice will say: due by ${igLongDate(due)}`
     : 'Empty: the invoice says due within 7 days';
+}
+
+// ── Split payment in the invoice window ──────────────────────────────────────
+// Tick Split payment and the total due is paid over several months: a row per
+// month with how much. They start as the total split in two over the next two
+// months; Split the total evenly shares it again after months are added.
+const igPlanOn = () => document.getElementById('igPlanOn').checked;
+// The total the months should add up to: the total due, or the amount when there is no VAT
+function igPlanTarget() {
+  return igParseMoney(document.getElementById('igTotalDue').value) || igParseMoney(document.getElementById('igAmountExVat').value);
+}
+// The month the invoice is dated in ("11/12/2026" → "2026-12"), else this month
+function igPlanStartMonth() {
+  const iso = igIsoDate(document.getElementById('igDate').value) || dealTodayIso();
+  return iso.slice(0, 7);
+}
+// The months to pick from: a year back to three years ahead, and any month
+// already chosen. On a phone they are short ("Jan 2027") so they fit.
+function igPlanMonthOptions(chosen) {
+  const now = dealTodayIso().slice(0, 7);
+  const short = window.matchMedia?.('(max-width: 520px)').matches;
+  const list = [];
+  for (let i = -12; i <= 36; i++) list.push(planMonthAdd(now, i));
+  if (chosen && !list.includes(chosen)) list.push(chosen);
+  return list.sort().map(m => `<option value="${m}"${m === chosen ? ' selected' : ''}>${planMonthName(m, short)}</option>`).join('');
+}
+function igPlanRender(rows) {
+  const box = document.getElementById('igPlanRows');
+  box.innerHTML = rows.map((r, i) => `<div class="ig-plan-row">
+      <span class="ig-plan-n" aria-hidden="true">${i + 1}</span>
+      <select class="ig-plan-month" aria-label="Month of instalment ${i + 1}" onchange="igPlanCheck()">${r.month ? '' : '<option value="" selected>Pick a month</option>'}${igPlanMonthOptions(r.month)}</select>
+      <span class="ig-plan-amt"><span aria-hidden="true">£</span><input type="text" inputmode="decimal" value="${esc(r.amount ?? '')}" placeholder="0" aria-label="Amount of instalment ${i + 1}" oninput="igPlanCheck()" onblur="igPlanTidy(this)"></span>
+      <button type="button" class="ig-plan-x" onclick="igPlanRemove(${i})" title="Remove this month" aria-label="Remove instalment ${i + 1}"${rows.length <= 2 ? ' disabled' : ''}>✕</button>
+    </div>`).join('');
+  igPlanCheck();
+}
+// The rows as typed: [{ month: '2027-01', amount: 5000 }, …]
+function igPlanRead() {
+  return [...document.querySelectorAll('#igPlanRows .ig-plan-row')].map(row => ({
+    month: row.querySelector('select').value,
+    amount: igParseMoney(row.querySelector('input').value),
+  }));
+}
+// Rows kept as typed (not parsed), so re-drawing them loses nothing
+function igPlanRaw() {
+  return [...document.querySelectorAll('#igPlanRows .ig-plan-row')].map(row => ({
+    month: row.querySelector('select').value, amount: row.querySelector('input').value.trim(),
+  }));
+}
+// The total due in n equal parts, in pence; the last part takes what is left over
+function igPlanShares(total, n) {
+  const pence = Math.round(total * 100), each = Math.floor(pence / n);
+  return Array.from({ length: n }, (_, i) => (i < n - 1 ? each : pence - each * (n - 1)) / 100);
+}
+function igPlanToggle() {
+  if (igPlanOn() && !document.querySelectorAll('#igPlanRows .ig-plan-row').length) {
+    // The two months after the invoice date (or from the due date when there is one)
+    const due = document.getElementById('igPaymentDue').value;
+    const first = due ? due.slice(0, 7) : planMonthAdd(igPlanStartMonth(), 1);
+    const total = igPlanTarget();
+    const shares = total ? igPlanShares(total, 2) : ['', ''];
+    igPlanRender([0, 1].map(i => ({ month: planMonthAdd(first, i), amount: shares[i] === '' ? '' : planMoney(shares[i]) })));
+  }
+  igPlanShow();
+  if (igPlanOn()) document.querySelector('#igPlanRows input')?.focus();
+}
+function igPlanShow() {
+  const on = igPlanOn();
+  document.getElementById('igPlanBody').classList.toggle('hidden', !on);
+  document.getElementById('igPlanBox').classList.toggle('is-on', on);
+  igDueHint();
+  igPlanCheck();
+}
+function igPlanAdd() {
+  const rows = igPlanRaw();
+  const last = rows.map(r => r.month).filter(Boolean).sort().pop();
+  rows.push({ month: last ? planMonthAdd(last, 1) : planMonthAdd(igPlanStartMonth(), 1), amount: '' });
+  igPlanRender(rows);
+  const inputs = document.querySelectorAll('#igPlanRows input');
+  inputs[inputs.length - 1]?.focus();
+}
+function igPlanRemove(i) {
+  const rows = igPlanRaw();
+  if (rows.length <= 2) return;
+  rows.splice(i, 1);
+  igPlanRender(rows);
+}
+function igPlanEven() {
+  const total = igPlanTarget();
+  if (!total) { showToast('Enter the amount first', 'error'); return; }
+  const rows = igPlanRaw();
+  const shares = igPlanShares(total, rows.length);
+  igPlanRender(rows.map((r, i) => ({ month: r.month, amount: planMoney(shares[i]) })));
+}
+// On leaving an amount: "5000" → "5,000"
+function igPlanTidy(input) {
+  const v = input.value.trim();
+  if (v && igParseMoney(v) > 0) input.value = planMoney(igParseMoney(v));
+}
+// What is wrong with the months, or '' when they can go on the invoice
+function igPlanProblem() {
+  if (!igPlanOn()) return '';
+  const rows = igPlanRead();
+  if (rows.length < 2) return 'A split payment needs at least two months';
+  if (rows.some(r => !r.month)) return 'Pick a month for each instalment';
+  if (rows.some(r => !(r.amount > 0))) return 'Enter how much is paid in each month, or remove the empty one';
+  const total = igPlanTarget(), sum = rows.reduce((t, r) => t + r.amount, 0);
+  if (total && Math.abs(sum - total) > 0.005) {
+    return `The months add up to £${planMoney(sum)} but the total due is £${planMoney(total)}. Change an amount or press Split the total evenly.`;
+  }
+  return '';
+}
+// Under the months: whether they add up to the total due
+function igPlanCheck() {
+  const el = document.getElementById('igPlanSum');
+  if (!el || !igPlanOn()) return;
+  const rows = igPlanRead();
+  const sum = rows.reduce((t, r) => t + (r.amount || 0), 0), total = igPlanTarget();
+  const months = [...new Set(rows.map(r => r.month).filter(Boolean))];
+  const repeated = months.length < rows.filter(r => r.month).length;
+  const paidCopy = document.getElementById('igPaid').checked && igKind() !== 'agreement';
+  let text, tone = '';
+  if (paidCopy) text = 'A paid copy says paid in full, so the months are not shown on it';
+  else if (!total) text = `${rows.length} months · £${planMoney(sum)} so far. Enter the amount above to check the total.`;
+  else if (Math.abs(sum - total) <= 0.005) { text = `✓ ${rows.length} months add up to the total due, £${planMoney(total)}`; tone = 'is-ok'; }
+  else if (sum < total) { text = `£${planMoney(total - sum)} short of the total due (£${planMoney(total)})`; tone = 'is-warn'; }
+  else { text = `£${planMoney(sum - total)} more than the total due (£${planMoney(total)})`; tone = 'is-warn'; }
+  if (repeated && !paidCopy) text += ' · two instalments are in the same month';
+  if (igKind() === 'agreement' && !paidCopy) text += ' · only shown on the invoice';
+  el.textContent = text;
+  el.className = `ig-plan-sum ${tone}`.trim();
 }
 
 // On-screen replica of invoice_template.docx populated with the exact values
@@ -15337,6 +15741,9 @@ function previewInvoice() {
   const amt = esc(p.amount_ex_vat || '—');
   const hasVat = igParseMoney(p.vat_amount) > 0;
   const due = p.payment_due ? igLongDate(p.payment_due) : '';
+  // Split payment: the months in order, as the invoice lists them (pence on all when one has them)
+  const plan = p.paid ? [] : [...p.payment_plan].sort((a, b) => a.month.localeCompare(b.month));
+  const pence = plan.some(r => !Number.isInteger(Math.round(r.amount * 100) / 100));
   const lines = v => esc(v).replace(/\n/g, '<br>');
   const missing = t => `<div class="ig-party-missing">${t}</div>`;
 
@@ -15361,7 +15768,7 @@ function previewInvoice() {
         <table class="ig-facts"><tbody>
           <tr><td>Invoice number</td><td>${esc(p.invoice_number || '—')}</td></tr>
           <tr><td>Invoice date</td><td>${esc(p.date || '—')}</td></tr>
-          <tr>${p.paid ? `<td>Paid</td><td>${esc(p.paid_date || 'In full')}</td>` : `<td>Payment due</td><td>${esc(due || 'Within 7 days')}</td>`}</tr>
+          <tr>${p.paid ? `<td>Paid</td><td>${esc(p.paid_date || 'In full')}</td>` : `<td>Payment due</td><td>${esc(plan.length ? `In ${plan.length} instalments` : due || 'Within 7 days')}</td>`}</tr>
         </tbody></table>
       </div>
       <div class="ig-parties">
@@ -15403,6 +15810,9 @@ function previewInvoice() {
         <div class="ig-terms"><div class="ig-lbl">Payment terms</div>
           ${p.paid
             ? `<p class="ig-terms-main">Paid in full${p.paid_date ? ` on ${esc(p.paid_date)}` : ''}${p.paid_method ? ` by ${esc(p.paid_method)}` : ''}. Thank you.</p><p>This invoice is your receipt.</p>`
+            : plan.length
+            ? `<p class="ig-terms-main">Payment is due in ${plan.length} instalments</p>
+               <div class="ig-sched">${plan.map(r => `<div><span>${esc(planMonthName(r.month))}</span><b>£${planMoney(r.amount, pence)}</b></div>`).join('')}</div>`
             : due
             ? `<p class="ig-terms-main">Payment is due by ${esc(due)}</p>`
             : `<p class="ig-terms-main">Payment is due within 7 days from invoice date</p>
@@ -15470,6 +15880,7 @@ function igPaidChanged() {
   document.getElementById('igPaidBox').classList.toggle('is-on', on);
   if (on && !document.getElementById('igPaidDate').value) document.getElementById('igPaidDate').value = today();
   igDueHint();
+  igPlanCheck();
 }
 
 // What to make: 'both' (invoice and agreement), 'invoice' or 'agreement'
@@ -15510,7 +15921,12 @@ async function igSaveToDeal(p) {
     contact_name: p.contact_name, contact_email: p.email, contact_address: p.address,
     invoice_company: p.company_name, invoice_notes: p.additional_notes };
   if (igIsoDate(p.date)) body.invoice_date = igIsoDate(p.date);
-  if (!p.paid) body.payment_due = p.payment_due || null;
+  if (!p.paid) {
+    // A split payment is paid in full by the end of its last month
+    const plan = igPlanOn() ? igPlanRead() : [];
+    body.payment_plan = plan.length ? plan : null;
+    body.payment_due = plan.length ? planMonthEnd(plan.map(r => r.month).sort().pop()) : (p.payment_due || null);
+  }
   if (_igEventsLoaded) {
     const sel = igSelected().filter(s => s.ev);
     const label = document.getElementById('igPackageLabel').value.trim();
@@ -15533,6 +15949,7 @@ async function igSaveToDeal(p) {
     const own = String(deal.company || deal.title || '').trim().toLowerCase();
     Object.assign(deal, { contact_name: body.contact_name, contact_email: body.contact_email, contact_address: body.contact_address,
       invoice_notes: body.invoice_notes, invoice_company: body.invoice_company.toLowerCase() === own ? '' : body.invoice_company });
+    if ('payment_plan' in body) Object.assign(deal, { payment_plan: body.payment_plan, payment_due: body.payment_due });
   }
   return true;
 }
@@ -15540,6 +15957,9 @@ async function igSaveToDeal(p) {
 // Save: what the invoice says goes on the deal, nothing is downloaded.
 // Save & generate: the same, then what was picked under What to make downloads.
 async function generateInvoice(download) {
+  const paidCopy = document.getElementById('igPaid').checked && igKind() !== 'agreement';
+  const planIssue = paidCopy ? '' : igPlanProblem();
+  if (planIssue) { showToast(planIssue, 'error'); return; }
   const btns = ['igSaveBtn', 'igSaveGenBtn'].map(x => document.getElementById(x));
   const btn = btns[download ? 1 : 0];
   const label = btn.textContent;

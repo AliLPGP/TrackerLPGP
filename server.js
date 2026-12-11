@@ -14,6 +14,7 @@ const { createProgrammeRouter, leaveOutProgrammeEntry, applyConfirmedDates } = r
 const { createPortalRouter } = require('./portal-routes');
 const programmeSeries = require('./programme-2027');
 const brochurePackages = require('./packages-2027');
+const paymentPlan = require('./payment-plan');
 
 // Email goes through mailer.js (the mailbox in the site's settings); with none set, nothing is sent
 const mailer = createMailer();
@@ -245,6 +246,9 @@ async function runLateMigrations() {
     `ALTER TABLE deals ADD COLUMN IF NOT EXISTS office_seen BOOLEAN NOT NULL DEFAULT TRUE`,
     // When a client has been told to pay by, on the deals where there is a date
     `ALTER TABLE deals ADD COLUMN IF NOT EXISTS payment_due DATE`,
+    // Split payment: the months a client pays in and how much in each
+    // ([{ month: '2027-01', amount: 5000 }, …]); NULL when it is paid in one go
+    `ALTER TABLE deals ADD COLUMN IF NOT EXISTS payment_plan JSONB`,
   ];
   for (const step of steps) {
     try { await sql(step); } catch(e) { console.warn('Migration step skipped:', e.message); }
@@ -3770,8 +3774,8 @@ app.post('/api/deals/link-sellers', requireAuth, requirePage('deals'), async (_r
   try { res.json({ linked: await linkDealsByInitials() }); } catch (e) { res.status(500).json({ error: e.message }); }
 });
 // Save & generate in the invoice window: the invoice number and date, the
-// amount and VAT, the payment due date, and the events with their packages go
-// back on the deal. Only what is sent changes.
+// amount and VAT, the payment due date or split payment, and the events with
+// their packages go back on the deal. Only what is sent changes.
 app.patch('/api/deals/:id/invoice-details', requireAuth, requirePage('deals'), async (req, res) => {
   try {
     const b = req.body || {};
@@ -3795,6 +3799,12 @@ app.patch('/api/deals/:id/invoice-details', requireAuth, requirePage('deals'), a
       const d = dealDate(b[k]);
       if (d === undefined) return res.status(400).json({ error: `The ${label} is not a date` });
       sets.push(`${k}=?`); params.push(d);
+    }
+    // Split payment: the months and amounts, or none (null or an empty list)
+    if ('payment_plan' in b) {
+      const { plan, error } = paymentPlan.cleanPlan(b.payment_plan);
+      if (error) return res.status(400).json({ error });
+      sets.push('payment_plan=?::jsonb'); params.push(plan.length ? JSON.stringify(plan) : null);
     }
     let amount = parseFloat(deal.amount) || 0;
     if ('amount' in b) {
@@ -4001,52 +4011,65 @@ const SHEET_DEAL_COLS = `id, title, company, amount, currency, tax_vat, paid_inc
 const sheetYear = (v) => { const y = parseInt(v, 10); return y >= 2000 && y <= 2100 ? y : null; };
 const SHEET_MAX_ROWS = 2000;
 
+// The events a sheet's Events column can be matched to (deal-sheet.js eventHint)
+async function sheetEvents() {
+  const { rows } = await q('SELECT id, name, location, event_date, programme_year, programme_key FROM portfolio_events');
+  return rows.map((ev) => ({ ...ev, series: eventSeries(ev) }));
+}
+
 app.post('/api/deals/sheet/preview', requireAuth, requirePage('deals'), async (req, res) => {
   try {
     const rows = Array.isArray(req.body.rows) ? req.body.rows.slice(0, SHEET_MAX_ROWS) : [];
     const { rows: deals } = await q(`SELECT ${SHEET_DEAL_COLS} FROM deals`);
-    const items = dealSheet.planSheet(rows, deals, sheetYear(req.body.year));
+    const withEvents = rows.some((r) => r && String(r.events_text || '').trim());
+    const items = dealSheet.planSheet(rows, deals, sheetYear(req.body.year), withEvents ? await sheetEvents() : undefined);
     res.json({ items, counts: dealSheet.countPlan(items) });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// Body: { year, rows, decisions: [{ line, action: 'new'|'update'|'skip', deal_id, paid_in_full }] }.
+// Body: { year, rows, only_new, decisions: [{ line, action: 'new'|'update'|'skip', deal_id, paid_in_full, here, event_ids }] }.
 // The plan is worked out again here rather than trusted from the page, so a row
 // can only update its own deal or one it was offered, and bringing the same
-// sheet in twice never adds a deal twice.
+// sheet in twice never adds a deal twice. With only_new, nothing already here
+// is changed whatever the page sends: rows are only ever added.
 app.post('/api/deals/sheet/apply', requireAuth, requirePage('deals'), async (req, res) => {
   try {
     const year = sheetYear(req.body.year);
+    const onlyNew = req.body.only_new === true;
     const rows = Array.isArray(req.body.rows) ? req.body.rows.slice(0, SHEET_MAX_ROWS) : [];
     const decisions = new Map((Array.isArray(req.body.decisions) ? req.body.decisions : [])
       .filter((x) => x && Number.isInteger(x.line)).map((x) => [x.line, x]));
     const { rows: deals } = await q(`SELECT ${SHEET_DEAL_COLS} FROM deals`);
     const byId = new Map(deals.map((d) => [d.id, d]));
     const items = dealSheet.planSheet(rows, deals, year);
-    const out = { added: 0, no_events: 0, updated: 0, unchanged: 0, skipped: 0, already: 0, errors: [] };
+    const out = { added: 0, no_events: 0, updated: 0, unchanged: 0, skipped: 0, already: 0, kept: 0, errors: [] };
     const touched = new Set();
+    // Who sold a new deal: a rep's name or initials on the sheet that clearly
+    // belong to one person on the staff list link the deal to them, as the
+    // Deals page does for initials typed in by hand
+    let staff = null;
+    const sellerOf = async (initials) => {
+      if (!String(initials || '').trim()) return null;
+      if (!staff) staff = (await q('SELECT id, name, department FROM employees')).rows;
+      return sellerFromInitials(initials, staff);
+    };
 
     for (const it of items) {
       const dec = decisions.get(it.line);
-      if (!dec || dec.action === 'skip') { out.skipped += 1; continue; }
+      const matched = it.status === 'update' || it.status === 'same';
+      if (!dec || dec.action === 'skip') {
+        // Left as it is because it is already here, or left out
+        if ((dec && dec.here) || (onlyNew && matched)) out.kept += 1; else out.skipped += 1;
+        continue;
+      }
       const row = it.row;
       try {
         if (dec.action === 'new') {
           // Already here (brought in a moment ago, or added by hand since): never twice
-          if (it.status === 'update' || it.status === 'same') { out.already += 1; continue; }
+          if (matched) { out.already += 1; continue; }
           const paidInFull = dec.paid_in_full && row.paid_inc_vat > 0;
           const amount = paidInFull ? Math.max(0, Math.round((row.paid_inc_vat - (row.tax_vat || 0)) * 100) / 100) : (row.amount || 0);
-          const { rows: made } = await q(
-            `INSERT INTO deals (title, company, amount, currency, stage, notes, created_by,
-              paid_inc_vat, tax_vat, invoice_date, paid_date, bank, invoice_number,
-              invoice_agreement_sent, signature_received, initials, deal_month, fiscal_year)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
-            [row.company, row.company, amount, row.currency || 'GBP', 'Prospect', row.notes || '', req.admin.id,
-             row.paid_inc_vat, row.tax_vat, row.invoice_date, row.paid_date, row.bank || '', row.invoice_number || '',
-             !!row.invoice_agreement_sent, !!row.signature_received, row.initials || '', row.deal_month || '', year]);
-          out.added += 1;
-          // The events picked for it, if any (picking is optional). The amount is
-          // split evenly between them, as when events are ticked on a new deal.
+          // The events picked for it, if any (picking is optional)
           const want = [...new Set((Array.isArray(dec.event_ids) ? dec.event_ids : [])
             .map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 50);
           let ids = [];
@@ -4055,12 +4078,32 @@ app.post('/api/deals/sheet/apply', requireAuth, requirePage('deals'), async (req
             const ok = new Set(known.map((k) => Number(k.id)));
             ids = want.filter((id) => ok.has(id));
           }
+          // What the sheet's Events column says is kept in the notes while the
+          // deal has fewer events than it names, so they can be picked later
+          const named = dealSheet.shorthandEvents(row.events_text).length;
+          const sheetNote = row.events_text && (!ids.length || ids.length < named) ? `Events on the sheet: ${row.events_text}` : '';
+          const notes = [row.notes, sheetNote].filter(Boolean).join(' · ');
+          const seller = await sellerOf(row.initials);
+          const { rows: made } = await q(
+            `INSERT INTO deals (title, company, amount, currency, stage, notes, created_by,
+              paid_inc_vat, tax_vat, invoice_date, paid_date, bank, invoice_number,
+              invoice_agreement_sent, signature_received, initials, sales_employee_id, deal_month, fiscal_year)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
+            [row.company, row.company, amount, row.currency || 'GBP', 'Prospect', notes, req.admin.id,
+             row.paid_inc_vat, row.tax_vat, row.invoice_date, row.paid_date, row.bank || '', row.invoice_number || '',
+             !!row.invoice_agreement_sent, !!row.signature_received,
+             seller ? nameInitials(seller.name) : (row.initials || ''), seller ? seller.id : null, row.deal_month || '', year]);
+          out.added += 1;
+          // The amount is split evenly between its events, as when events are
+          // ticked on a new deal
           if (!ids.length) { out.no_events += 1; continue; }
           try { await insertDealEvents(made[0].id, amount, ids, null); }
           catch (e) { out.no_events += 1; out.errors.push({ line: it.line, error: 'Added, but its events could not be saved: ' + e.message }); }
           continue;
         }
         if (dec.action !== 'update') { out.skipped += 1; continue; }
+        // Only adding what is missing: a deal that is here is never changed
+        if (onlyNew) { out.kept += 1; continue; }
         const id = parseInt(dec.deal_id, 10);
         let changes = null;
         if (it.deal && it.deal.id === id) changes = it.changes;
@@ -4605,6 +4648,7 @@ app.put('/api/holiday-requests/:id/deny', requireAuth, async (req, res) => {
 // A payment due date agreed with the client replaces the usual "within 7 days"
 // line, spelt out ("15 January 2027") so no one reads the day and month the
 // wrong way round. The "immediate payment" line goes, as the date is the deal.
+// A split payment (payment-plan.js) lists its months and amounts instead.
 const INVOICE_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 function invoiceDueText(v) {
   const iso = dealDate(v);
@@ -4679,11 +4723,17 @@ app.post('/api/generate-invoice', requireAuth, requirePage('deals'), async (req,
     const paid = req.body.paid === true && show_invoice;
     const paidDate = clean(req.body.paid_date), paidMethod = clean(req.body.paid_method);
     const due = paid ? '' : invoiceDueText(req.body.payment_due);
+    // Split payment: each month and how much, listed in the Payment terms box
+    // in place of a single due date (a paid copy is paid in full, so has none)
+    const { plan, error: planError } = paymentPlan.cleanPlan(req.body.payment_plan);
+    if (planError) return res.status(400).json({ error: planError });
+    const schedule = paid ? [] : paymentPlan.planSchedule(plan);
     const terms_main = paid
       ? `Paid in full${paidDate ? ` on ${paidDate}` : ''}${paidMethod ? ` by ${paidMethod}` : ''}. Thank you.`
+      : schedule.length ? `Payment is due in ${schedule.length} instalments`
       : due ? `Payment is due by ${due}` : 'Payment is due within 7 days from invoice date';
     const terms_extra = paid ? ['This invoice is your receipt.']
-      : due ? [] : ['Immediate payment is due if booking has been made 30 days prior to the start of the conference date.'];
+      : schedule.length || due ? [] : ['Immediate payment is due if booking has been made 30 days prior to the start of the conference date.'];
     doc.render({ contact_name, company_name, address, email, invoice_number, date,
       events, show_invoice, show_agreement, items_note, boxes,
       package_heading: boxes.length > 1 ? 'Your packages' : boxes.length ? 'Your package' : '',
@@ -4696,8 +4746,8 @@ app.post('/api/generate-invoice', requireAuth, requirePage('deals'), async (req,
       has_vat, paid,
       total_label: paid ? 'TOTAL PAID' : 'TOTAL DUE',
       due_label: paid ? 'Paid' : 'Payment due',
-      due_value: paid ? (paidDate || 'In full') : (due || 'Within 7 days'),
-      terms_main, terms_extra });
+      due_value: paid ? (paidDate || 'In full') : schedule.length ? `In ${schedule.length} instalments` : (due || 'Within 7 days'),
+      terms_main, terms_extra, schedule });
     const buf = doc.getZip().generate({ type: 'nodebuffer', compression: 'DEFLATE' });
     const filename = `LPGPCONNECTCOMLTD${invoice_number || 'DRAFT'}${{ invoice: '-INVOICE', agreement: '-AGREEMENT' }[kind] || ''}${paid ? '-PAID' : ''}.docx`;
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
