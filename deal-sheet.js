@@ -17,7 +17,13 @@
  *
  * Nothing is written until a person has seen the plan (planSheet) and said
  * yes to each row. An update only fills in or corrects what the sheet states:
- * a blank cell never wipes what the tracker holds.
+ * a blank cell never wipes what the tracker holds. A person can also bring a
+ * sheet in only for the deals that are missing, leaving every deal that is
+ * already here exactly as it is (the server's apply step holds to that).
+ *
+ * A sheet may say which events each deal is for in the office's shorthand
+ * ("OPS nyc", "PD BERLIN/LDN"). That is read too (eventHint), to suggest the
+ * events of a deal that would be added; a person sees and can change them.
  */
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -37,6 +43,26 @@ function normCompany(s) {
 }
 const compact = (s) => normCompany(s).replace(/ /g, '');
 const keyWords = (s) => normCompany(s).split(' ').filter((w) => w.length > 2 && !COMMON.has(w));
+// At most `max` letters added, dropped or changed turn one into the other
+function editsApart(a, b, max) {
+  if (Math.abs(a.length - b.length) > max) return false;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i += 1) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j += 1) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    if (Math.min(...cur) > max) return false;
+    prev = cur;
+  }
+  return prev[b.length] <= max;
+}
+// One name spelt two ways ("Samplecorp", "Sampel Corp"): a letter apart, or two
+// in a long name. Short names are left out, where a letter makes another word.
+const typo = (a, b) => {
+  const n = Math.min(a.length, b.length);
+  return a !== b && n >= 6 && editsApart(a, b, n >= 10 ? 2 : 1);
+};
 const normInvoice = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 const num = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? n : null; };
 const same = (a, b) => Math.abs((a || 0) - (b || 0)) < 0.005;
@@ -106,6 +132,9 @@ function cleanRow(r) {
     invoice_agreement_sent: yes(r.invoice_agreement_sent),
     signature_received: yes(r.signature_received),
     initials: text(r.initials, 12).toUpperCase(),
+    // What the sheet's Events column says ("OPS nyc"). Never written over a deal
+    // that is here: it only suggests the events of a deal that would be added.
+    events_text: text(r.events_text, 300),
     currency: ['GBP', 'USD', 'EUR'].includes(r.currency) ? r.currency : '',
     green: r.green === true,
     unclear_dates: Array.isArray(r.unclear_dates) ? r.unclear_dates.map((x) => text(x, 40)).filter(Boolean).slice(0, 4) : [],
@@ -186,7 +215,7 @@ function label(d) {
  * `year` is the year tab the sheet is for: deals filed under it are preferred.
  * Each deal is the match for one row at most.
  */
-function planSheet(rawRows, deals, year) {
+function planSheet(rawRows, deals, year, events) {
   const rows = (Array.isArray(rawRows) ? rawRows : []).map(cleanRow).filter(Boolean);
   const claimed = new Set();
   const plan = new Array(rows.length);
@@ -212,10 +241,12 @@ function planSheet(rawRows, deals, year) {
     for (const d of deals) {
       if (claimed.has(d.id)) continue;
       const names = [d.company, d.title].filter(Boolean);
-      const exact = names.some((n) => normCompany(n) === name);
+      // The same name, whatever the spaces and stops ("Samplecorp", "Sample Corp.")
+      const exact = names.some((n) => normCompany(n) === name || (flat && compact(n) === flat));
       const alike = exact || names.some((n) => {
         const f = compact(n);
         if (f.length >= 4 && flat.length >= 4 && (f.startsWith(flat) || flat.startsWith(f))) return true;
+        if (typo(f, flat)) return true;
         const theirs = keyWords(n);
         return words.some((w) => theirs.includes(w));
       });
@@ -226,7 +257,7 @@ function planSheet(rawRows, deals, year) {
       // A look-alike name alone is not enough to suggest anything
       if (!exact && !sameAmount) continue;
       const score = (exact ? 4 : 1) + (sameAmount ? 3 : 0) + (sameYear ? 2 : 0) + (sameMonth ? 1 : 0) - (d.stage_cancelled ? 1 : 0);
-      scored.push({ d, exact, sameAmount, sameYear, score });
+      scored.push({ d, exact, sameAmount, sameYear, sameMonth: !!sameMonth, score });
     }
     scored.sort((a, b) => b.score - a.score || (b.d.id - a.d.id));
     pending.push({ i, row, scored });
@@ -259,6 +290,30 @@ function planSheet(rawRows, deals, year) {
     plan[p.i] = { row: p.row, candidates: left.slice(0, 3), suggest: pick ? pick.d : null };
   }
 
+  // A row that would be added may still share its name with deals here, or have
+  // a name like theirs ("Example & Partners", "Exampel Partners"): one another
+  // row of the sheet is matched to, one of another year, or one with another
+  // amount. They are listed with it, so a second deal can be told from one
+  // written down twice. Sharing one word ("Example Forum") is not enough.
+  const matchedTo = new Map();
+  for (const p of plan) if (p.deal) matchedTo.set(p.deal.id, p.row.line);
+  const within = (a, b) => a.length > 0 && a.every((w) => b.includes(w)) && (a.length >= 2 || b.length === 1);
+  const sameName = (row) => {
+    const name = normCompany(row.company), flat = compact(row.company), mine = keyWords(row.company);
+    if (flat.length < 3) return [];
+    const kin = (n) => {
+      const f = compact(n), theirs = keyWords(n);
+      return f === flat || (f.length >= 5 && flat.length >= 5 && (f.startsWith(flat) || flat.startsWith(f)))
+        || typo(f, flat) || within(mine, theirs) || within(theirs, mine);
+    };
+    const named = (d) => [d.company, d.title].filter(Boolean);
+    return deals.filter((d) => named(d).some(kin))
+      .sort((a, b) => b.id - a.id).slice(0, 3)
+      .map((d) => ({ ...label(d), same_name: named(d).some((n) => normCompany(n) === name || compact(n) === flat),
+        row: matchedTo.get(d.id) || null }));
+  };
+  const hintFor = (row) => (Array.isArray(events) && row.events_text ? { event_hint: eventHint(row.events_text, events, year) } : {});
+
   return plan.map((p) => {
     const row = p.row;
     if (p.deal) {
@@ -268,11 +323,113 @@ function planSheet(rawRows, deals, year) {
     }
     if (p.candidates.length) {
       return { line: row.line, row, status: 'check', suggest: p.suggest ? p.suggest.id : null,
-        candidates: p.candidates.map((c) => ({ ...label(c.d), changes: changesFor(row, c.d), warnings: warningsFor(row, c.d) })),
-        warnings: warningsFor(row, null) };
+        candidates: p.candidates.map((c) => ({ ...label(c.d), exact: c.exact, same_amount: c.sameAmount, same_year: c.sameYear,
+          same_month: c.sameMonth, changes: changesFor(row, c.d), warnings: warningsFor(row, c.d) })),
+        warnings: warningsFor(row, null), ...hintFor(row) };
     }
-    return { line: row.line, row, status: 'new', warnings: warningsFor(row, null) };
+    const related = sameName(row);
+    return { line: row.line, row, status: 'new', warnings: warningsFor(row, null), ...(related.length ? { related } : {}), ...hintFor(row) };
   });
+}
+
+// ─── The sheet's Events column ────────────────────────────────────────────────
+// The office writes the events of a deal in shorthand: a series word (OPS, CFO,
+// PD, data) and the cities after it, "OPS nyc", "PD BERLIN/LDN", "Ops Miami /
+// ops nyc", "OPS MIAMI/NYC data NYC/SF/LDN". A series word holds for the cities
+// after it until the next series word; one written after the first cities
+// ("SF CFO") is theirs. A city on its own ("BERLIN") names no series.
+const SHORT_CITIES = new Map([
+  ['new york', 'new york'], ['nyc', 'new york'], ['ny', 'new york'],
+  ['london', 'london'], ['ldn', 'london'],
+  ['los angeles', 'los angeles'], ['la', 'los angeles'],
+  ['san francisco', 'san francisco'], ['sf', 'san francisco'],
+  ['miami', 'miami'], ['chicago', 'chicago'], ['chi', 'chicago'],
+  ['berlin', 'berlin'], ['amsterdam', 'amsterdam'],
+  ['switzerland', 'switzerland'], ['swiss', 'switzerland'], ['zurich', 'switzerland'], ['geneva', 'switzerland'],
+  ['luxembourg', 'luxembourg'], ['lux', 'luxembourg'],
+]);
+// Series ids as in programme-2027.js
+const SHORT_SERIES = new Map([
+  ['operating partners', 'operating-partners'], ['ops', 'operating-partners'], ['op', 'operating-partners'],
+  ['cfo', 'cfo-coo'], ['coo', 'cfo-coo'],
+  ['private debt', 'private-debt'], ['pd', 'private-debt'],
+  ['data', 'data-tech'], ['ai', 'data-tech'], ['tech', 'data-tech'],
+  ['sports', 'sports-investing'], ['sport', 'sports-investing'],
+  ['operational fund', 'operational-fund'], ['ofs', 'operational-fund'],
+]);
+
+function words(s) {
+  return String(s || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').split(/[^A-Za-z0-9]+/).filter(Boolean);
+}
+
+/** "OPS MIAMI/NYC data SF" → [{ series, city, text: 'OPS MIAMI' }, { …'OPS NYC' }, { …'data SF' }] */
+function shorthandEvents(textIn) {
+  const raw = words(textIn);
+  const low = raw.map((w) => w.toLowerCase());
+  const out = [];
+  let series = null, seriesText = '';
+  for (let i = 0; i < low.length; i++) {
+    const two = i + 1 < low.length ? `${low[i]} ${low[i + 1]}` : '';
+    const [kind, key, len] = SHORT_SERIES.has(two) ? ['series', SHORT_SERIES.get(two), 2]
+      : SHORT_CITIES.has(two) ? ['city', SHORT_CITIES.get(two), 2]
+      : SHORT_SERIES.has(low[i]) ? ['series', SHORT_SERIES.get(low[i]), 1]
+      : SHORT_CITIES.has(low[i]) ? ['city', SHORT_CITIES.get(low[i]), 1]
+      : [null, null, 1];
+    const said = raw.slice(i, i + len).join(' ');
+    if (kind === 'series') {
+      // "SF CFO": the cities before the first series word are its
+      if (!series) for (const e of out) { e.series = key; e.text = `${said} ${e.text}`; }
+      series = key; seriesText = said;
+    } else if (kind === 'city') {
+      out.push({ series, city: key, text: series ? `${seriesText} ${said}` : said });
+    }
+    i += len - 1;
+  }
+  return out;
+}
+
+function eventYear(ev) {
+  if (ev.programme_year != null && ev.programme_year !== '') return Number(ev.programme_year);
+  const d = iso(ev.event_date);
+  return d ? Number(d.slice(0, 4)) : null;
+}
+
+// The cities an event is in, from its name and its location
+function eventCities(ev) {
+  const low = words(`${ev.name || ''} ${ev.location || ''}`).map((w) => w.toLowerCase());
+  const found = new Set();
+  low.forEach((w, i) => {
+    const two = i + 1 < low.length ? `${w} ${low[i + 1]}` : '';
+    if (SHORT_CITIES.has(two)) found.add(SHORT_CITIES.get(two));
+    if (SHORT_CITIES.has(w)) found.add(SHORT_CITIES.get(w));
+  });
+  return found;
+}
+
+/**
+ * The events of `year` that a sheet's Events text names. Each one it names
+ * clearly (the only event of that series in that city that year, or the only
+ * event in a city given without a series) is `picked`; one that could be
+ * several events is in `ask` with them, for a person to choose; one with no
+ * event like it that year is in `none`. `events` carry id, name, location,
+ * event_date, programme_year and series (as /api/portfolio-events gives them).
+ */
+function eventHint(textIn, events, year) {
+  const pool = (Array.isArray(events) ? events : []).filter((ev) => year == null || eventYear(ev) === Number(year));
+  const cities = new Map(pool.map((ev) => [ev.id, eventCities(ev)]));
+  const picked = [], ask = [], none = [];
+  for (const want of shorthandEvents(textIn)) {
+    const inCity = pool.filter((ev) => cities.get(ev.id).has(want.city));
+    let hits = want.series ? inCity.filter((ev) => ev.series === want.series) : inCity;
+    let sure = true;
+    // No event of that series there: what is there is offered, never taken
+    if (want.series && !hits.length) { hits = inCity; sure = false; }
+    if (hits.length === 1 && sure) { if (!picked.includes(hits[0].id)) picked.push(hits[0].id); }
+    else if (hits.length) { if (!ask.some((a) => a.text.toLowerCase() === want.text.toLowerCase())) ask.push({ text: want.text, ids: hits.map((ev) => ev.id) }); }
+    else if (!none.some((t) => t.toLowerCase() === want.text.toLowerCase())) none.push(want.text);
+  }
+  // A choice already settled by a pick elsewhere in the text is not asked again
+  return { picked, ask: ask.filter((a) => !a.ids.some((id) => picked.includes(id))), none };
 }
 
 function countPlan(items) {
@@ -281,4 +438,5 @@ function countPlan(items) {
   return c;
 }
 
-module.exports = { planSheet, countPlan, cleanRow, changesFor, warningsFor, normCompany, monthText, dealYear, normInvoice };
+module.exports = { planSheet, countPlan, cleanRow, changesFor, warningsFor, normCompany, monthText, dealYear, normInvoice,
+  shorthandEvents, eventHint };

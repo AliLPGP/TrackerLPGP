@@ -172,4 +172,114 @@ assert.strictEqual(order[0].status, 'new', JSON.stringify(order[0]));
 assert.strictEqual(order[1].deal.id, 20);
 assert.deepStrictEqual(order[1].changes.filter((x) => x.field === 'amount'), []);
 
+// ─── The sheet's Events column ───────────────────────────────────────────────
+const { shorthandEvents, eventHint } = require('../deal-sheet');
+
+// Kept as written, and never a change to a deal that is here
+const ev = cleanRow({ company: 'Sample Holdings', events_text: '  OPS   nyc ', amount: 5000 });
+assert.strictEqual(ev.events_text, 'OPS nyc');
+assert.strictEqual(cleanRow({ company: 'Sample Holdings', events_text: 'x'.repeat(400) }).events_text.length, 300);
+assert.deepStrictEqual(changesFor(cleanRow({ company: 'Sample Holdings', amount: 5000, tax_vat: 1000, events_text: 'CFO SF' }), DEALS[1]), [],
+  'what the Events column says changes nothing on a deal that is here');
+
+// The office's shorthand: a series word holds for the cities after it
+const said = (t) => shorthandEvents(t).map((x) => `${x.series || '-'}@${x.city}`);
+assert.deepStrictEqual(said('OPS nyc'), ['operating-partners@new york']);
+assert.deepStrictEqual(said('Ops Miami / ops nyc'), ['operating-partners@miami', 'operating-partners@new york']);
+assert.deepStrictEqual(said('OPS MIAMI/NYC data NYC/SF/LDN'),
+  ['operating-partners@miami', 'operating-partners@new york', 'data-tech@new york', 'data-tech@san francisco', 'data-tech@london']);
+assert.deepStrictEqual(said('SF CFO'), ['cfo-coo@san francisco'], 'a series word after the first cities is theirs');
+assert.deepStrictEqual(said('MIAMI NYC LA'), ['-@miami', '-@new york', '-@los angeles'], 'no series word: none is made up');
+assert.deepStrictEqual(said('pd new york / chicago'), ['private-debt@new york', 'private-debt@chicago']);
+assert.deepStrictEqual(said('CFO SWISS'), ['cfo-coo@switzerland']);
+assert.deepStrictEqual(said(''), []);
+assert.deepStrictEqual(said('to be confirmed'), []);
+assert.strictEqual(shorthandEvents('SF CFO')[0].text, 'CFO SF');
+assert.strictEqual(shorthandEvents('cfo LDN/CHI')[1].text, 'cfo CHI');
+
+// Made-up events: two of the same series in one city, and another year's edition
+const EVENTS = [
+  { id: 1, name: 'Example Operating Partners Miami', location: 'Miami, USA', event_date: '2027-02-25', programme_year: 2027, series: 'operating-partners' },
+  { id: 2, name: 'Example Operating Partners New York', location: 'New York, USA', event_date: '2027-05-19', programme_year: 2027, series: 'operating-partners' },
+  { id: 3, name: 'Example CFO Forum London (Debt)', location: 'London, UK', event_date: '2027-07-01', programme_year: 2027, series: 'cfo-coo' },
+  { id: 4, name: 'Example CFO Forum London (Equity)', location: 'London, UK', event_date: '2027-07-01', programme_year: 2027, series: 'cfo-coo' },
+  { id: 5, name: 'Example Debt Summit Berlin', location: 'Berlin, Germany', event_date: new Date('2027-03-18T00:00:00Z'), programme_year: null, series: 'private-debt' },
+  { id: 6, name: 'Example Fund Summit Luxembourg', location: 'Luxembourg', event_date: '2027-11-17', programme_year: 2027, series: 'operational-fund' },
+  { id: 7, name: 'Example Operating Partners New York', location: 'New York, USA', event_date: '2026-05-20', programme_year: 2026, series: 'operating-partners' },
+  { id: 8, name: 'OPS SF', location: '', event_date: null, programme_year: 2027, series: 'operating-partners' },
+];
+let h = eventHint('Ops Miami / ops nyc', EVENTS, 2027);
+assert.deepStrictEqual(h.picked, [1, 2], 'this year\'s edition, not last year\'s');
+assert.deepStrictEqual(h.ask, []);
+h = eventHint('CFO LDN', EVENTS, 2027);
+assert.deepStrictEqual(h.picked, [], 'two CFO events in London: not guessed');
+assert.deepStrictEqual(h.ask, [{ text: 'CFO LDN', ids: [3, 4] }]);
+h = eventHint('BERLIN & LDN', EVENTS, 2027);
+assert.deepStrictEqual(h.picked, [5], 'the only event in Berlin that year (its year from its date)');
+assert.deepStrictEqual(h.ask, [{ text: 'LDN', ids: [3, 4] }]);
+h = eventHint('cfo LUX', EVENTS, 2027);
+assert.deepStrictEqual(h.picked, [], 'no CFO event there: the one that is there is offered, not taken');
+assert.deepStrictEqual(h.ask, [{ text: 'cfo LUX', ids: [6] }]);
+h = eventHint('data Amsterdam', EVENTS, 2027);
+assert.deepStrictEqual(h, { picked: [], ask: [], none: ['data Amsterdam'] });
+assert.deepStrictEqual(eventHint('ops sf', EVENTS, 2027).picked, [8], 'a shorthand event name is read the same way');
+assert.deepStrictEqual(eventHint('OPS NYC', EVENTS, 2026).picked, [7]);
+assert.deepStrictEqual(eventHint('OPS NYC / ops new york', EVENTS, 2027).picked, [2], 'one event named twice is picked once');
+
+// The plan carries the hint for rows that may be added, not for deals that are here
+const withEv = planSheet([
+  { line: 2, company: 'Fresh Ventures', amount: 7000, events_text: 'OPS nyc' },
+  { line: 3, company: 'Sample Holdings', amount: 5000, tax_vat: 1000, events_text: 'OPS nyc' },
+], DEALS, 2027, EVENTS);
+assert.deepStrictEqual(withEv[0].event_hint.picked, [2]);
+assert.strictEqual(withEv[1].status, 'same');
+assert.strictEqual(withEv[1].event_hint, undefined);
+assert.strictEqual(planSheet([{ line: 2, company: 'Fresh Ventures', events_text: 'OPS nyc' }], DEALS, 2027)[0].event_hint, undefined,
+  'no events given: no hint');
+
+// What a row that may be a deal here has in common with each one
+p = plan.find((x) => x.line === 7).candidates[0];
+assert.deepStrictEqual([p.exact, p.same_amount, p.same_year, p.same_month], [true, false, false, false]);
+p = plan.find((x) => x.line === 8).candidates.find((x) => x.id === 4);
+assert.deepStrictEqual([p.exact, p.same_amount, p.same_year, p.same_month], [true, true, true, true]);
+
+// A row that would be added beside a deal of the same name: the deal is named with
+// it, and which row of the sheet it is
+const two = planSheet([
+  { line: 2, company: 'Sample Holdings', amount: 5000, tax_vat: 1000, deal_month: '26 - Oct' },
+  { line: 3, company: 'Sample Holdings', amount: 2500, deal_month: '26 - Nov' },
+  { line: 4, company: 'Fresh Ventures', amount: 100 },
+], DEALS, 2027);
+assert.strictEqual(two[1].status, 'new');
+assert.deepStrictEqual(two[1].related.map((d) => [d.id, d.row]), [[2, 2]]);
+assert.strictEqual(two[1].related[0].same_name, true);
+assert.strictEqual(two[2].related, undefined, 'nothing here under that name');
+// A name written another way, with another amount, is not a match but is named with
+// the row; a name that only shares a word or two with another is not
+const kin = planSheet([
+  { line: 2, company: 'Example & Partners', amount: 999 },
+  { line: 3, company: 'Example Ventures', amount: 999 },
+], DEALS, 2027);
+assert.strictEqual(kin[0].status, 'new');
+assert.deepStrictEqual(kin[0].related.map((d) => [d.id, d.same_name, d.row]), [[1, false, null]]);
+assert.strictEqual(kin[1].related, undefined);
+// A name a letter or two apart is the same name spelt another way: offered to
+// check when the amount is the same, named with the row when it is not
+const typos = planSheet([
+  { line: 2, company: 'Exampel Partners', amount: 10000 },
+  { line: 3, company: 'Sample Holdngs', amount: 777 },
+], DEALS, 2027);
+assert.strictEqual(typos[0].status, 'check');
+assert.deepStrictEqual(typos[0].candidates.map((c) => [c.id, c.exact, c.same_amount]), [[1, false, true]]);
+assert.strictEqual(typos[1].status, 'new');
+assert.deepStrictEqual(typos[1].related.map((d) => [d.id, d.same_name]), [[2, false]]);
+const shortName = planSheet([{ line: 2, company: 'Acne', amount: 10000 }],
+  [{ ...DEALS[0], id: 9, company: 'Acme', title: 'Acme', invoice_number: '' }], 2027);
+assert.strictEqual(shortName[0].status, 'new', 'a short name a letter apart is another word');
+assert.strictEqual(shortName[0].related, undefined);
+// The same name with other spaces and stops is the same name
+const spaced = planSheet([{ line: 2, company: 'Example-Partners.', amount: 10000, deal_month: '26 - Sep' }], DEALS, 2027);
+assert.strictEqual(spaced[0].status, 'same');
+assert.strictEqual(spaced[0].deal.id, 1);
+
 console.log('deal sheet: all passed');

@@ -1824,6 +1824,7 @@
           <div class="dm-field">
             <label for="dealPaymentDue">Payment due <span class="dm-opt">optional</span></label>
             <input type="date" id="dealPaymentDue">
+            <div class="dm-hint" id="dealPlanHint"></div>
           </div>
         </div>
       </section>
@@ -1999,9 +2000,18 @@
     </div>
     <div class="ds-body">
       <div class="ds-pick" id="dsPick">
-        <div class="form-group ds-year">
-          <label for="dsYear">Year the sheet is for</label>
-          <select id="dsYear" onchange="dsSetYear(this.value)"></select>
+        <div class="ds-opts">
+          <div class="form-group ds-year">
+            <label for="dsYear">Year the sheet is for</label>
+            <select id="dsYear" onchange="dsSetYear(this.value)"></select>
+          </div>
+          <div class="form-group ds-mode" role="radiogroup" aria-labelledby="dsModeK">
+            <span class="ds-mode-k" id="dsModeK">Deals already in the tracker</span>
+            <div class="ds-mode-opts">
+              <label><input type="radio" name="dsMode" value="update" onchange="dsSetMode(this.value)" checked><span>Update them from the sheet</span></label>
+              <label><input type="radio" name="dsMode" value="new" onchange="dsSetMode(this.value)"><span>Leave them as they are</span></label>
+            </div>
+          </div>
         </div>
         <div class="vat-drop ds-drop" id="dsDrop" ondragover="dsDrag(event,true)" ondragleave="dsDrag(event,false)" ondrop="dsDropFile(event)">
           <span class="vat-drop-ico" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/></svg></span>
@@ -2104,7 +2114,22 @@
       </div>
       <div class="form-group">
         <label>Total due <span style="font-weight:400;color:var(--muted)">(auto)</span></label>
-        <input type="text" id="igTotalDue" placeholder="10,260">
+        <input type="text" id="igTotalDue" placeholder="10,260" oninput="igPlanCheck()">
+      </div>
+    </div>
+    <div class="ig-plan" id="igPlanBox">
+      <label class="ig-plan-toggle">
+        <input type="checkbox" id="igPlanOn" onchange="igPlanToggle()">
+        <span><strong>Split payment</strong><small>The client pays in instalments. Pick each month and how much; the invoice lists them under Payment terms.</small></span>
+      </label>
+      <div class="ig-plan-body hidden" id="igPlanBody">
+        <div class="ig-plan-head" aria-hidden="true"><span></span><span>Month</span><span>Amount</span><span></span></div>
+        <div class="ig-plan-rows" id="igPlanRows"></div>
+        <div class="ig-plan-foot">
+          <button type="button" class="dm-link" onclick="igPlanAdd()">+ Add month</button>
+          <button type="button" class="dm-link" onclick="igPlanEven()" title="Share the total due equally across the months">Split the total evenly</button>
+        </div>
+        <div class="ig-plan-sum" id="igPlanSum" aria-live="polite"></div>
       </div>
     </div>
     <div class="form-group" style="margin-bottom:20px">
