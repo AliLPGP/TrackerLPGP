@@ -10,6 +10,7 @@ const Docxtemplater = require('docxtemplater');
 const { sql, initDb } = require('./database');
 const { registerWasteman } = require('./wasteman');
 const { createBridgeRouter } = require('./bridge');
+const { createCrmAccounts } = require('./crm-accounts');
 const { createProgrammeRouter, leaveOutProgrammeEntry, applyConfirmedDates } = require('./programme-routes');
 const { createPortalRouter } = require('./portal-routes');
 const programmeSeries = require('./programme-2027');
@@ -3470,6 +3471,21 @@ app.get('/api/employees/:id/producer-teams', requireAuth, requireAdminOrManager,
     );
     res.json(rows);
   } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ─── ACCOUNTS (the CRM's sponsor book, read only) ────────────────────────────
+// The Accounts page shows what the CRM's finance sheets hold for every year,
+// next to this tracker's own deals. Same access as Deals.
+const crmAccounts = createCrmAccounts();
+app.get('/api/accounts/crm', requireAuth, requirePage('deals'), async (req, res) => {
+  const r = await crmAccounts.accounts({ fresh: req.query.fresh === '1' });
+  if (!r.ok) return res.status(r.status || 502).json({ error: r.error, connected: false });
+  res.json({ ...r.body, connected: true });
+});
+app.get('/api/accounts/crm/:id', requireAuth, requirePage('deals'), async (req, res) => {
+  const r = await crmAccounts.lines(req.params.id);
+  if (!r.ok) return res.status(r.status || 502).json({ error: r.error });
+  res.json(r.body);
 });
 
 // ─── DEALS ────────────────────────────────────────────────────────────────────
