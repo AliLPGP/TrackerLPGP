@@ -254,6 +254,7 @@ function canOpen(page) {
   const role = currentUser?.role;
   if (!role || role === 'admin' || role === 'employee') return true;   // staff have their own menu (initEmployeePortal)
   if (page === 'dashboard') return true;
+  if (page === 'accounts') page = 'deals';                             // Accounts is the deals, sponsor by sponsor
   if (page === 'employee') return role === 'manager';                  // an employee's own page opens from a name, for a manager
   if (ADMIN_ONLY_PAGES.includes(page)) return false;
   return (currentUser.pages || []).includes(page);
@@ -337,7 +338,7 @@ function navigate(page) {
   if (page !== 'employee' && _profileMode === 'page') { _profileEmpId = null; const pb = document.getElementById('empPageBody'); if (pb) pb.innerHTML = ''; }
   document.querySelector(`.nav-item[data-page="${navPage}"]`)?.classList.add('active');
   document.querySelector(`.bottom-nav-item[data-page="${navPage}"]`)?.classList.add('active');
-  const titles = { dashboard:'Dashboard', salary:'Salary', employees:'Employees', calendar:'Calendar', admins:'Admin', hotels:'Hotels', expenses:'Expenses', subscriptions:'Expenses', vat:'Expenses', portfolio:'Portfolio', deals:'Deals', employee:'Employee', spending:'Expenses', companies:'Companies', mydeals:'My deals', profile:'My profile', payslips:'Payslips', directory:'Team' };
+  const titles = { dashboard:'Dashboard', salary:'Salary', employees:'Employees', calendar:'Calendar', admins:'Admin', hotels:'Hotels', expenses:'Expenses', subscriptions:'Expenses', vat:'Expenses', portfolio:'Portfolio', deals:'Deals', accounts:'Accounts', employee:'Employee', spending:'Expenses', companies:'Companies', mydeals:'My deals', profile:'My profile', payslips:'Payslips', directory:'Team' };
   // One plain line under the page name saying what the page is for (the dashboard keeps its own look)
   const subs = {
     salary: 'Who to pay this month, and what has been paid',
@@ -350,6 +351,7 @@ function navigate(page) {
     vat: 'Each quarter\u2019s VAT return, with its receipt from HMRC',
     portfolio: 'The events programme, team by team',
     deals: 'Sponsorship deals, invoices and what has been paid',
+    accounts: 'Every sponsor: what they spent each year, what is unpaid, and who to call',
     spending: 'The year\u2019s costs in one place',
     companies: 'Filing deadlines for each company',
   };
@@ -1116,6 +1118,7 @@ const PAGE_LOADERS = {
   subscriptions: () => loadSubscriptions(),
   portfolio: () => loadPortfolio(),
   deals: () => loadDeals(),
+  accounts: () => acctLoad(),
   spending: () => loadSpendingPage(),
   vat: () => loadVatPage(),
   companies: () => loadCompaniesPage(),
@@ -8861,6 +8864,8 @@ async function loadDeals() {
       dealSalesTeamLoad(true),   // the rep filter lists the whole sales team, as it is now
     ]);
     dealsData = await dealsRes.json();
+    // A deal saved from the Accounts page shows there at once
+    if (document.getElementById('page-accounts')?.classList.contains('active')) acctRender(dealsData);
     // Populate event filter dropdown from deals' events arrays
     const evtSel = document.getElementById('dealEventFilter');
     if (evtSel) {
@@ -17152,7 +17157,7 @@ const QS_ICON = {
 // Other words people use for a page or a job
 const QS_WORDS = {
   dashboard: 'home overview', calendar: 'holiday leave days off time off bank holidays reminders', salary: 'pay payroll wages payslips',
-  employees: 'staff people team', hotels: 'events rooms', deals: 'sponsorship sales invoices',
+  employees: 'staff people team', hotels: 'events rooms', deals: 'sponsorship sales invoices', accounts: 'sponsors clients customers renewals unpaid who to call',
   portfolio: 'events programme teams', expenses: 'costs receipts invoices', subscriptions: 'recurring software', spending: 'costs year budget', vat: 'vat return hmrc quarter tax submission receipt',
   companies: 'filing deadlines companies house hmrc', admins: 'users sign in logins passwords', mydeals: 'sales',
   profile: 'my details', payslips: 'pay', directory: 'team people',
@@ -17331,3 +17336,476 @@ document.addEventListener('keydown', e => {
   const k = document.getElementById('qsBtnKeys');
   if (k) k.textContent = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || '') ? '⌘K' : 'Ctrl K';
 })();
+
+// ─── ACCOUNTS ────────────────────────────────────────────────────────────────
+// Every sponsor, as the sales CRM's Accounts page shows them, with every year:
+// - The CRM's finance sheets give each sponsor's history (every year they hold),
+//   what the latest sheet shows unpaid, the renewal date, owner and a contact.
+// - This tracker's deals give the years it holds deals for, live: those years
+//   use the deals (before VAT), so a sheet and the deals are never added twice.
+// - What is unpaid on a deal includes VAT; a cancelled deal counts for nothing.
+// With the CRM unreachable the page still works from the deals alone, and says so.
+let _acct = { list: [], year: null, span: [], q: '', yearF: '', seller: '', status: '', show: '', sort: 'latest', shown: 24,
+  crm: null, crmError: '', crmUrl: '', lines: {}, openKey: null };
+const ACCT_PAGE = 24;
+const ACCT_RENEW_DAYS = 60;
+const ACCT_LEGAL = new Set(['ltd', 'limited', 'llc', 'llp', 'lp', 'inc', 'incorporated', 'corp', 'corporation', 'co', 'plc', 'gmbh', 'ag', 'sa', 'sas', 'nv', 'bv', 'pte', 'pty', 'srl', 'spa', 'sarl', 'the']);
+// One sponsor whatever the capitals, spaces, stops and "Ltd": "Sample Corp Ltd." is "Samplecorp"
+const acctKey = name => String(name || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '')
+  .replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(w => w && !ACCT_LEGAL.has(w)).join('');
+const acctMoney = (n, cur) => dealCurrencySymbol(cur) + Math.round(n || 0).toLocaleString('en-GB');
+const acctMoney2 = (n, cur) => dealCurrencySymbol(cur) + Number(n || 0).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const acctSums = map => [...map.entries()].filter(([, v]) => v > 0.5).sort((a, b) => b[1] - a[1]).map(([c, v]) => acctMoney(v, c)).join(' · ');
+const acctInitials = name => String(name || '').replace(/[^A-Za-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?';
+const acctMonth = d => { const m = String(d.deal_month || '').match(/^(\d{2})\s*[-–]\s*([A-Za-z]{3})/); return m ? `${m[2]} ${m[1]}` : ''; };
+const acctAdd = (map, k, v) => map.set(k, (map.get(k) || 0) + v);
+// Whole days from today to an ISO date; negative once it has passed
+const acctDays = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ''); if (!m) return null;
+  const t = dealTodayIso().split('-').map(Number); return Math.round((Date.UTC(+m[1], +m[2] - 1, +m[3]) - Date.UTC(t[0], t[1] - 1, t[2])) / 86400000); };
+const acctSpan = n => { const d = Math.abs(n); const u = (x, w) => `${x} ${w}${x === 1 ? '' : 's'}`;
+  return d < 60 ? u(d, 'day') : d < 730 ? u(Math.round(d / 30.44), 'month') : u(Math.round(d / 365.25), 'year'); };
+
+// What a deal still owes and whether that is late: with VAT, a paid date with no
+// amount recorded counts as paid, and a split payment is late month by month
+function acctDealMoney(d, today) {
+  const m = dashDealMoney(d);
+  const settled = !!d.paid_date && m.paid <= 0;
+  const out = settled ? 0 : m.out;
+  const plan = dealPlanState(d, m.paid);
+  const due = plan ? (plan.next ? plan.next.due : '') : dealIso(d.payment_due);
+  const late = plan ? plan.late : out;
+  return { ...m, out, settled, overdue: !!due && due < today && late > 0.5 && out > 0.5, due };
+}
+
+// When a CRM sponsor renews, as the CRM's cards say it
+function acctRenewal(c, lastYear) {
+  if (!c) return null;
+  if (c.status === 'Churned') return { text: lastYear ? `Lapsed: last sponsored ${lastYear}` : 'Lapsed', tone: 'lapsed' };
+  const days = acctDays(c.renewal_date);
+  if (days == null) return c.status === 'Renewal due' ? { text: 'Renewal due, no date set', tone: 'soon' } : null;
+  const date = dealShortDate(c.renewal_date);
+  if (days < 0) return { text: `Renewal ${acctSpan(days)} overdue`, tone: 'overdue', date };
+  if (days === 0) return { text: 'Renews today', tone: 'soon', date };
+  if (days === 1) return { text: 'Renews tomorrow', tone: 'soon', date };
+  return { text: `Renews in ${acctSpan(days)}`, tone: days <= ACCT_RENEW_DAYS ? 'soon' : 'later', date };
+}
+
+function acctBuild(deals, crm) {
+  const today = dealTodayIso();
+  const by = new Map();
+  const entry = key => { let a = by.get(key); if (!a) by.set(key, a = { key, deals: [], cancelled: [], names: new Set(), crm: [] }); return a; };
+  for (const d of deals) {
+    const name = String(d.company || d.title || '').trim();
+    const key = acctKey(name);
+    if (!key) continue;
+    const a = entry(key);
+    a.names.add(name);
+    (d.stage_cancelled ? a.cancelled : a.deals).push(d);
+  }
+  // A CRM account joins the deals of the company as the tracker spells it
+  // (its ops_company), else by its own name
+  for (const c of crm || []) {
+    const k1 = acctKey(c.ops_company), k2 = acctKey(c.name);
+    const key = (k1 && by.has(k1)) ? k1 : (k2 && by.has(k2)) ? k2 : (k1 || k2);
+    if (!key) continue;
+    const a = entry(key);
+    a.crm.push(c);
+    a.names.add(String(c.name || '').trim());
+  }
+  const list = [];
+  let top = 0;
+  for (const a of by.values()) {
+    const dealYears = new Map();   // year → currency → amount before VAT, from the deals
+    const sheetYears = new Map();  // year → currency → amount, from the CRM's finance sheets
+    const owed = new Map(), overdueBy = new Map();
+    let overdue = 0;
+    const sellers = new Set();
+    for (const d of a.deals) {
+      const y = parseInt(dealYearOf(d), 10), cur = d.currency || 'GBP';
+      d._acctYear = Number.isFinite(y) ? y : null;
+      const m = acctDealMoney(d, today);
+      d._acctMoney = m;
+      if (d._acctYear && m.amount > 0) {
+        const yr = dealYears.get(d._acctYear) || new Map();
+        acctAdd(yr, cur, m.amount);
+        dealYears.set(d._acctYear, yr);
+      }
+      if (m.out > 0.5) acctAdd(owed, cur, m.out);
+      if (m.overdue) { overdue += 1; acctAdd(overdueBy, cur, m.out); }
+      const who = d.sales_name || String(d.initials || '').trim();
+      if (who) sellers.add(who);
+    }
+    for (const c of a.crm) for (const y of c.years || []) {
+      if (!(Number(y.amount) > 0)) continue;
+      const yr = sheetYears.get(y.year) || new Map();
+      acctAdd(yr, y.currency || 'GBP', Number(y.amount));
+      sheetYears.set(y.year, yr);
+    }
+    // A year the deals hold is told by the deals; the sheets fill every other year
+    const years = new Map(dealYears);
+    for (const [y, yr] of sheetYears) if (!years.has(y)) years.set(y, yr);
+    for (const y of years.keys()) if (y > top) top = y;
+
+    // Newest first: the year it is filed for, then the most recently added
+    const sorted = [...a.deals].sort((x, y) => (y._acctYear || 0) - (x._acctYear || 0) || y.id - x.id);
+    const latestDeal = sorted[0] || a.cancelled[0] || null;
+    const ys = [...years.keys()].sort((x, y) => y - x);
+    let latest = null;
+    if (ys.length) {
+      const yr = years.get(ys[0]);
+      const [cur, amount] = [...yr.entries()].sort((x, y) => y[1] - x[1])[0];
+      const prev = years.get(ys[0] - 1)?.get(cur) || 0;
+      const also = [...yr.entries()].filter(([c]) => c !== cur && yr.get(c) > 0.5).map(([c, v]) => acctMoney(v, c)).join(' · ');
+      latest = { year: ys[0], cur, amount, change: prev > 0 ? Math.round((amount / prev - 1) * 100) : null, also, fromSheet: !dealYears.has(ys[0]) };
+    }
+    const c0 = a.crm[0] || null;
+    const name = latestDeal ? String(latestDeal.company || latestDeal.title || '').trim() : String(c0?.name || '').trim();
+    const lead = latest ? latest.cur : 'GBP';
+    let total = 0;
+    for (const yr of years.values()) total += yr.get(lead) || 0;
+    // What the CRM's latest sheet shows unpaid, unless the deals hold that year
+    let sheetOwed = null;
+    for (const c of a.crm) {
+      if (!(Number(c.unpaid) > 0.5) || (c.unpaid_year && dealYears.has(c.unpaid_year))) continue;
+      sheetOwed = sheetOwed || { amount: 0, year: c.unpaid_year, lines: 0 };
+      sheetOwed.amount += Number(c.unpaid); sheetOwed.lines += Number(c.unpaid_lines) || 0;
+      if (c.unpaid_year > (sheetOwed.year || 0)) sheetOwed.year = c.unpaid_year;
+    }
+    // The CRM names a seller by the sheet's initials; a name only when the deals have not already named them by those initials
+    for (const c of a.crm) { if (c.seller && sellers.has(c.seller)) continue; if (c.seller_name) sellers.add(c.seller_name); else if (c.seller && !sellers.size) sellers.add(c.seller); }
+    // Someone to call: the CRM's person on file, else the deal's invoice contact, else the name a sheet gives
+    const withContact = sorted.find(d => String(d.contact_name || '').trim() || String(d.contact_email || '').trim());
+    const person = a.crm.map(c => c.contact).find(Boolean);
+    const contact = person ? { name: person.name || '', email: person.email || '', phone: person.phone || '', title: person.title || '', primary: !!person.primary, from: 'crm' }
+      : withContact ? { name: String(withContact.contact_name || '').trim(), email: String(withContact.contact_email || '').trim(),
+        address: String(withContact.contact_address || '').trim(), from: 'deal' }
+      : a.crm.map(c => c.sheet_contact).find(Boolean) ? { name: a.crm.map(c => c.sheet_contact).find(Boolean), from: 'sheet' } : null;
+    const firstYear = Math.min(...a.crm.map(c => Number(c.first_sponsored_year) || Infinity), ys.length ? ys[ys.length - 1] : Infinity);
+    const events = [...new Set(sorted.filter(d => latest && d._acctYear === latest.year).flatMap(d => (d.events || []).map(e => e.event_name)).filter(Boolean))];
+    list.push({
+      key: a.key, name: name || [...a.names][0] || '', names: [...a.names].filter(Boolean), deals: sorted, cancelled: a.cancelled, crm: a.crm,
+      years, dealYears, sheetYears, latest, total, owed, overdue, overdueBy, sheetOwed,
+      sellers: [...sellers],
+      seller: latestDeal ? (latestDeal.sales_name || String(latestDeal.initials || '').trim()) : (c0 ? (c0.seller_name || c0.seller || '') : ''),
+      contact, since: Number.isFinite(firstYear) ? firstYear : null, events,
+      owner: a.crm.map(c => c.owner).find(Boolean) || '', tier: a.crm.map(c => c.tier).find(Boolean) || '',
+      owedLead: owed.get(lead) || [...owed.values()][0] || 0,
+    });
+  }
+  // This year is the latest year with money in it; the status says where each
+  // sponsor stands against it
+  for (const a of list) {
+    a.status = !a.latest ? (a.deals.length || a.crm.length ? 'none' : 'cancelled') : a.latest.year >= top ? 'current' : a.latest.year === top - 1 ? 'due' : 'lapsed';
+    a.renewal = acctRenewal(a.crm.find(c => c.renewal_date || c.status === 'Churned' || c.status === 'Renewal due'), a.latest?.year);
+    if (a.renewal?.tone === 'lapsed' && a.status === 'current') a.renewal = null;
+    a.renewing = !!a.renewal && (a.renewal.tone === 'soon' || a.renewal.tone === 'overdue');
+    a.hay = [...a.names, a.contact?.name, a.contact?.email, a.owner, a.tier, ...a.sellers, ...a.crm.map(c => c.sheet_contact),
+      ...a.deals.flatMap(d => (d.events || []).map(e => e.event_name)), ...a.deals.map(d => d.invoice_number)].filter(Boolean).join(' · ').toLowerCase();
+  }
+  return { list, year: top || null, span: top ? [top - 4, top - 3, top - 2, top - 1, top] : [] };
+}
+
+function acctStatusText(a, year) {
+  if (a.status === 'current') return { text: `Sponsoring ${year}`, tone: 'current' };
+  if (a.status === 'due') return { text: `Not back for ${year} yet`, tone: 'due' };
+  if (a.status === 'lapsed') return { text: `Last sponsored ${a.latest.year}`, tone: 'lapsed' };
+  if (a.status === 'cancelled') return { text: 'Cancelled', tone: 'lapsed' };
+  return { text: 'No amount yet', tone: 'lapsed' };
+}
+
+async function acctLoad(fresh) {
+  const box = document.getElementById('acctBody');
+  if (!box) return;
+  if (!_acct.list.length) box.innerHTML = '<div class="skeleton" style="height:420px;border-radius:6px"></div>';
+  // Asked for at once, alongside the deals; settles to an answer or a reason, never an uncaught error
+  const crmCall = fetch('/api/accounts/crm' + (fresh ? '?fresh=1' : ''))
+    .then(async r => { const j = await r.json().catch(() => ({})); return r.ok ? { j } : { error: j.error || 'The CRM did not answer.' }; },
+      () => ({ error: 'Could not reach the tracker to ask the CRM.' }));
+  try {
+    const r = await fetch('/api/deals');
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Could not load the deals');
+    dealsData = await r.json();
+    dealStaffLoad();
+  } catch (e) {
+    box.innerHTML = `<div class="alert alert-error">Could not load the sponsors: ${esc(e.message)}</div>`;
+    return;
+  }
+  const got = await crmCall;
+  if (got.j) {
+    _acct.crm = Array.isArray(got.j.accounts) ? got.j.accounts : [];
+    _acct.crmUrl = got.j.url || '';
+    _acct.crmError = '';
+  } else {
+    // Keep what the CRM said last time rather than drop it on one bad answer
+    _acct.crmError = got.error;
+  }
+  acctRender(dealsData);
+}
+function acctRetry() { _acct.lines = {}; acctLoad(true); }
+
+function acctRender(deals) {
+  const built = acctBuild(deals || [], _acct.crm || []);
+  _acct.list = built.list; _acct.year = built.year; _acct.span = built.span;
+  acctDraw();
+  // An open sponsor's window follows what was saved
+  const open = document.getElementById('acctModal');
+  if (open?.classList.contains('open') && _acct.openKey) {
+    if (_acct.list.some(a => a.key === _acct.openKey)) acctOpen(_acct.openKey); else acctClose();
+  }
+}
+
+function acctFiltered() {
+  const needle = _acct.q.trim().toLowerCase();
+  const rows = _acct.list.filter(a => {
+    if (_acct.show === 'unpaid' && !(a.owedLead > 0.5 || a.owed.size || a.sheetOwed)) return false;
+    if (_acct.show === 'overdue' && !a.overdue) return false;
+    if (_acct.show === 'due' && a.status !== 'due') return false;
+    if (_acct.show === 'renewing' && !a.renewing) return false;
+    if (_acct.yearF && !a.years.has(Number(_acct.yearF))) return false;
+    if (_acct.seller && !a.sellers.includes(_acct.seller)) return false;
+    if (_acct.status && a.status !== _acct.status) return false;
+    return !needle || a.hay.includes(needle);
+  });
+  const owedOf = a => [...a.owed.values()].reduce((s, v) => s + v, 0) + (a.sheetOwed?.amount || 0);
+  const ly = a => a.latest?.year || 0;
+  const byName = (a, b) => a.name.localeCompare(b.name);
+  return rows.sort((a, b) => {
+    switch (_acct.sort) {
+      case 'unpaid': return owedOf(b) - owedOf(a) || ly(b) - ly(a) || byName(a, b);
+      case 'total': return b.total - a.total || byName(a, b);
+      case 'renewal': return (acctDays(a.crm[0]?.renewal_date) ?? 1e9) - (acctDays(b.crm[0]?.renewal_date) ?? 1e9) || byName(a, b);
+      case 'name': return byName(a, b);
+      default: return ly(b) - ly(a) || (b.latest?.amount || 0) - (a.latest?.amount || 0) || byName(a, b);
+    }
+  });
+}
+
+function acctDraw() {
+  const box = document.getElementById('acctBody');
+  if (!box) return;
+  const list = _acct.list, Y = _acct.year;
+  const linked = Array.isArray(_acct.crm);
+  const source = _acct.crmError
+    ? `<div class="acct-source is-off" role="status"><span><b>Showing this tracker's deals only.</b> ${esc(_acct.crmError)}</span><button type="button" class="btn btn-ghost btn-sm" onclick="acctRetry()">Try again</button></div>`
+    : linked ? `<p class="acct-source"><span class="acct-dot" aria-hidden="true"></span>With the CRM's finance sheets for every year. Years with deals here use the deals.</p>` : '';
+  if (!list.length) {
+    box.innerHTML = source + `<div class="acct-empty card"><h3>No sponsors yet</h3><p>A company shows here once it has a deal, or an account in the CRM.</p>
+      <button class="btn btn-primary" onclick="navigate('deals')">Go to Deals</button></div>`;
+    return;
+  }
+  // The year's sponsorship, per currency, never added across currencies
+  const yearSums = y => { const m = new Map(); for (const a of list) for (const [c, v] of a.years.get(y) || []) acctAdd(m, c, v); return m; };
+  const now = Y ? yearSums(Y) : new Map(), before = Y ? yearSums(Y - 1) : new Map();
+  const lead = [...now.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || 'GBP';
+  const change = before.get(lead) > 0 ? Math.round(((now.get(lead) || 0) / before.get(lead) - 1) * 100) : null;
+  const sponsorsNow = list.filter(a => a.years.has(Y)).length;
+  const owedAll = new Map(); let owing = 0, overdueN = 0, sheetOwed = 0, sheetOwing = 0;
+  for (const a of list) {
+    if ([...a.owed.values()].some(v => v > 0.5) || a.sheetOwed) owing += 1;
+    if (a.overdue) overdueN += 1;
+    for (const [c, v] of a.owed) acctAdd(owedAll, c, v);
+    if (a.sheetOwed) { sheetOwed += a.sheetOwed.amount; sheetOwing += 1; }
+  }
+  const due = list.filter(a => a.status === 'due');
+  const dueWas = new Map(); for (const a of due) for (const [c, v] of a.years.get(Y - 1) || []) acctAdd(dueWas, c, v);
+  const renewing = list.filter(a => a.renewing);
+  const spark = _acct.span.map(y => ({ y, v: yearSums(y).get(lead) || 0 }));
+  const sparkMax = Math.max(1, ...spark.map(s => s.v));
+
+  const stat = (key, label, value, sub, extra = '') => {
+    const on = !!key && _acct.show === key;
+    const act = key ? ` role="button" tabindex="0" onclick="acctShow('${key}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();acctShow('${key}')}" aria-pressed="${on}"` : '';
+    return `<div class="acct-stat${key ? ' is-link' : ' is-lead'}${on ? ' is-on' : ''}"${act}>
+      <span class="acct-stat-k">${label}</span>
+      <span class="acct-stat-v">${value}</span>
+      <span class="acct-stat-sub">${sub}</span>${extra}
+      ${on ? '<span class="acct-stat-showing">Showing <span aria-hidden="true">✕</span></span>' : ''}
+    </div>`;
+  };
+  const sparkHtml = spark.length ? `<span class="acct-spark" aria-hidden="true">${spark.map(s =>
+    `<i class="${s.y === Y ? 'is-lit' : ''}" style="height:${Math.max(6, Math.round(s.v / sparkMax * 100))}%" title="${s.y}: ${acctMoney(s.v, lead)}"></i>`).join('')}</span>` : '';
+  const stats = `<div class="acct-stats${linked ? ' has-four' : ''}">
+    ${stat('', `${Y || 'This year'} sponsorship`, acctSums(now) || '—',
+      `${sponsorsNow} sponsor${sponsorsNow === 1 ? '' : 's'}${change != null ? ` · <b class="${change >= 0 ? 'is-up' : 'is-down'}">${change >= 0 ? '▲' : '▼'} ${Math.abs(change)}%</b> on ${Y - 1}` : ''}`, sparkHtml)}
+    ${stat('unpaid', 'Unpaid', acctSums(owedAll) || (sheetOwed ? acctMoney(sheetOwed, 'GBP') : '—'),
+      owing ? `${owing} sponsor${owing === 1 ? '' : 's'}${overdueN ? ` · <b class="is-down">${overdueN} overdue</b>` : ''}${owedAll.size && sheetOwed ? ` · + ${acctMoney(sheetOwed, 'GBP')} on the CRM's sheets` : ''}` : 'All paid')}
+    ${stat('due', `Not back for ${Y || 'this year'} yet`, String(due.length),
+      due.length ? `Sponsored ${Y - 1}: ${acctSums(dueWas) || '—'}` : `Every ${Y - 1} sponsor is back`)}
+    ${linked ? stat('renewing', `Renewing in ${ACCT_RENEW_DAYS} days`, String(renewing.length),
+      renewing.length ? `${renewing.filter(a => a.renewal.tone === 'overdue').length} overdue · dates from the CRM` : 'None due soon') : ''}
+  </div>`;
+
+  const years = [...new Set(list.flatMap(a => [...a.years.keys()]))].sort((a, b) => b - a);
+  const sellers = [...new Set(list.flatMap(a => a.sellers))].sort((a, b) => a.localeCompare(b));
+  if (_acct.yearF && !years.includes(Number(_acct.yearF))) _acct.yearF = '';
+  if (_acct.seller && !sellers.includes(_acct.seller)) _acct.seller = '';
+  const opt = (v, label, cur) => `<option value="${esc(v)}"${String(cur) === String(v) ? ' selected' : ''}>${esc(label)}</option>`;
+  const rows = acctFiltered();
+  const filtersSet = !!(_acct.q.trim() || _acct.yearF || _acct.seller || _acct.status || _acct.show);
+  const bar = `<section class="dl-bar acct-bar" aria-label="Find sponsors">
+    <div class="dl-row">
+      <label class="dl-search">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input type="search" id="acctSearch" class="deal-search-input" placeholder="Search sponsors, contacts, events or invoice numbers" aria-label="Search sponsors" value="${esc(_acct.q)}" oninput="acctSet('q', this.value)">
+      </label>
+      <select class="deal-select" aria-label="Sponsored in" onchange="acctSet('yearF', this.value)">${opt('', 'Sponsored in any year', _acct.yearF)}${years.map(y => opt(y, `Sponsored in ${y}`, _acct.yearF)).join('')}</select>
+      <select class="deal-select" aria-label="Sold by" onchange="acctSet('seller', this.value)">${opt('', 'Sold by anyone', _acct.seller)}${sellers.map(s => opt(s, s, _acct.seller)).join('')}</select>
+      <select class="deal-select" aria-label="Status" onchange="acctSet('status', this.value)">${opt('', 'Any status', _acct.status)}${opt('current', `Sponsoring ${Y}`, _acct.status)}${opt('due', `Not back for ${Y} yet`, _acct.status)}${opt('lapsed', 'Lapsed', _acct.status)}</select>
+      <span class="dl-grow"></span>
+      <label class="acct-sort"><span>Sort</span><select class="deal-select" aria-label="Sort" onchange="acctSet('sort', this.value)">${opt('latest', 'Latest year', _acct.sort)}${opt('unpaid', 'Most unpaid', _acct.sort)}${opt('total', 'Most spent in all', _acct.sort)}${linked ? opt('renewal', 'Renews soonest', _acct.sort) : ''}${opt('name', 'Name', _acct.sort)}</select></label>
+    </div>
+  </section>
+  <p class="acct-count">${rows.length === list.length ? `${list.length} sponsor${list.length === 1 ? '' : 's'}` : `${rows.length} of ${list.length} sponsors`}${filtersSet ? ' · <button type="button" class="acct-clear" onclick="acctClear()">Clear filters</button>' : ''}</p>`;
+
+  const cards = rows.length ? `<div class="acct-grid">${rows.slice(0, _acct.shown).map(acctCard).join('')}</div>
+    ${rows.length > _acct.shown ? `<div class="acct-more"><button class="btn btn-ghost" onclick="acctMore()">Show ${Math.min(ACCT_PAGE, rows.length - _acct.shown)} more</button></div>` : ''}`
+    : `<div class="acct-empty card"><h3>${_acct.show === 'unpaid' && !_acct.q ? 'Nothing unpaid' : _acct.show === 'due' && !_acct.q ? 'Every sponsor is back' : _acct.show === 'renewing' && !_acct.q ? 'Nobody renews in the next 60 days' : 'No sponsors match'}</h3>
+       <button class="btn btn-ghost" onclick="acctClear()">${filtersSet ? 'Show every sponsor' : 'Clear filters'}</button></div>`;
+  const focused = document.activeElement?.id === 'acctSearch' ? document.activeElement.selectionStart : null;
+  box.innerHTML = source + stats + bar + cards;
+  if (focused != null) { const i = document.getElementById('acctSearch'); i.focus(); try { i.setSelectionRange(focused, focused); } catch {} }
+}
+
+function acctCard(a) {
+  const st = acctStatusText(a, _acct.year);
+  const L = a.latest;
+  const runMax = L ? Math.max(1, ..._acct.span.map(y => a.years.get(y)?.get(L.cur) || 0)) : 1;
+  const run = L ? `<span class="acct-run" aria-hidden="true">${_acct.span.map(y => { const v = a.years.get(y)?.get(L.cur) || 0;
+    return `<span class="acct-run-col"><i class="${y === L.year ? 'is-lit' : v ? '' : 'is-none'}" style="height:${v ? Math.max(8, Math.round(v / runMax * 100)) : 4}%" title="${y}: ${v ? acctMoney(v, L.cur) : 'nothing'}"></i><small>${String(y).slice(2)}</small></span>`; }).join('')}</span>` : '';
+  const owed = acctSums(a.owed);
+  const sheetOwed = a.sheetOwed ? `${acctMoney(a.sheetOwed.amount, 'GBP')} on the ${a.sheetOwed.year || ''} sheet` : '';
+  const k = esc(JSON.stringify(a.key));
+  const r = a.renewal && a.renewal.tone !== 'lapsed' ? a.renewal : null;
+  return `<article class="acct-card" tabindex="0" role="button" aria-label="${esc(a.name)}: open" onclick="acctOpen(${k})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();acctOpen(${k})}">
+    <header class="acct-card-head">
+      <span class="acct-avatar" aria-hidden="true">${esc(acctInitials(a.name))}</span>
+      <span class="acct-card-titles"><b class="acct-card-name">${esc(a.name)}</b><span class="acct-status is-${st.tone}">${esc(st.text)}</span></span>
+      <svg class="acct-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+    </header>
+    <div class="acct-card-story">${L ? `
+      <div class="acct-card-fig">
+        <span class="acct-k">${L.year}${L.fromSheet ? ' · finance sheet' : ''}</span>
+        <span class="acct-amount">${acctMoney(L.amount, L.cur)}</span>
+        ${L.also ? `<span class="acct-also">Also ${esc(L.also)}</span>` : ''}
+        ${L.change != null ? `<span class="acct-change ${L.change >= 0 ? 'is-up' : 'is-down'}">${L.change >= 0 ? '▲' : '▼'} ${Math.abs(L.change)}% on ${L.year - 1}</span>` : a.since && a.since === L.year ? `<span class="acct-change">First year</span>` : ''}
+      </div>${run}` : `<p class="acct-none">${a.deals.length ? 'No amount on its deals yet' : 'No amount on the sheets yet'}</p>`}
+    </div>
+    ${owed || sheetOwed ? `<p class="acct-owed${a.overdue ? ' is-overdue' : ''}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg><span>${owed ? `<b>${esc(owed)}</b> unpaid${a.overdue ? ' · overdue' : ''}` : `<b>${esc(sheetOwed)}</b> unpaid`}</span></p>` : ''}
+    ${r ? `<p class="acct-renew is-${r.tone}"${r.date ? ` title="${esc(r.date)}"` : ''}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>${esc(r.text)}</p>` : ''}
+    <footer class="acct-card-foot">
+      <span class="acct-who">${a.contact ? `<b>${esc(a.contact.name || a.contact.email)}</b>${a.contact.title ? `<small>${esc(a.contact.title)}</small>` : a.contact.name && a.contact.email ? `<small>${esc(a.contact.email)}</small>` : ''}` : '<span class="acct-none">No contact on file</span>'}</span>
+      ${a.seller ? `<span class="acct-seller" title="Sold by">${esc(a.seller)}</span>` : ''}
+    </footer>
+  </article>`;
+}
+
+function acctSet(k, v) { _acct[k] = v; _acct.shown = ACCT_PAGE; acctDraw(); }
+function acctShow(k) { _acct.show = _acct.show === k ? '' : k; _acct.shown = ACCT_PAGE; acctDraw(); }
+function acctMore() { _acct.shown += ACCT_PAGE; acctDraw(); }
+function acctClear() { Object.assign(_acct, { q: '', yearF: '', seller: '', status: '', show: '', shown: ACCT_PAGE }); acctDraw(); }
+
+// One sponsor: every year, newest first. A year with deals here lists the deals,
+// with what each still owes; any other year lists the CRM's finance-sheet lines.
+function acctOpen(key) {
+  const a = _acct.list.find(x => x.key === key);
+  if (!a) return;
+  _acct.openKey = key;
+  const st = acctStatusText(a, _acct.year);
+  document.getElementById('acctModalTitle').textContent = a.name;
+  const lead = a.latest ? a.latest.cur : 'GBP';
+  const years = [...new Set([...a.years.keys(), ...a.deals.map(d => d._acctYear || 0)])].sort((x, y) => y - x);
+  const sheetLines = a.crm.flatMap(c => (_acct.lines[c.id]?.lines) || []);
+  const linesLoading = a.crm.some(c => !_acct.lines[c.id]);
+  const linesFailed = a.crm.map(c => _acct.lines[c.id]?.error).find(Boolean);
+  const dealRow = d => {
+    const m = d._acctMoney || acctDealMoney(d, dealTodayIso()), cur = d.currency || 'GBP';
+    const pill = m.out <= 0.5 && (m.paid > 0 || m.settled) ? '<span class="acct-pill is-paid">Paid</span>'
+      : m.overdue ? `<span class="acct-pill is-late">${acctMoney(m.out, cur)} overdue</span>`
+      : m.paid > 0 ? `<span class="acct-pill is-part">${acctMoney(m.out, cur)} to pay</span>`
+      : m.due ? `<span class="acct-pill">Due ${esc(dealShortDate(m.due))}</span>` : '<span class="acct-pill">Not paid yet</span>';
+    const evs = (d.events || []).map(e => e.event_name).filter(Boolean);
+    return `<li class="acct-deal">
+      <span class="acct-deal-main"><b>${esc(evs.length ? evs.join(' · ') : (d.title && d.title !== d.company ? d.title : 'No events yet'))}</b>
+        <small>${[esc(acctMonth(d)), d.invoice_number ? 'Invoice ' + esc(d.invoice_number) : '', d.sales_name || d.initials ? 'Sold by ' + esc(d.sales_name || d.initials) : ''].filter(Boolean).join(' · ')}</small></span>
+      <span class="acct-deal-amt">${acctMoney2(m.amount, cur)}${m.vat > 0 ? `<small>+ ${acctMoney2(m.vat, cur)} VAT</small>` : ''}</span>
+      <span class="acct-deal-state">${pill}</span>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="acctOpenDeal(${d.id})">Open</button>
+    </li>`;
+  };
+  const sheetRow = l => {
+    const cur = l.currency || 'GBP';
+    const paid = l.paid != null || !!l.paid_on;
+    const month = /^\d{4}-\d{2}/.test(l.month || '') ? DEAL_MONTHS[Number(l.month.slice(5, 7)) - 1] : (l.month || '');
+    return `<li class="acct-deal is-sheet">
+      <span class="acct-deal-main"><b>${esc(l.item || 'Sponsorship')}</b>
+        <small>${[esc(month), l.invoice_number ? 'Invoice ' + esc(l.invoice_number) : '', l.initials ? 'Sold by ' + esc(l.initials) : '', l.contact ? esc(l.contact) : ''].filter(Boolean).join(' · ')}</small></span>
+      <span class="acct-deal-amt">${l.amount != null ? acctMoney2(l.amount, cur) : '—'}${Number(l.vat) > 0 ? `<small>+ ${acctMoney2(l.vat, cur)} VAT</small>` : ''}</span>
+      <span class="acct-deal-state">${paid ? `<span class="acct-pill is-paid">Paid${l.paid_on ? ' ' + esc(dealShortDate(l.paid_on)) : ''}</span>` : '<span class="acct-pill">Not marked paid</span>'}</span>
+      <span class="acct-deal-src">Sheet</span>
+    </li>`;
+  };
+  const yearBlock = y => {
+    const ds = a.deals.filter(d => (d._acctYear || 0) === y);
+    const ls = sheetLines.filter(l => l.year === y);
+    const sum = a.years.get(y) || new Map();
+    const sheetSum = a.sheetYears.get(y);
+    let body;
+    if (ds.length) {
+      const differs = sheetSum && [...sheetSum.entries()].some(([c, v]) => Math.abs(v - (a.dealYears.get(y)?.get(c) || 0)) > 0.5);
+      body = `<ul>${ds.map(dealRow).join('')}</ul>${differs ? `<p class="acct-year-note">The CRM's finance sheet has ${esc(acctSums(sheetSum))} for ${y}. The deals here are what this page counts.</p>` : ''}`;
+    } else if (ls.length) body = `<ul>${ls.map(sheetRow).join('')}</ul>`;
+    else if (linesLoading && sheetSum) body = '<p class="acct-year-note">Loading the sheet lines…</p>';
+    else body = sheetSum ? `<p class="acct-year-note">${linesFailed ? esc(linesFailed) : 'On the CRM\'s finance sheet.'}</p>` : '';
+    return `<section class="acct-year"><h3><span>${y || 'No year'}${!ds.length && sheetSum ? ' <small>finance sheet</small>' : ''}</span><span class="acct-year-sum">${esc(acctSums(sum) || '—')}</span></h3>${body}</section>`;
+  };
+  const owed = acctSums(a.owed);
+  const c = a.contact;
+  const crmLink = _acct.crmUrl && a.crm[0] ? `${_acct.crmUrl}/accounts/${encodeURIComponent(a.crm[0].id)}` : '';
+  const r = a.renewal;
+  document.getElementById('acctModalBody').innerHTML = `
+    <div class="acct-m-head">
+      <span class="acct-avatar is-lg" aria-hidden="true">${esc(acctInitials(a.name))}</span>
+      <div><span class="acct-status is-${st.tone}">${esc(st.text)}</span>${a.tier ? ` <span class="acct-tier">${esc(a.tier)}</span>` : ''}
+        <p class="acct-m-sub">${[a.since ? `Sponsor since ${a.since}` : '', a.deals.length ? `${a.deals.length} deal${a.deals.length === 1 ? '' : 's'} here` : 'No deals here yet', a.sellers.length ? `Sold by ${esc(a.sellers.join(', '))}` : '', a.owner ? `Owner ${esc(a.owner)}` : ''].filter(Boolean).join(' · ')}</p>
+        ${a.names.length > 1 ? `<p class="acct-m-sub">Also written ${esc(a.names.filter(n => n !== a.name).join(', '))}</p>` : ''}</div>
+    </div>
+    <div class="acct-m-figs">
+      <div><span class="acct-k">${a.latest ? a.latest.year : 'Latest year'}</span><b class="acct-amount">${a.latest ? acctMoney(a.latest.amount, a.latest.cur) : '—'}</b></div>
+      <div><span class="acct-k">In all, every year</span><b>${acctMoney(a.total, lead)}</b></div>
+      <div><span class="acct-k">Unpaid</span><b class="${a.overdue ? 'is-down' : ''}">${owed || (a.sheetOwed ? acctMoney(a.sheetOwed.amount, 'GBP') : 'Nothing')}</b>
+        ${a.overdue ? `<small class="is-down">${a.overdue} overdue</small>` : owed ? '<small>with VAT</small>' : a.sheetOwed ? `<small>on the ${a.sheetOwed.year || ''} sheet</small>` : ''}</div>
+      ${r ? `<div><span class="acct-k">Renewal</span><b class="${r.tone === 'overdue' ? 'is-down' : ''}">${esc(r.text)}</b>${r.date ? `<small>${esc(r.date)}</small>` : ''}</div>` : ''}
+    </div>
+    <div class="acct-m-contact">
+      <span class="acct-k">Contact</span>
+      ${c ? `<p><b>${esc(c.name || '—')}</b>${c.title ? ` <span class="acct-m-sub">${esc(c.title)}</span>` : ''}${c.primary ? ' <span class="acct-tier">Primary</span>' : ''}</p>
+        <p class="acct-m-lines">${c.email ? `<button type="button" class="acct-copy" onclick="acctCopy(${esc(JSON.stringify(c.email))})" title="Copy the email">${esc(c.email)} <span aria-hidden="true">⧉</span></button>` : ''}${c.phone ? `<a class="acct-copy" href="tel:${esc(c.phone.replace(/[^\d+]/g, ''))}">${esc(c.phone)}</a>` : ''}</p>
+        ${c.address ? `<p class="acct-m-sub">${esc(c.address).replace(/\n/g, ', ')}</p>` : ''}${c.from === 'sheet' ? '<p class="acct-m-sub">The name the finance sheet gives.</p>' : ''}`
+        : '<p class="acct-none">No contact on file. The invoice window keeps who an invoice is for on the deal.</p>'}
+    </div>
+    ${years.map(yearBlock).join('')}
+    ${a.cancelled.length ? `<section class="acct-year is-cancelled"><h3><span>Cancelled</span></h3><ul>${a.cancelled.map(d => `<li class="acct-deal"><span class="acct-deal-main"><b>${esc((d.events || []).map(e => e.event_name).filter(Boolean).join(' · ') || d.title || d.company || 'Deal')}</b><small>${esc([acctMonth(d), dealYearOf(d) ? 'for ' + dealYearOf(d) : ''].filter(Boolean).join(' · '))}</small></span><span class="acct-deal-amt">${acctMoney2(parseFloat(d.amount) || 0, d.currency || 'GBP')}</span><span class="acct-deal-state"><span class="acct-pill">Cancelled</span></span><button type="button" class="btn btn-ghost btn-sm" onclick="acctOpenDeal(${d.id})">Open</button></li>`).join('')}</ul></section>` : ''}
+    <div class="acct-m-foot">
+      ${a.deals.length || a.cancelled.length ? `<button class="btn btn-ghost" onclick="acctToDeals(${esc(JSON.stringify(a.name))})">Show in Deals</button>` : ''}
+      ${crmLink ? `<a class="btn btn-ghost" href="${esc(crmLink)}" target="_blank" rel="noopener">Open in the CRM <span aria-hidden="true">↗</span></a>` : ''}
+    </div>`;
+  openModal('acctModal');
+  // The sheet lines arrive on first open, then stay
+  const missing = a.crm.filter(x => !_acct.lines[x.id]);
+  if (missing.length) {
+    Promise.all(missing.map(x => fetch(`/api/accounts/crm/${encodeURIComponent(x.id)}`)
+      .then(async res => { const j = await res.json().catch(() => ({})); _acct.lines[x.id] = res.ok ? j : { lines: [], error: j.error || 'Could not load the sheet lines.' }; })
+      .catch(() => { _acct.lines[x.id] = { lines: [], error: 'Could not reach the CRM for the sheet lines.' }; })))
+      .then(() => { if (_acct.openKey === key && document.getElementById('acctModal')?.classList.contains('open')) acctOpen(key); });
+  }
+}
+function acctClose() { _acct.openKey = null; closeModal('acctModal'); }
+function acctOpenDeal(id) { acctClose(); openDealModal(id); }
+function acctCopy(text) { navigator.clipboard?.writeText(text).then(() => showToast('Email copied', 'success', 2500), () => showToast('Could not copy', 'error')); }
+// The Deals list, searched for this sponsor
+function acctToDeals(name) {
+  acctClose();
+  navigate('deals');
+  const s = document.getElementById('dealSearch');
+  if (s) { s.value = name; renderDealsTable(); }
+}
