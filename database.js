@@ -683,6 +683,15 @@ async function runMigrations() {
   allocated_by INT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 )`);
+
+  // Accounts page: one sponsor written two ways ("Example Co" and "Example
+  // Company Group"), joined by hand. Keys are the page's own name keys.
+  await sql(`CREATE TABLE IF NOT EXISTS account_links (
+  from_key TEXT PRIMARY KEY,
+  to_key TEXT NOT NULL,
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+)`);
 }
 
 module.exports = { sql, initDb };

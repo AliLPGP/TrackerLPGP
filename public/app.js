@@ -17352,7 +17352,7 @@ document.addEventListener('keydown', e => {
 // - What is unpaid on a deal includes VAT; a cancelled deal counts for nothing.
 // With the CRM unreachable the page still works from the deals alone, and says so.
 let _acct = { list: [], year: null, span: [], q: '', yearF: '', seller: '', status: '', show: '', sort: 'latest', shown: 24,
-  crm: null, crmError: '', crmUrl: '', lines: {}, openKey: null };
+  crm: null, crmError: '', crmUrl: '', lines: {}, openKey: null, links: [], keyNames: new Map() };
 const ACCT_PAGE = 24;
 const ACCT_RENEW_DAYS = 60;
 const ACCT_LEGAL = new Set(['ltd', 'limited', 'llc', 'llp', 'lp', 'inc', 'incorporated', 'corp', 'corporation', 'co', 'plc', 'gmbh', 'ag', 'sa', 'sas', 'nv', 'bv', 'pte', 'pty', 'srl', 'spa', 'sarl', 'the']);
@@ -17365,6 +17365,46 @@ const acctSums = map => [...map.entries()].filter(([, v]) => v > 0.5).sort((a, b
 const acctInitials = name => String(name || '').replace(/[^A-Za-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?';
 const acctMonth = d => { const m = String(d.deal_month || '').match(/^(\d{2})\s*[-–]\s*([A-Za-z]{3})/); return m ? `${m[2]} ${m[1]}` : ''; };
 const acctAdd = (map, k, v) => map.set(k, (map.get(k) || 0) + v);
+// The words of a name as the key reads them: lower case, no "Ltd"
+const acctWords = name => String(name || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '')
+  .replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(w => w && !ACCT_LEGAL.has(w));
+// What an abbreviation of a name of two words or more would be: "Example Valley Partners" → "evp"
+const acctAcronym = name => { const w = acctWords(name).filter(x => !['and', 'of', 'for'].includes(x)); return w.length >= 2 ? w.map(x => x[0]).join('') : ''; };
+
+// One sponsor written more than one way becomes one card:
+// - joined by hand on this page (account_links), and
+// - an abbreviation in capitals ("EVP") joins the one sponsor whose initials it is
+//   ("Example Valley Partners"); with two such sponsors it joins neither.
+function acctGroup(by, links) {
+  const parent = new Map([...by.keys()].map(k => [k, k]));
+  const find = k => { while (parent.get(k) !== k) { parent.set(k, parent.get(parent.get(k))); k = parent.get(k); } return k; };
+  const union = (a, b) => { a = find(a); b = find(b); if (a !== b) parent.set(a, b); };
+  const manual = [];
+  for (const l of links || []) if (by.has(l.from_key) && by.has(l.to_key) && l.from_key !== l.to_key) { union(l.from_key, l.to_key); manual.push(l); }
+  const byAcronym = new Map();
+  for (const [k, g] of by) for (const n of g.names) { const x = acctAcronym(n); if (x) { const set = byAcronym.get(x) || new Set(); set.add(k); byAcronym.set(x, set); } }
+  const abbrs = [];
+  for (const [k, g] of by) {
+    if (k.length < 2 || k.length > 5) continue;
+    const short = [...g.names].find(n => { const t = n.replace(/[^A-Za-z]/g, ''); return t.length === k.length && t === t.toUpperCase() && t.toLowerCase() === k; });
+    if (!short) continue;
+    const hits = [...(byAcronym.get(k) || [])].filter(x => x !== k);
+    if (hits.length !== 1) continue;
+    union(k, hits[0]);
+    abbrs.push({ key: k, short, full: [...by.get(hits[0]).names].find(n => acctAcronym(n) === k) });
+  }
+  const groups = new Map();
+  for (const [k, g] of by) {
+    const r = find(k);
+    let m = groups.get(r);
+    if (!m) groups.set(r, m = { key: r, keys: [], deals: [], cancelled: [], names: new Set(), crm: [], links: [], abbr: null });
+    m.keys.push(k); m.deals.push(...g.deals); m.cancelled.push(...g.cancelled); m.crm.push(...g.crm);
+    for (const n of g.names) m.names.add(n);
+  }
+  for (const x of abbrs) groups.get(find(x.key)).abbr = x;
+  for (const l of manual) groups.get(find(l.from_key)).links.push(l);
+  return [...groups.values()];
+}
 // Whole days from today to an ISO date; negative once it has passed
 const acctDays = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ''); if (!m) return null;
   const t = dealTodayIso().split('-').map(Number); return Math.round((Date.UTC(+m[1], +m[2] - 1, +m[3]) - Date.UTC(t[0], t[1] - 1, t[2])) / 86400000); };
@@ -17396,7 +17436,7 @@ function acctRenewal(c, lastYear) {
   return { text: `Renews in ${acctSpan(days)}`, tone: days <= ACCT_RENEW_DAYS ? 'soon' : 'later', date };
 }
 
-function acctBuild(deals, crm) {
+function acctBuild(deals, crm, links) {
   const today = dealTodayIso();
   const by = new Map();
   const entry = key => { let a = by.get(key); if (!a) by.set(key, a = { key, deals: [], cancelled: [], names: new Set(), crm: [] }); return a; };
@@ -17418,9 +17458,11 @@ function acctBuild(deals, crm) {
     a.crm.push(c);
     a.names.add(String(c.name || '').trim());
   }
+  // Each key's own name, for the joins listed in a sponsor's window
+  const keyNames = new Map([...by].map(([k, g]) => [k, [...g.names][0] || k]));
   const list = [];
   let top = 0;
-  for (const a of by.values()) {
+  for (const a of acctGroup(by, links)) {
     const dealYears = new Map();   // year → currency → amount before VAT, from the deals
     const sheetYears = new Map();  // year → currency → amount, from the CRM's finance sheets
     const owed = new Map(), overdueBy = new Map();
@@ -17489,7 +17531,11 @@ function acctBuild(deals, crm) {
     const firstYear = Math.min(...a.crm.map(c => Number(c.first_sponsored_year) || Infinity), ys.length ? ys[ys.length - 1] : Infinity);
     const events = [...new Set(sorted.filter(d => latest && d._acctYear === latest.year).flatMap(d => (d.events || []).map(e => e.event_name)).filter(Boolean))];
     list.push({
-      key: a.key, name: name || [...a.names][0] || '', names: [...a.names].filter(Boolean), deals: sorted, cancelled: a.cancelled, crm: a.crm,
+      key: a.key, keys: a.keys, links: a.links, abbr: a.abbr,
+      // An abbreviation reads with what it stands for: "Example Valley Partners (EVP)"
+      name: a.abbr && a.abbr.full ? `${a.abbr.full} (${a.abbr.short})` : name || [...a.names][0] || '',
+      dealName: latestDeal ? String(latestDeal.company || latestDeal.title || '').trim() : '',
+      names: [...a.names].filter(Boolean), deals: sorted, cancelled: a.cancelled, crm: a.crm,
       years, dealYears, sheetYears, latest, total, owed, overdue, overdueBy, sheetOwed,
       sellers: [...sellers],
       seller: latestDeal ? (latestDeal.sales_name || String(latestDeal.initials || '').trim()) : (c0 ? (c0.seller_name || c0.seller || '') : ''),
@@ -17508,7 +17554,7 @@ function acctBuild(deals, crm) {
     a.hay = [...a.names, a.contact?.name, a.contact?.email, a.owner, a.tier, ...a.sellers, ...a.crm.map(c => c.sheet_contact),
       ...a.deals.flatMap(d => (d.events || []).map(e => e.event_name)), ...a.deals.map(d => d.invoice_number)].filter(Boolean).join(' · ').toLowerCase();
   }
-  return { list, year: top || null, span: top ? [top - 4, top - 3, top - 2, top - 1, top] : [] };
+  return { list, keyNames, year: top || null, span: top ? [top - 4, top - 3, top - 2, top - 1, top] : [] };
 }
 
 function acctStatusText(a, year) {
@@ -17527,6 +17573,7 @@ async function acctLoad(fresh) {
   const crmCall = fetch('/api/accounts/crm' + (fresh ? '?fresh=1' : ''))
     .then(async r => { const j = await r.json().catch(() => ({})); return r.ok ? { j } : { error: j.error || 'The CRM did not answer.' }; },
       () => ({ error: 'Could not reach the tracker to ask the CRM.' }));
+  const linksCall = acctLinksLoad();
   try {
     const r = await fetch('/api/deals');
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Could not load the deals');
@@ -17536,6 +17583,7 @@ async function acctLoad(fresh) {
     box.innerHTML = `<div class="alert alert-error">Could not load the sponsors: ${esc(e.message)}</div>`;
     return;
   }
+  _acct.links = await linksCall;
   const got = await crmCall;
   if (got.j) {
     _acct.crm = Array.isArray(got.j.accounts) ? got.j.accounts : [];
@@ -17548,15 +17596,20 @@ async function acctLoad(fresh) {
   acctRender(dealsData);
 }
 function acctRetry() { _acct.lines = {}; acctLoad(true); }
+function acctLinksLoad() {
+  return fetch('/api/accounts/links').then(r => (r.ok ? r.json() : [])).then(l => (Array.isArray(l) ? l : [])).catch(() => []);
+}
+const acctFind = key => _acct.list.find(x => x.key === key || (x.keys || []).includes(key));
 
 function acctRender(deals) {
-  const built = acctBuild(deals || [], _acct.crm || []);
-  _acct.list = built.list; _acct.year = built.year; _acct.span = built.span;
+  const built = acctBuild(deals || [], _acct.crm || [], _acct.links);
+  _acct.list = built.list; _acct.year = built.year; _acct.span = built.span; _acct.keyNames = built.keyNames;
   acctDraw();
   // An open sponsor's window follows what was saved
   const open = document.getElementById('acctModal');
   if (open?.classList.contains('open') && _acct.openKey) {
-    if (_acct.list.some(a => a.key === _acct.openKey)) acctOpen(_acct.openKey); else acctClose();
+    const still = acctFind(_acct.openKey);
+    if (still) acctOpen(still.key); else acctClose();
   }
 }
 
@@ -17713,8 +17766,9 @@ function acctClear() { Object.assign(_acct, { q: '', yearF: '', seller: '', stat
 // One sponsor: every year, newest first. A year with deals here lists the deals,
 // with what each still owes; any other year lists the CRM's finance-sheet lines.
 function acctOpen(key) {
-  const a = _acct.list.find(x => x.key === key);
+  const a = acctFind(key);
   if (!a) return;
+  key = a.key;
   _acct.openKey = key;
   const st = acctStatusText(a, _acct.year);
   document.getElementById('acctModalTitle').textContent = a.name;
@@ -17791,8 +17845,9 @@ function acctOpen(key) {
     </div>
     ${years.map(yearBlock).join('')}
     ${a.cancelled.length ? `<section class="acct-year is-cancelled"><h3><span>Cancelled</span></h3><ul>${a.cancelled.map(d => `<li class="acct-deal"><span class="acct-deal-main"><b>${esc((d.events || []).map(e => e.event_name).filter(Boolean).join(' · ') || d.title || d.company || 'Deal')}</b><small>${esc([acctMonth(d), dealYearOf(d) ? 'for ' + dealYearOf(d) : ''].filter(Boolean).join(' · '))}</small></span><span class="acct-deal-amt">${acctMoney2(parseFloat(d.amount) || 0, d.currency || 'GBP')}</span><span class="acct-deal-state"><span class="acct-pill">Cancelled</span></span><button type="button" class="btn btn-ghost btn-sm" onclick="acctOpenDeal(${d.id})">Open</button></li>`).join('')}</ul></section>` : ''}
+    ${acctJoinHtml(a)}
     <div class="acct-m-foot">
-      ${a.deals.length || a.cancelled.length ? `<button class="btn btn-ghost" onclick="acctToDeals(${esc(JSON.stringify(a.name))})">Show in Deals</button>` : ''}
+      ${a.deals.length || a.cancelled.length ? `<button class="btn btn-ghost" onclick="acctToDeals(${esc(JSON.stringify(a.dealName || a.name))})">Show in Deals</button>` : ''}
       ${crmLink ? `<a class="btn btn-ghost" href="${esc(crmLink)}" target="_blank" rel="noopener">Open in the CRM <span aria-hidden="true">↗</span></a>` : ''}
     </div>`;
   openModal('acctModal');
@@ -17804,6 +17859,54 @@ function acctOpen(key) {
       .catch(() => { _acct.lines[x.id] = { lines: [], error: 'Could not reach the CRM for the sheet lines.' }; })))
       .then(() => { if (_acct.openKey === key && document.getElementById('acctModal')?.classList.contains('open')) acctOpen(key); });
   }
+}
+// The same sponsor on two cards: what is joined, likely matches, and joining by hand
+function acctJoinHtml(a) {
+  const nameOf = k => _acct.keyNames.get(k) || k;
+  const firsts = new Set(a.names.map(n => acctWords(n)[0] || '').filter(w => w.length >= 4));
+  const near = o => o.names.some(n => firsts.has(acctWords(n)[0] || ''))
+    || a.keys.some(k => o.keys.some(ok => (k.length >= 5 && ok.startsWith(k)) || (ok.length >= 5 && k.startsWith(ok))));
+  const others = _acct.list.filter(o => o !== a);
+  const maybe = others.filter(near).slice(0, 4);
+  const k = esc(JSON.stringify(a.key));
+  return `<section class="acct-join" aria-label="Same sponsor written another way">
+    <span class="acct-k">Written another way?</span>
+    ${a.abbr && a.abbr.full ? `<p class="acct-m-sub">${esc(a.abbr.short)} and ${esc(a.abbr.full)} show as one: the letters match.</p>` : ''}
+    ${a.links.length ? `<ul class="acct-join-list">${a.links.map(l => `<li><span><b>${esc(nameOf(l.from_key))}</b> joined to <b>${esc(nameOf(l.to_key))}</b></span>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="acctUnlink(${esc(JSON.stringify(l.from_key))})">Separate</button></li>`).join('')}</ul>` : ''}
+    ${maybe.length ? `<p class="acct-join-maybe"><span>Could be the same sponsor:</span> ${maybe.map(o => `<button type="button" class="acct-suggest" onclick="acctLink(${esc(JSON.stringify(o.key))}, ${k})" title="Show ${esc(o.name)} and this as one sponsor">${esc(o.name)} <b>Join</b></button>`).join('')}</p>` : ''}
+    <div class="acct-join-row">
+      <input type="text" id="acctJoinInput" class="form-control" list="acctJoinList" placeholder="Type another sponsor's name to join it to this one" aria-label="Sponsor to join to this one" onkeydown="if(event.key==='Enter'){event.preventDefault();acctJoinPick()}">
+      <datalist id="acctJoinList">${others.map(o => `<option value="${esc(o.name)}"></option>`).join('')}</datalist>
+      <button type="button" class="btn btn-ghost" onclick="acctJoinPick()">Join</button>
+    </div>
+  </section>`;
+}
+function acctJoinPick() {
+  const typed = (document.getElementById('acctJoinInput')?.value || '').trim().toLowerCase();
+  const here = acctFind(_acct.openKey);
+  if (!typed || !here) return;
+  const other = _acct.list.find(o => o !== here && (o.name.toLowerCase() === typed || o.names.some(n => n.toLowerCase() === typed)));
+  if (!other) { showToast('Pick a sponsor from the list', 'error', 3000); return; }
+  acctLink(other.key, here.key);
+}
+async function acctLink(fromKey, toKey) {
+  try {
+    const r = await fetch('/api/accounts/links', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ from_key: fromKey, to_key: toKey }) });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Could not join them');
+    _acct.links = await acctLinksLoad();
+    acctRender(dealsData);
+    showToast('Joined: they show as one sponsor now', 'success', 2500);
+  } catch (e) { showToast(e.message, 'error'); }
+}
+async function acctUnlink(fromKey) {
+  try {
+    const r = await fetch(`/api/accounts/links/${encodeURIComponent(fromKey)}`, { method: 'DELETE' });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Could not separate them');
+    _acct.links = await acctLinksLoad();
+    acctRender(dealsData);
+    showToast('Separated', 'success', 2500);
+  } catch (e) { showToast(e.message, 'error'); }
 }
 function acctClose() { _acct.openKey = null; closeModal('acctModal'); }
 function acctOpenDeal(id) { acctClose(); openDealModal(id); }
