@@ -696,6 +696,8 @@ function createBridgeRouter({ q, ensureDb, insertDealEvents, saveInvoiceDetails,
     const norm = (n) => String(n || '').trim().toLowerCase().replace(/\s+/g, ' ');
     const first = (n) => norm(n).split(' ')[0];
     const want = norm(name);
+    // The marketing team as a whole, not one person
+    if (want === 'marketing') return { emp: { id: null, name: 'Marketing', initials: 'MARKETING' } };
     const { rows } = await q('SELECT id, name, active FROM employees');
     const live = rows.filter((r) => Number(r.active) !== 0);
     const one = (list) => (list.length === 1 ? list[0] : null);

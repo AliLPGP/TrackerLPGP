@@ -486,6 +486,10 @@ const server = app.listen(0, async () => {
   check('?seller= filters by name', Array.isArray(listed) && listed.every((d) => d.sales_name === 'Reece Tan') && listed.some((d) => d.id === named.id), JSON.stringify(listed).slice(0, 200));
   const cleared = await (await patch(`/deals/${named.id}`, { company: 'Named Co', sales_name: '' })).json();
   check('an empty name clears the seller and the initials', cleared.sales_name === '' && cleared.initials === '', JSON.stringify(cleared));
+  const team = await (await patch(`/deals/${named.id}`, { company: 'Named Co', sales_name: 'Marketing' })).json();
+  check('"Marketing" marks the marketing team, not one person', team.sales_name === '' && team.initials === 'MARKETING' && !team.sales_employee_id, JSON.stringify(team));
+  const teamNew = await (await post('/deals', { company: 'Team Co', sales_name: 'marketing' })).json();
+  check('a new deal can be down to the marketing team', teamNew.initials === 'MARKETING' && !teamNew.sales_employee_id, JSON.stringify(teamNew));
 
   console.log('\nAttaching an invoice');
   const inv = await post(`/deals/${created.id}/invoice/1`, { name: 'INV-2001.pdf', data: 'JVBERi0x' });

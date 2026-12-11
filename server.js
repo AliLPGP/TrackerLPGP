@@ -3482,6 +3482,32 @@ app.get('/api/accounts/crm', requireAuth, requirePage('deals'), async (req, res)
   if (!r.ok) return res.status(r.status || 502).json({ error: r.error, connected: false });
   res.json({ ...r.body, connected: true });
 });
+// Sponsors joined by hand on the Accounts page: "this card is the same sponsor as that one"
+const ACCOUNT_KEY = /^[a-z0-9]{1,160}$/;
+app.get('/api/accounts/links', requireAuth, requirePage('deals'), async (req, res) => {
+  try {
+    const { rows } = await q('SELECT from_key, to_key FROM account_links ORDER BY created_at');
+    res.json(rows);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/accounts/links', requireAuth, requirePage('deals'), async (req, res) => {
+  const from = String((req.body || {}).from_key || ''), to = String((req.body || {}).to_key || '');
+  if (!ACCOUNT_KEY.test(from) || !ACCOUNT_KEY.test(to) || from === to) return res.status(400).json({ error: 'Choose two different sponsors' });
+  try {
+    await q(`INSERT INTO account_links (from_key, to_key, created_by) VALUES (?, ?, ?)
+      ON CONFLICT (from_key) DO UPDATE SET to_key = EXCLUDED.to_key, created_by = EXCLUDED.created_by, created_at = NOW()`,
+      [from, to, String(req.user?.username || req.user?.name || '')]);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.delete('/api/accounts/links/:from', requireAuth, requirePage('deals'), async (req, res) => {
+  const from = String(req.params.from || '');
+  if (!ACCOUNT_KEY.test(from)) return res.status(400).json({ error: 'No such link' });
+  try {
+    await q('DELETE FROM account_links WHERE from_key = ?', [from]);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 app.get('/api/accounts/crm/:id', requireAuth, requirePage('deals'), async (req, res) => {
   const r = await crmAccounts.lines(req.params.id);
   if (!r.ok) return res.status(r.status || 502).json({ error: r.error });
@@ -3758,11 +3784,19 @@ app.put('/api/deals/:id', requireAuth, requirePage('deals'), async (req, res) =>
     res.json(rows[0]);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
+// A deal sold by the marketing team rather than one person carries these initials
+const DEAL_MARKETING = 'MARKETING';
 // Who sold a deal, chosen in the Deals table: the person and their initials
-// change together. No one (null or '') clears both.
+// change together. No one (null or '') clears both; "marketing" marks the team.
 app.patch('/api/deals/:id/sold-by', requireAuth, requirePage('deals'), async (req, res) => {
   try {
     const raw = req.body ? req.body.employee_id : null;
+    // The marketing team as a whole: no one person, marked MARKETING
+    if (String(raw).toLowerCase() === 'marketing') {
+      const { rows } = await q('UPDATE deals SET sales_employee_id=NULL, initials=? WHERE id=? RETURNING id', [DEAL_MARKETING, req.params.id]);
+      if (!rows.length) return res.status(404).json({ error: 'Not found' });
+      return res.json({ sales_employee_id: null, sales_name: null, initials: DEAL_MARKETING });
+    }
     let emp = null;
     if (raw !== null && raw !== undefined && raw !== '') {
       const empId = parseInt(raw, 10);
@@ -3785,6 +3819,18 @@ app.get('/api/deals/sales-team', requireAuth, requirePage('deals'), async (_req,
     const { rows } = await q(`
       SELECT e.id, e.name FROM employees e
        WHERE e.active = 1 AND (e.department ILIKE '%sales%' OR EXISTS (SELECT 1 FROM producer_teams t WHERE t.sales_id = e.id))
+       ORDER BY e.name`);
+    res.json(rows.map(r => ({ id: r.id, name: r.name })));
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// The marketing team, named in brackets beside the Marketing choice for who
+// sold a deal: everyone still here in a marketing department (a joint sales
+// and marketing department counts as sales). Names only.
+app.get('/api/deals/marketing-team', requireAuth, requirePage('deals'), async (_req, res) => {
+  try {
+    const { rows } = await q(`
+      SELECT e.id, e.name FROM employees e
+       WHERE e.active = 1 AND e.department ILIKE '%marketing%' AND e.department NOT ILIKE '%sales%'
        ORDER BY e.name`);
     res.json(rows.map(r => ({ id: r.id, name: r.name })));
   } catch (e) { res.status(500).json({ error: e.message }); }
