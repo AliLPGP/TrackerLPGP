@@ -8862,6 +8862,7 @@ async function loadDeals() {
       fetch('/api/deals'),
       fetch('/api/deals/last-invoice'),
       dealSalesTeamLoad(true),   // the rep filter lists the whole sales team, as it is now
+      dealMarketingTeamLoad(true),
     ]);
     dealsData = await dealsRes.json();
     // A deal saved from the Accounts page shows there at once
@@ -9187,6 +9188,8 @@ function renderDealsTable() {
     const currentBy = byEl.value;
     const reps = new Map(), team = new Set();
     (_dealSalesTeam || []).forEach(e => { reps.set('p' + e.id, e.name); team.add('p' + e.id); });
+    const mktKey = 'i' + DEAL_MKT;
+    if ((_dealMarketingTeam || []).length || dealsData.some(dealIsMarketing)) reps.set(mktKey, dealMarketingLabel());
     dealsData.forEach(d => {
       const k = dealRepKey(d);
       if (k && !reps.has(k)) reps.set(k, d.sales_employee_id ? (d.sales_name || d.initials || 'Someone') : k.slice(1));
@@ -9195,8 +9198,9 @@ function renderDealsTable() {
     const opts = list => list.map(([k, label]) => `<option value="${esc(k)}"${k === currentBy ? ' selected' : ''}>${esc(label)}</option>`).join('');
     const groups = [
       ['Sales team', sorted.filter(([k]) => team.has(k))],
+      ['Marketing', sorted.filter(([k]) => k === mktKey)],
       ['Other staff', sorted.filter(([k]) => k[0] === 'p' && !team.has(k))],
-      ['Initials only', sorted.filter(([k]) => k[0] === 'i')],
+      ['Initials only', sorted.filter(([k]) => k[0] === 'i' && k !== mktKey)],
     ].filter(g => g[1].length);
     byEl.innerHTML = '<option value="">All reps</option>'
       + (groups.length > 1 ? groups.map(([label, list]) => `<optgroup label="${label}">${opts(list)}</optgroup>`).join('') : groups.map(g => opts(g[1])).join(''));
@@ -9273,7 +9277,7 @@ function renderDealsTable() {
       ${ec('invoice_number', 'text', d.invoice_number || '', d.invoice_number ? `<span class="deal-inv-num">${esc(d.invoice_number)}</span>` : dash)}
       <td class="deal-td-files" onclick="openDealInvoicePanel(${d.id})" title="${esc(st.title)} · click to view or upload"><span class="deal-files${filesCls}">${filesGlyph}</span></td>
       <td class="deal-cell-toggle deal-td-signed" onclick="dealToggleBool(${d.id},'signature_received',${!!d.signature_received})" title="${d.signature_received ? 'Signed copy received — click to clear' : 'Click when the signed copy arrives'}">${d.signature_received ? `<span class="deal-tick">${TICK_SVG}</span>` : dash}</td>
-      ${ec('sales_employee_id', 'person', d.sales_employee_id || '', dealSoldByShort(d) ? `<span class="deal-by${d.sales_employee_id ? '' : ' is-loose'}">${esc(dealSoldByShort(d))}</span>` : dash, 'dt-c deal-td-by', `title="${esc(dealSoldByTitle(d))}"`)}
+      ${ec('sales_employee_id', 'person', d.sales_employee_id || '', dealSoldByShort(d) ? `<span class="deal-by${d.sales_employee_id || dealIsMarketing(d) ? '' : ' is-loose'}">${esc(dealSoldByShort(d))}</span>` : dash, 'dt-c deal-td-by', `title="${esc(dealSoldByTitle(d))}"`)}
       ${ec('notes', 'textarea', d.notes || '', notesDisplay, 'deal-td-notes')}
       <td class="deal-act-cell">
         <span class="deal-act-float">
@@ -9432,7 +9436,8 @@ async function dealDraftSave() {
   // The year tab being looked at, so the deal lands where it was typed; else the
   // programme year of the row it was added under, unless another year was picked
   const tabYear = _dealYearFilter !== 'all' ? parseInt(_dealYearFilter, 10) : null;
-  const soldId = parseInt(k('sold_by').value, 10) || null;
+  const soldPick = k('sold_by').value;
+  const soldId = parseInt(soldPick, 10) || null;
   const who = soldId ? (_dealStaffCache || []).find(e => e.id === soldId) : null;
   const body = {
     title: company, company,
@@ -9446,6 +9451,7 @@ async function dealDraftSave() {
     fiscal_year: tabYear || (year === draft.startYear && draft.nearYear ? draft.nearYear : year),
   };
   if (soldId) { body.sales_employee_id = soldId; body.initials = dealNameInitials(who ? who.name : ''); }
+  else if (soldPick === 'marketing') body.initials = DEAL_MKT;
 
   draft.saving = true;
   const btn = row.querySelector('.deal-draft-save');
@@ -12438,7 +12444,29 @@ function dealSalesTeamLoad(fresh) {
     .catch(() => null)
     .then(list => (Array.isArray(list) ? (_dealSalesTeam = list) : []));
 }
-// The choices for who sold a deal: no one, the sales team, then everyone else
+// The marketing team, named in brackets beside the Marketing choice
+let _dealMarketingTeam = null;
+function dealMarketingTeamLoad(fresh) {
+  if (_dealMarketingTeam && !fresh) return Promise.resolve(_dealMarketingTeam);
+  return fetch('/api/deals/marketing-team')
+    .then(r => (r.ok ? r.json() : null))
+    .catch(() => null)
+    .then(list => (Array.isArray(list) ? (_dealMarketingTeam = list) : []));
+}
+// A deal sold by the marketing team as a whole: no one person, marked MARKETING
+const DEAL_MKT = 'MARKETING';
+const dealIsMarketing = d => !!d && !d.sales_employee_id && String(d.initials || '').trim().toUpperCase() === DEAL_MKT;
+// "Marketing (A, B)": the first names of the marketing team on the staff list
+function dealMarketingLabel() {
+  const names = [...new Set((_dealMarketingTeam || []).map(e => String(e.name || '').trim().split(/\s+/)[0]).filter(Boolean))];
+  return names.length ? `Marketing (${names.join(', ')})` : 'Marketing';
+}
+// What a Sold by list shows as chosen for a deal: its person, Marketing, or no one
+const dealSoldByValue = d => (d && d.sales_employee_id ? String(d.sales_employee_id) : dealIsMarketing(d) ? 'marketing' : '');
+// Who sold a deal, in words: the person, Marketing, or the initials typed in
+const dealSellerName = d => d.sales_name || (dealIsMarketing(d) ? dealMarketingLabel() : String(d.initials || '').trim());
+// The choices for who sold a deal: no one, the sales team, the marketing team,
+// then everyone else
 function dealSoldByOptions(selectedId) {
   const sid = Number(selectedId) || null;
   const staff = (_dealStaffCache || []).filter(e => e.active || e.id === sid).sort((a, b) => a.name.localeCompare(b.name));
@@ -12449,6 +12477,7 @@ function dealSoldByOptions(selectedId) {
   const opt = e => `<option value="${e.id}">${esc(e.name)}</option>`;
   return '<option value="">Not set</option>'
     + (sales.length ? `<optgroup label="Sales">${sales.map(opt).join('')}</optgroup>` : '')
+    + `<optgroup label="Marketing"><option value="marketing" data-sub="The marketing team, not one person">${esc(dealMarketingLabel())}</option></optgroup>`
     + (rest.length ? `<optgroup label="${sales.length ? 'Everyone else' : 'Staff'}">${rest.map(opt).join('')}</optgroup>` : '');
 }
 async function dealFillSoldBy(selectedId) {
@@ -12468,10 +12497,12 @@ function dealRepKey(d) {
 }
 // What the Sold by cell shows, and says when you point at it
 function dealSoldByShort(d) {
+  if (dealIsMarketing(d)) return 'MKT';
   return String(d.initials || '').trim().toUpperCase() || (d.sales_name ? empInitials(d.sales_name) : '');
 }
 function dealSoldByTitle(d) {
   if (d.sales_employee_id) return `Sold by ${d.sales_name || 'someone on the staff list'} · click to change`;
+  if (dealIsMarketing(d)) return `Sold by ${dealMarketingLabel()} · click to change`;
   if (dealSoldByShort(d)) return `${dealSoldByShort(d)} is typed in but not linked to anyone on the staff list · click to choose who sold it`;
   return 'Click to choose who sold it';
 }
@@ -12492,7 +12523,7 @@ async function dealSoldByCellEdit(td) {
   td.innerHTML = '';
   td.appendChild(sel);
   cbxEnhance(sel);
-  sel.value = deal.sales_employee_id ? String(deal.sales_employee_id) : '';
+  sel.value = dealSoldByValue(deal);
   const st = _cbxOf.get(sel);
   let done = false;
   const finish = (save) => {
@@ -12501,7 +12532,7 @@ async function dealSoldByCellEdit(td) {
     const pick = sel.value;
     td.classList.remove('is-editing');
     td.innerHTML = originalHTML;
-    if (save && pick !== String(deal.sales_employee_id || '')) dealSetSoldBy(id, pick ? parseInt(pick, 10) : null);
+    if (save && pick !== dealSoldByValue(deal)) dealSetSoldBy(id, pick === 'marketing' ? pick : pick ? parseInt(pick, 10) : null);
   };
   sel.addEventListener('change', () => finish(true));
   // The box's own blur handling goes first (a full name typed counts as picking them)
@@ -12521,7 +12552,7 @@ async function dealSetSoldBy(id, empId) {
     const d = dealsData.find(x => x.id === id);
     if (d) Object.assign(d, { sales_employee_id: out.sales_employee_id, sales_name: out.sales_name, initials: out.initials });
     renderDealsTable();
-    showToast(out.sales_name ? `Sold by ${out.sales_name}` : 'Cleared who sold it', 'success');
+    showToast(out.sales_name ? `Sold by ${out.sales_name}` : out.initials === DEAL_MKT ? 'Sold by Marketing' : 'Cleared who sold it', 'success');
   } catch (e) { showToast(e.message, 'error'); }
 }
 // Picking someone sets the initials the table shows; "Not set" clears them
@@ -12529,7 +12560,7 @@ const dealNameInitials = name => String(name || '').split(/\s+/).filter(Boolean)
 function dealSoldByChanged() {
   const sel = document.getElementById('dealSoldBy');
   const e = (_dealStaffCache || []).find(x => String(x.id) === sel.value);
-  document.getElementById('dealInitials').value = e ? dealNameInitials(e.name) : '';
+  document.getElementById('dealInitials').value = sel.value === 'marketing' ? DEAL_MKT : e ? dealNameInitials(e.name) : '';
   dealSoldByHint();
 }
 // Who typed initials clearly point to: the one person on the staff list with
@@ -12560,7 +12591,7 @@ function dealSoldByHint() {
 // linked to the person they clearly belong to. Unclear ones are left alone.
 let _dealLinking = false;
 async function dealAutoLinkSellers() {
-  const loose = () => dealsData.filter(d => !d.sales_employee_id && String(d.initials || '').trim());
+  const loose = () => dealsData.filter(d => !d.sales_employee_id && String(d.initials || '').trim() && !dealIsMarketing(d));
   if (_dealLinking || !loose().length) return;
   await dealStaffLoad();
   if (!loose().some(d => dealSellerGuess(d.initials).guess)) return;
@@ -12677,7 +12708,7 @@ async function openDealModal(id, defaultStage) {
   if (brochureWrap) { brochureWrap.dataset.series = ''; brochureWrap.hidden = true; document.getElementById('dealBrochureNote').textContent = ''; }
   document.getElementById('dealAmount').dataset.auto = '';
 
-  dealFillSoldBy(id ? (dealsData.find(x => x.id === id)?.sales_employee_id || null) : null);
+  dealFillSoldBy(id ? dealSoldByValue(dealsData.find(x => x.id === id)) || null : null);
   if (id) {
     const d = dealsData.find(x => x.id === id);
     if (!d) return;
@@ -13990,6 +14021,7 @@ function dsItem(it) {
 // Who sold a deal to be added: the person on the staff list the sheet's name or
 // initials clearly are (the deal is linked to them), else what the sheet says
 function dsSoldBy(ini) {
+  if (String(ini || '').trim().toUpperCase() === DEAL_MKT) return 'sold by Marketing';
   const { guess } = dealSellerGuess(ini);
   return guess ? `sold by ${guess.name}` : `by ${ini}`;
 }
@@ -17480,7 +17512,7 @@ function acctBuild(deals, crm, links) {
       }
       if (m.out > 0.5) acctAdd(owed, cur, m.out);
       if (m.overdue) { overdue += 1; acctAdd(overdueBy, cur, m.out); }
-      const who = d.sales_name || String(d.initials || '').trim();
+      const who = dealSellerName(d);
       if (who) sellers.add(who);
     }
     for (const c of a.crm) for (const y of c.years || []) {
@@ -17538,7 +17570,7 @@ function acctBuild(deals, crm, links) {
       names: [...a.names].filter(Boolean), deals: sorted, cancelled: a.cancelled, crm: a.crm,
       years, dealYears, sheetYears, latest, total, owed, overdue, overdueBy, sheetOwed,
       sellers: [...sellers],
-      seller: latestDeal ? (latestDeal.sales_name || String(latestDeal.initials || '').trim()) : (c0 ? (c0.seller_name || c0.seller || '') : ''),
+      seller: latestDeal ? dealSellerName(latestDeal) : (c0 ? (c0.seller_name || c0.seller || '') : ''),
       contact, since: Number.isFinite(firstYear) ? firstYear : null, events,
       owner: a.crm.map(c => c.owner).find(Boolean) || '', tier: a.crm.map(c => c.tier).find(Boolean) || '',
       owedLead: owed.get(lead) || [...owed.values()][0] || 0,
@@ -17574,6 +17606,7 @@ async function acctLoad(fresh) {
     .then(async r => { const j = await r.json().catch(() => ({})); return r.ok ? { j } : { error: j.error || 'The CRM did not answer.' }; },
       () => ({ error: 'Could not reach the tracker to ask the CRM.' }));
   const linksCall = acctLinksLoad();
+  const mktCall = dealMarketingTeamLoad();   // who "Marketing" stands for, as the Deals page names it
   try {
     const r = await fetch('/api/deals');
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Could not load the deals');
@@ -17584,6 +17617,7 @@ async function acctLoad(fresh) {
     return;
   }
   _acct.links = await linksCall;
+  await mktCall;
   const got = await crmCall;
   if (got.j) {
     _acct.crm = Array.isArray(got.j.accounts) ? got.j.accounts : [];
@@ -17786,7 +17820,7 @@ function acctOpen(key) {
     const evs = (d.events || []).map(e => e.event_name).filter(Boolean);
     return `<li class="acct-deal">
       <span class="acct-deal-main"><b>${esc(evs.length ? evs.join(' · ') : (d.title && d.title !== d.company ? d.title : 'No events yet'))}</b>
-        <small>${[esc(acctMonth(d)), d.invoice_number ? 'Invoice ' + esc(d.invoice_number) : '', d.sales_name || d.initials ? 'Sold by ' + esc(d.sales_name || d.initials) : ''].filter(Boolean).join(' · ')}</small></span>
+        <small>${[esc(acctMonth(d)), d.invoice_number ? 'Invoice ' + esc(d.invoice_number) : '', dealSellerName(d) ? 'Sold by ' + esc(dealSellerName(d)) : ''].filter(Boolean).join(' · ')}</small></span>
       <span class="acct-deal-amt">${acctMoney2(m.amount, cur)}${m.vat > 0 ? `<small>+ ${acctMoney2(m.vat, cur)} VAT</small>` : ''}</span>
       <span class="acct-deal-state">${pill}</span>
       <button type="button" class="btn btn-ghost btn-sm" onclick="acctOpenDeal(${d.id})">Open</button>
