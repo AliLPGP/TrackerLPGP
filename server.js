@@ -3777,6 +3777,8 @@ app.post('/api/deals/link-sellers', requireAuth, requirePage('deals'), async (_r
 // back on the deal. Only what is sent changes.
 // What the invoice window saves on a deal: who it is for, the number, the
 // dates, the amount and VAT, the events and packages. The ops panel's own
+// The currencies an invoice can be made in, with the sign printed before each amount.
+const INVOICE_CURRENCIES = { GBP: '£', USD: '$', EUR: '€', CHF: 'CHF ' };
 // window and the sales CRM (through the bridge) both save through this.
 async function saveInvoiceDetails(id, b) {
     const { rows: [deal] } = await q('SELECT id, amount, company, title FROM deals WHERE id=?', [id]);
@@ -3805,6 +3807,12 @@ async function saveInvoiceDetails(id, b) {
       amount = parseFloat(b.amount);
       if (!(amount >= 0)) return { status: 400, json: { error: 'Enter the amount' } };
       sets.push('amount=?'); params.push(amount);
+    }
+    // The currency the deal is invoiced in: pounds unless the client is billed in another.
+    if ('currency' in b) {
+      const cur = String(b.currency || '').trim().toUpperCase();
+      if (!INVOICE_CURRENCIES[cur]) return { status: 400, json: { error: 'Choose GBP, USD, EUR or CHF' } };
+      sets.push('currency=?'); params.push(cur);
     }
     if ('tax_vat' in b) {
       const vat = b.tax_vat === null || b.tax_vat === '' ? null : parseFloat(b.tax_vat);
@@ -4695,7 +4703,9 @@ function renderInvoiceDoc(body = {}) {
       : due ? `Payment is due by ${due}` : 'Payment is due within 7 days from invoice date';
     const terms_extra = paid ? ['This invoice is your receipt.']
       : due ? [] : ['Immediate payment is due if booking has been made 30 days prior to the start of the conference date.'];
-    doc.render({ contact_name, company_name, address, email, invoice_number, date,
+    // The sign before every amount: pounds unless the deal is invoiced in another currency.
+    const currency_symbol = INVOICE_CURRENCIES[String(body.currency || '').trim().toUpperCase()] || '£';
+    doc.render({ currency_symbol, contact_name, company_name, address, email, invoice_number, date,
       events, show_invoice, show_agreement, items_note, boxes,
       package_heading: boxes.length > 1 ? 'Your packages' : boxes.length ? 'Your package' : '',
       page_count: (show_invoice ? 1 : 0) + (show_agreement ? 2 : 0),
