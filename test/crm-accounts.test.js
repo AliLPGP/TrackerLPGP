@@ -79,6 +79,25 @@ function fakeCrm({ accept = 'good-key', status = 200, body = SAMPLE, lineBody = 
     assert.match(r.error, /latest CRM update/);
   });
 
+  await test('a CRM that sends the tracker to its sign-in page: not updated yet, never "no sponsors"', async () => {
+    const calls = [];
+    const fetchImpl = async (url, opts) => { calls.push(opts.redirect); return { status: 307, ok: false, json: async () => { throw new Error('not json'); } }; };
+    const r = await createCrmAccounts({ env: { OPS_BRIDGE_KEY: 'good-key' }, fetchImpl }).accounts();
+    assert.strictEqual(r.ok, false);
+    assert.match(r.error, /latest CRM update/);
+    assert.deepStrictEqual(calls, ['manual'], 'redirects are not followed');
+  });
+
+  await test('a page instead of data: not updated yet', async () => {
+    const page = async () => ({ status: 200, ok: true, json: async () => { throw new Error('<html>'); } });
+    const r = await createCrmAccounts({ env: { OPS_BRIDGE_KEY: 'good-key' }, fetchImpl: page }).accounts();
+    assert.strictEqual(r.ok, false);
+    assert.match(r.error, /latest CRM update/);
+    const other = async () => ({ status: 200, ok: true, json: async () => ({ hello: 'there' }) });
+    const r2 = await createCrmAccounts({ env: { OPS_BRIDGE_KEY: 'good-key' }, fetchImpl: other }).accounts();
+    assert.strictEqual(r2.ok, false);
+  });
+
   await test('unreachable CRM: 502, and the failure is not kept', async () => {
     const down = fakeCrm({ throws: true });
     const reader = createCrmAccounts({ env: { OPS_BRIDGE_KEY: 'good-key' }, fetchImpl: down.fetchImpl });

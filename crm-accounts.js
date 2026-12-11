@@ -49,19 +49,22 @@ function createCrmAccounts({ env = process.env, fetchImpl = globalThis.fetch, no
         const ctl = new AbortController();
         const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
         try {
-          res = await fetchImpl(`${base()}${path}`, { headers: { 'x-ops-key': key, accept: 'application/json' }, signal: ctl.signal });
+          res = await fetchImpl(`${base()}${path}`, { headers: { 'x-ops-key': key, accept: 'application/json' }, signal: ctl.signal, redirect: 'manual' });
         } finally {
           clearTimeout(timer);
         }
       } catch (e) {
         return { ok: false, status: 502, error: `Could not reach the CRM (${e && e.name === 'AbortError' ? 'it took too long' : 'no answer'}).` };
       }
+      // A CRM without the feed sends the tracker to its sign-in page (a redirect)
+      // or answers with a page, not data: that is "not updated yet", never "no sponsors"
+      const NO_FEED = { ok: false, status: 502, error: 'The CRM has no accounts feed yet: it needs the latest CRM update.' };
+      if (res.status >= 300 && res.status < 400 || res.type === 'opaqueredirect') return NO_FEED;
       let body = null;
       try { body = await res.json(); } catch { body = null; }
       if (res.status === 401 || res.status === 403) { last = { ok: false, status: 401, error: "The CRM did not accept the tracker's key: OPS_BRIDGE_KEY must be the same on both." }; continue; }
-      if (res.status === 404 && /^\/api\/ops\/accounts\/?$/.test(path)) {
-        return { ok: false, status: 502, error: 'The CRM has no accounts feed yet: it needs the latest CRM update.' };
-      }
+      if (res.status === 404 && /^\/api\/ops\/accounts\/?$/.test(path)) return NO_FEED;
+      if (res.ok && (!body || typeof body !== 'object')) return NO_FEED;
       if (!res.ok) return { ok: false, status: res.status === 404 ? 404 : 502, error: (body && body.error) || `The CRM answered ${res.status}.` };
       return { ok: true, status: 200, body };
     }
@@ -71,8 +74,9 @@ function createCrmAccounts({ env = process.env, fetchImpl = globalThis.fetch, no
   async function accounts({ fresh = false } = {}) {
     if (!fresh && kept && now() - kept.at < KEEP_MS) return { ok: true, status: 200, body: kept.body };
     const r = await call('/api/ops/accounts');
+    if (r.ok && !Array.isArray(r.body.accounts)) return { ok: false, status: 502, error: 'The CRM has no accounts feed yet: it needs the latest CRM update.' };
     if (r.ok) {
-      const list = Array.isArray(r.body && r.body.accounts) ? r.body.accounts : [];
+      const list = r.body.accounts;
       const body = { accounts: list, at: (r.body && r.body.at) || new Date(now()).toISOString(), url: base() };
       kept = { at: now(), body };
       return { ok: true, status: 200, body };
