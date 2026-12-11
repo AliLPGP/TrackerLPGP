@@ -98,6 +98,14 @@ function timingSafeCompare(a, b) {
   return crypto.timingSafeEqual(ah, bh);
 }
 
+// A date column as YYYY-MM-DD, whether the driver hands back a Date or a string; null when empty.
+function dateOnly(v) {
+  if (!v) return null;
+  if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v.toISOString().slice(0, 10);
+  const m = String(v).match(/^(\d{4}-\d{2}-\d{2})/);
+  return m ? m[1] : null;
+}
+
 function toNum(v) {
   if (v == null || v === '') return null;
   const n = typeof v === 'number' ? v : parseFloat(v);
@@ -144,6 +152,9 @@ function shapeDeal(row) {
     paid_date: row.paid_date || null,
     bank: row.bank || '',
     initials: row.initials || '',
+    // Who sold it, by name: the person on the staff list the deal is linked to.
+    sales_name: row.sales_name || '',
+    sales_employee_id: row.sales_employee_id ?? null,
     fiscal_year: row.fiscal_year ?? null,
     deal_month: row.deal_month || '',
     invoice_agreement_sent: Boolean(row.invoice_agreement_sent),
@@ -235,6 +246,7 @@ const DEAL_SELECT = `
          d.invoice_number, d.invoice_agreement_sent, d.signature_received,
          d.initials, d.deal_month, d.fiscal_year, d.stage_cancelled, d.is_flagged,
          d.created_at, d.invoice1_name, d.invoice2_name, d.from_portal,
+         d.sales_employee_id, (SELECT e.name FROM employees e WHERE e.id = d.sales_employee_id) AS sales_name,
          COALESCE(json_agg(
            json_build_object(
              'event_id', pe.id,
@@ -277,8 +289,13 @@ function parseDate(v) {
  * @param {(dealId: number, amount: any, eventIds: any, packages: any, previous?: Record<number, string>) => Promise<void>} [deps.insertDealEvents]
  *   The tracker's own allocation writer, passed in so there is exactly one
  *   implementation of "how a deal's money is split across events".
+ * @param {(id: any, body: object) => Promise<{status: number, json: object}>} [deps.saveInvoiceDetails]
+ * @param {(body: object) => {buf: Buffer, filename: string}} [deps.renderInvoiceDoc]
+ * @param {() => Promise<{next_number: number|null, invoice_number: string|null}>} [deps.lastInvoice]
+ *   The invoice window's own save, generator and numbering (server.js), so a
+ *   document made from the sales CRM is the one the panel makes.
  */
-function createBridgeRouter({ q, ensureDb, insertDealEvents }) {
+function createBridgeRouter({ q, ensureDb, insertDealEvents, saveInvoiceDetails, renderInvoiceDoc, lastInvoice }) {
   const router = express.Router();
 
   // What the deals-only key may open: reading deals, and the handshake.
@@ -431,6 +448,7 @@ function createBridgeRouter({ q, ensureDb, insertDealEvents }) {
         `SELECT d.id AS deal_id,
                 COALESCE(NULLIF(d.company, ''), d.title) AS company,
                 d.currency, d.stage, d.paid_inc_vat, d.contact_name, d.initials,
+                (SELECT e.name FROM employees e WHERE e.id = d.sales_employee_id) AS sales_name,
                 de.allocated_amount, de.package_label
          FROM deal_events de
          JOIN deals d ON d.id = de.deal_id
@@ -451,6 +469,7 @@ function createBridgeRouter({ q, ensureDb, insertDealEvents }) {
           paid_inc_vat: toNum(r.paid_inc_vat),
           // Who signed it — the CRM resolves these to a person.
           initials: r.initials || '',
+          sales_name: r.sales_name || '',
         }))
       );
     })
@@ -544,6 +563,10 @@ function createBridgeRouter({ q, ensureDb, insertDealEvents }) {
         deals = deals.filter((d) => d.initials.toUpperCase().replace(/[^A-Z]/g, '') === want);
       }
 
+      // Or by the seller's name, as the staff list spells it.
+      const seller = cleanText(req.query.seller).toLowerCase();
+      if (seller) deals = deals.filter((d) => d.sales_name.trim().toLowerCase() === seller);
+
       const company = cleanText(req.query.company);
       if (company) {
         const key = matchKey(company);
@@ -633,6 +656,9 @@ function createBridgeRouter({ q, ensureDb, insertDealEvents }) {
         invoice_agreement_sent: Boolean(body.invoice_agreement_sent),
         signature_received: Boolean(body.signature_received),
         initials: cleanText(body.initials),
+        // Who sold it, by name: matched to the staff list (resolveSeller). Absent
+        // leaves the seller as it is; '' clears it.
+        sales_name: 'sales_name' in body ? cleanText(body.sales_name) : undefined,
         deal_month: cleanText(body.deal_month),
         fiscal_year: Number.isInteger(Number(body.fiscal_year)) ? Number(body.fiscal_year) : null,
         event_ids: Array.isArray(body.event_ids) ? body.event_ids : null,
@@ -659,6 +685,35 @@ function createBridgeRouter({ q, ensureDb, insertDealEvents }) {
     );
     const years = [...new Set(rows.map((r) => (r.y == null ? null : Number(r.y))).filter((y) => y != null))];
     return years.length === 1 ? years[0] : null;
+  }
+
+  /**
+   * The person on the staff list a seller's name means: the exact name, else
+   * the one person whose first name it is. Their initials go with them, as the
+   * Deals table's own "Sold by" picker sets them.
+   */
+  async function resolveSeller(name) {
+    const norm = (n) => String(n || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const first = (n) => norm(n).split(' ')[0];
+    const want = norm(name);
+    const { rows } = await q('SELECT id, name, active FROM employees');
+    const live = rows.filter((r) => Number(r.active) !== 0);
+    const one = (list) => (list.length === 1 ? list[0] : null);
+    // The full name; else the one current person with that first name.
+    const emp =
+      one(live.filter((r) => norm(r.name) === want)) ||
+      one(rows.filter((r) => norm(r.name) === want)) ||
+      one(live.filter((r) => first(r.name) === first(want)));
+    if (!emp) {
+      const many = live.filter((r) => first(r.name) === first(want)).length > 1;
+      return {
+        error: many
+          ? `More than one person on the ops tracker's staff list is called ${name}: use the full name they have there.`
+          : `${name} is not on the ops tracker's staff list. Add them there first.`,
+      };
+    }
+    const initials = String(emp.name).split(/\s+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 3).toUpperCase();
+    return { emp: { id: emp.id, name: emp.name, initials } };
   }
 
   /** Every referenced event must exist, or the allocation would dangle. */
@@ -721,18 +776,27 @@ function createBridgeRouter({ q, ensureDb, insertDealEvents }) {
 
       if (f.fiscal_year == null) f.fiscal_year = await programmeYearForEvents(f);
 
+      let sellerId = null;
+      if (f.sales_name) {
+        const who = await resolveSeller(f.sales_name);
+        if (who.error) return res.status(400).json({ error: who.error });
+        sellerId = who.emp.id;
+        f.initials = who.emp.initials;
+      }
+
       const { rows } = await q(
         `INSERT INTO deals (title, company, contact_name, amount, currency, stage, notes,
            paid_inc_vat, tax_vat, invoice_date, paid_date, bank, invoice_number,
            invoice_agreement_sent, signature_received, initials, deal_month, fiscal_year,
-           invoice1_name, invoice1_data)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
+           invoice1_name, invoice1_data, sales_employee_id)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
         [
           f.title, f.company, f.contact_name, f.amount, f.currency, f.stage, f.notes,
           f.paid_inc_vat, f.tax_vat, f.invoice_date, f.paid_date, f.bank, f.invoice_number,
           f.invoice_agreement_sent, f.signature_received, f.initials, f.deal_month, f.fiscal_year,
           cleanText(req.body.invoice1_name) || null,
           typeof req.body.invoice1_data === 'string' ? req.body.invoice1_data : null,
+          sellerId,
         ]
       );
       const dealId = rows[0].id;
@@ -775,6 +839,19 @@ function createBridgeRouter({ q, ensureDb, insertDealEvents }) {
 
       if (f.fiscal_year == null && (f.event_packages || f.event_ids)) {
         f.fiscal_year = await programmeYearForEvents(f);
+      }
+
+      // A seller named: the person and their initials change together.
+      if (f.sales_name !== undefined) {
+        if (!f.sales_name) {
+          await q('UPDATE deals SET sales_employee_id = NULL WHERE id = ?', [id]);
+          f.initials = '';
+        } else {
+          const who = await resolveSeller(f.sales_name);
+          if (who.error) return res.status(400).json({ error: who.error });
+          await q('UPDATE deals SET sales_employee_id = ? WHERE id = ?', [who.emp.id, id]);
+          f.initials = who.emp.initials;
+        }
       }
 
       await q(
@@ -829,6 +906,91 @@ function createBridgeRouter({ q, ensureDb, insertDealEvents }) {
       );
       if (!rows.length) return res.status(404).json({ error: 'Deal not found' });
       res.json({ ok: true, deal_id: id, slot: n, name });
+    })
+  );
+
+  // --- The invoice window, from the sales CRM -------------------------------
+  // The same three steps as the panel's own window: read what the deal holds
+  // for its invoice, save what the window says back on the deal, make the
+  // Word file. Each goes through the panel's own code (server.js).
+
+  // GET /api/bridge/deals/:id/invoice-form — what the window opens with.
+  router.get(
+    '/deals/:id/invoice-form',
+    handle(async (req, res) => {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid deal id' });
+      const { rows } = await q(
+        `SELECT d.id, d.company, d.title, d.contact_name, d.contact_email, d.contact_address, d.invoice_company,
+                d.invoice_notes, d.invoice_number, d.invoice_date, d.payment_due, d.amount, d.tax_vat, d.currency,
+                d.paid_inc_vat, d.paid_date, d.bank
+           FROM deals d WHERE d.id = ?`,
+        [id]
+      );
+      if (!rows.length) return res.status(404).json({ error: 'Deal not found' });
+      const d = rows[0];
+      const { rows: events } = await q(
+        `SELECT pe.id AS event_id, pe.name AS event_name, de.allocated_amount, de.package_label, de.package_details
+           FROM deal_events de JOIN portfolio_events pe ON pe.id = de.event_id
+          WHERE de.deal_id = ? ORDER BY pe.event_date NULLS LAST, pe.name`,
+        [id]
+      );
+      const last = typeof lastInvoice === 'function' ? await lastInvoice() : { next_number: null, invoice_number: null };
+      res.json({
+        id: d.id,
+        company: d.company || d.title || '',
+        invoice_company: d.invoice_company || '',
+        contact_name: d.contact_name || '',
+        contact_email: d.contact_email || '',
+        contact_address: d.contact_address || '',
+        invoice_notes: d.invoice_notes || '',
+        invoice_number: d.invoice_number || '',
+        invoice_date: dateOnly(d.invoice_date),
+        payment_due: dateOnly(d.payment_due),
+        amount: toNum(d.amount) ?? 0,
+        tax_vat: toNum(d.tax_vat),
+        currency: d.currency || 'GBP',
+        paid_inc_vat: toNum(d.paid_inc_vat),
+        paid_date: dateOnly(d.paid_date),
+        bank: d.bank || '',
+        events: events.map((e) => ({
+          event_id: e.event_id,
+          event_name: e.event_name || '',
+          allocated_amount: toNum(e.allocated_amount) ?? 0,
+          package_label: e.package_label || '',
+          package_details: e.package_details || '',
+        })),
+        last_invoice_number: last.invoice_number || null,
+        next_invoice_number: last.next_number ?? null,
+      });
+    })
+  );
+
+  // POST /api/bridge/deals/:id/invoice-details — save the window on the deal.
+  router.post(
+    '/deals/:id/invoice-details',
+    requireWriteKey,
+    handle(async (req, res) => {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid deal id' });
+      if (typeof saveInvoiceDetails !== 'function') return res.status(501).json({ error: 'This tracker cannot save invoice details over the bridge.' });
+      const out = await saveInvoiceDetails(id, req.body || {});
+      res.status(out.status).json(out.json);
+    })
+  );
+
+  // POST /api/bridge/invoice-doc — the Word file, as base64 JSON (the bridge speaks JSON).
+  router.post(
+    '/invoice-doc',
+    requireWriteKey,
+    handle(async (req, res) => {
+      if (typeof renderInvoiceDoc !== 'function') return res.status(501).json({ error: 'This tracker cannot make invoices over the bridge.' });
+      try {
+        const { buf, filename } = renderInvoiceDoc(req.body || {});
+        res.json({ name: filename, type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', data: buf.toString('base64') });
+      } catch (e) {
+        res.status(e.status || 500).json({ error: e.message });
+      }
     })
   );
 

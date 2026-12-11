@@ -49,7 +49,16 @@ const DB = { deals: [...DEAL_ROWS], allocations: [], nextId: 5, events: [
   { id: 11, name: 'CFO Miami',     event_date: '2026-09-02', location: 'Four Seasons', notes: '', producer: '', date_tbc: '', programme_year: null, programme_key: null, deal_count: 1 },
   { id: 12, name: 'Ops NYC',       event_date: '2027-01-20', location: '', notes: '', producer: '', date_tbc: '', programme_year: null, programme_key: null, deal_count: 1 },
   { id: 13, name: 'PD NYC (Womens)', event_date: '2027-04-15', location: '', notes: 'womens', producer: '', date_tbc: '', programme_year: null, programme_key: null, deal_count: 0 },
-], nextEventId: 14, settings: {} };
+], nextEventId: 14, settings: {},
+  employees: [
+    { id: 1, name: 'Chet Sharma', active: 1 },
+    { id: 2, name: 'Nawel Corda', active: 1 },
+    { id: 3, name: 'Reece Tan', active: 1 },
+    { id: 4, name: 'Reece Old', active: 0 },
+    { id: 5, name: 'Sam Lee', active: 1 },
+    { id: 6, name: 'Sam Park', active: 1 },
+  ] };
+const sellerName = (d) => (DB.employees.find((e) => e.id === d.sales_employee_id) || {}).name || null;
 const EVENT_IDS = [10, 11, 12];
 
 async function q(sql, params = []) {
@@ -83,6 +92,12 @@ async function q(sql, params = []) {
     return { rows: [{ id: row.id }] };
   }
   // --- writes ---
+  if (/^\s*SELECT id, name, active FROM employees/i.test(sql)) return { rows: DB.employees };
+  if (/^\s*UPDATE deals SET sales_employee_id = /i.test(sql)) {
+    const deal = DB.deals.find((d) => d.id === Number(params[params.length - 1]));
+    if (deal) deal.sales_employee_id = params.length > 1 ? params[0] : null;
+    return { rows: [] };
+  }
   if (/^\s*INSERT INTO deals/i.test(sql)) {
     const [title, company, contact_name, amount, currency, stage, notes,
            paid_inc_vat, tax_vat, invoice_date, paid_date, bank, invoice_number,
@@ -91,7 +106,7 @@ async function q(sql, params = []) {
       ...DEAL_ROWS[0], id: DB.nextId++, title, company, contact_name,
       amount: String(amount), currency, stage, notes, paid_inc_vat, tax_vat,
       invoice_date, paid_date, bank, invoice_number, deal_month: deal_month || '', fiscal_year: fiscal_year ?? null,
-      stage_cancelled: false, events: [],
+      stage_cancelled: false, events: [], initials: params[15] || '', sales_employee_id: params[20] ?? null,
     };
     DB.deals.push(row);
     return { rows: [{ id: row.id }] };
@@ -122,7 +137,7 @@ async function q(sql, params = []) {
     if (deal) {
       deal.contact_name = params[2]; deal.amount = String(params[3]);
       deal.currency = params[4]; deal.stage = params[5];
-      deal.paid_inc_vat = params[7]; deal.invoice_number = params[12];
+      deal.paid_inc_vat = params[7]; deal.invoice_number = params[12]; deal.initials = params[15];
       if (params[0]) deal.title = params[0];
     }
     return { rows: deal ? [{ id: deal.id }] : [] };
@@ -222,9 +237,9 @@ async function readQuery(sql, params = []) {
   if (/FROM deals d/i.test(sql) && /WHERE d\.id/i.test(sql)) {
     const id = Number(params[0] ?? 0);
     const hit = DB.deals.find((d) => d.id === id) || DEAL_ROWS[0];
-    return { rows: [hit] };
+    return { rows: [{ ...hit, sales_name: sellerName(hit) }] };
   }
-  if (/FROM deals d/i.test(sql)) return { rows: DB.deals };
+  if (/FROM deals d/i.test(sql)) return { rows: DB.deals.map((d) => ({ ...d, sales_name: sellerName(d) })) };
   if (/SELECT\s+\(SELECT COUNT/i.test(sql)) return { rows: [{ deals: 4, events: 3, allocations: 4 }] };
   if (/FROM portfolio_events pe/i.test(sql)) {
     return { rows: [{ id: 10, name: 'Berlin', event_date: '2026-05-12', location: 'Waldorf', notes: '', producer: 'Arj & Leena', date_tbc: 'day', programme_year: 2026, programme_key: null, deal_count: 2, allocated_total: '11000.00', allocated_paid: '11000.00' }] };
@@ -443,6 +458,23 @@ const server = app.listen(0, async () => {
   check('allocations replaced wholesale', after.events?.length === 1, JSON.stringify(after.events));
   check('new allocation is the one sent', after.events?.[0]?.event_id === 12);
   check('missing deal → 404', (await patch('/deals/99999', { amount: 1 })).status === 404);
+
+  console.log('\nWho sold it, by name');
+  const named = await (await post('/deals', { company: 'Named Co', sales_name: 'Nawel Corda' })).json();
+  check('a deal recorded with a name links the person on the staff list', named.sales_name === 'Nawel Corda' && named.sales_employee_id === 2, JSON.stringify(named));
+  check('...and their initials follow', named.initials === 'NC', named.initials);
+  const byFirst = await (await patch(`/deals/${named.id}`, { company: 'Named Co', sales_name: 'Reece' })).json();
+  check('a first name finds the one current person called it', byFirst.sales_name === 'Reece Tan' && byFirst.initials === 'RT', JSON.stringify(byFirst));
+  const twoSams = await patch(`/deals/${named.id}`, { company: 'Named Co', sales_name: 'Sam' });
+  check('two people with that first name → 400, asks for the full name', twoSams.status === 400 && /full name/.test((await twoSams.json()).error));
+  const nobody = await patch(`/deals/${named.id}`, { company: 'Named Co', sales_name: 'Zed' });
+  check('a name not on the staff list → 400', nobody.status === 400 && /staff list/.test((await nobody.json()).error));
+  const kept = await (await patch(`/deals/${named.id}`, { company: 'Named Co', amount: 10, initials: 'RT' })).json();
+  check('a patch without a name leaves the seller as it is', kept.sales_name === 'Reece Tan', JSON.stringify(kept));
+  const listed = await (await fetch(`${base}/deals?seller=${encodeURIComponent('reece tan')}&limit=500`, { headers: KEY })).json();
+  check('?seller= filters by name', Array.isArray(listed) && listed.every((d) => d.sales_name === 'Reece Tan') && listed.some((d) => d.id === named.id), JSON.stringify(listed).slice(0, 200));
+  const cleared = await (await patch(`/deals/${named.id}`, { company: 'Named Co', sales_name: '' })).json();
+  check('an empty name clears the seller and the initials', cleared.sales_name === '' && cleared.initials === '', JSON.stringify(cleared));
 
   console.log('\nAttaching an invoice');
   const inv = await post(`/deals/${created.id}/invoice/1`, { name: 'INV-2001.pdf', data: 'JVBERi0x' });
