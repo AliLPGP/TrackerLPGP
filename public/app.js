@@ -13667,7 +13667,8 @@ function dsField(head) {
   if (h.startsWith('deal') || h.includes('amount') || h === 'net' || h === 'value') return 'amount';
   if (h.includes('bank') || h === 'paymentvia' || h === 'bari' || h === 'method') return 'bank';
   if (h.startsWith('note') || h.startsWith('comment')) return 'notes';
-  if (h.startsWith('initial') || ['by', 'rep', 'reps', 'salesperson', 'salesrep', 'seller', 'soldby'].includes(h)) return 'initials';
+  if (h.startsWith('initial') || ['by', 'rep', 'reps', 'salesperson', 'salesrep', 'seller', 'soldby', 'bookedby', 'closedby', 'owner'].includes(h)
+    || /^who(booked|sold|closed)/.test(h)) return 'initials';
   if (/^events?(names?|booked|sold)?$/.test(h) || /^conferences?$/.test(h)) return 'events_text';
   if (h === 'currency' || h === 'ccy') return 'currency';
   return null;

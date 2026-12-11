@@ -277,6 +277,15 @@ const shortName = planSheet([{ line: 2, company: 'Acne', amount: 10000 }],
   [{ ...DEALS[0], id: 9, company: 'Acme', title: 'Acme', invoice_number: '' }], 2027);
 assert.strictEqual(shortName[0].status, 'new', 'a short name a letter apart is another word');
 assert.strictEqual(shortName[0].related, undefined);
+// Each word a letter apart, and a word more on the deal here: the same amount
+// and month make it one to ask about
+const words = planSheet([{ line: 2, company: 'Dane Dema', amount: 5000, deal_month: '26 - Oct' }],
+  [{ ...DEALS[0], id: 9, company: 'Dana Demo Consulting', title: 'Dana Demo Consulting', invoice_number: '', amount: '5000', deal_month: '26 - Oct' }], 2027);
+assert.strictEqual(words[0].status, 'check');
+assert.deepStrictEqual(words[0].candidates.map((c) => [c.id, c.same_amount, c.same_month]), [[9, true, true]]);
+const otherAmount = planSheet([{ line: 2, company: 'Dane Dema', amount: 777 }],
+  [{ ...DEALS[0], id: 9, company: 'Dana Demo Consulting', title: 'Dana Demo Consulting', invoice_number: '' }], 2027);
+assert.strictEqual(otherAmount[0].status, 'new', 'a near name alone is not enough');
 // The same name with other spaces and stops is the same name
 const spaced = planSheet([{ line: 2, company: 'Example-Partners.', amount: 10000, deal_month: '26 - Sep' }], DEALS, 2027);
 assert.strictEqual(spaced[0].status, 'same');

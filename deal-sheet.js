@@ -59,6 +59,7 @@ function editsApart(a, b, max) {
 }
 // One name spelt two ways ("Samplecorp", "Sampel Corp"): a letter apart, or two
 // in a long name. Short names are left out, where a letter makes another word.
+const nearWord = (a, b) => a.length >= 4 && b.length >= 4 && editsApart(a, b, 1);
 const typo = (a, b) => {
   const n = Math.min(a.length, b.length);
   return a !== b && n >= 6 && editsApart(a, b, n >= 10 ? 2 : 1);
@@ -248,7 +249,10 @@ function planSheet(rawRows, deals, year, events) {
         if (f.length >= 4 && flat.length >= 4 && (f.startsWith(flat) || flat.startsWith(f))) return true;
         if (typo(f, flat)) return true;
         const theirs = keyWords(n);
-        return words.some((w) => theirs.includes(w));
+        if (words.some((w) => theirs.includes(w))) return true;
+        // Every word a letter apart from one of theirs ("Dane Dema", "Dana Demo
+        // Consulting"): with the same amount, enough to ask
+        return words.length >= 2 && words.every((w) => theirs.some((t) => t === w || nearWord(w, t)));
       });
       if (!alike) continue;
       const sameAmount = row.amount != null && same(row.amount, num(d.amount));
