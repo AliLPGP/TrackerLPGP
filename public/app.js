@@ -15295,6 +15295,8 @@ function igCollectPayload() {
     paid_date:      igUkDate(document.getElementById('igPaidDate').value),
     paid_method:    document.getElementById('igPaidMethod').value,
     payment_due:    document.getElementById('igPaymentDue').value,
+    // The deal's own currency, so the document prints its sign (pounds when none is set).
+    currency:       (dealsData.find(d => d.id === parseInt(document.getElementById('igDealId').value, 10)) || {}).currency || 'GBP',
   };
 }
 
@@ -15381,11 +15383,11 @@ function previewInvoice() {
         <tbody>
           <tr class="ig-line">
             <td><b>Sponsorship &amp; benefits</b>${itemsNote.length ? `<small>${itemsNote.map(esc).join('<br>')}</small>` : ''}</td>
-            <td>£${amt}</td><td>£${amt}</td>
+            <td>${igSign(p.currency)}${amt}</td><td>${igSign(p.currency)}${amt}</td>
           </tr>
-          <tr class="ig-sum"><td class="ig-gap"></td><td class="ig-sum-lbl">SUBTOTAL</td><td>£${amt}</td></tr>
-          ${hasVat ? `<tr class="ig-sum"><td class="ig-gap"></td><td class="ig-sum-lbl">VAT 20%</td><td>£${esc(p.vat_amount)}</td></tr>` : ''}
-          <tr class="ig-sum ig-sum--total"><td class="ig-gap"></td><td class="ig-sum-lbl">${p.paid ? 'TOTAL PAID' : 'TOTAL DUE'}</td><td>£${esc(p.total_due || '—')}</td></tr>
+          <tr class="ig-sum"><td class="ig-gap"></td><td class="ig-sum-lbl">SUBTOTAL</td><td>${igSign(p.currency)}${amt}</td></tr>
+          ${hasVat ? `<tr class="ig-sum"><td class="ig-gap"></td><td class="ig-sum-lbl">VAT 20%</td><td>${igSign(p.currency)}${esc(p.vat_amount)}</td></tr>` : ''}
+          <tr class="ig-sum ig-sum--total"><td class="ig-gap"></td><td class="ig-sum-lbl">${p.paid ? 'TOTAL PAID' : 'TOTAL DUE'}</td><td>${igSign(p.currency)}${esc(p.total_due || '—')}</td></tr>
         </tbody>
       </table>
       <div class="ig-pay">
@@ -15473,6 +15475,10 @@ function igPaidChanged() {
 }
 
 // What to make: 'both' (invoice and agreement), 'invoice' or 'agreement'
+// The sign printed before an amount, as the generator prints it.
+function igSign(cur) {
+  return ({ GBP: '£', USD: '$', EUR: '€', CHF: 'CHF ' })[String(cur || 'GBP').toUpperCase()] || '£';
+}
 function igKind() {
   return document.querySelector('input[name="igKind"]:checked')?.value || 'both';
 }
