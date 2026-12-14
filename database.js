@@ -692,6 +692,27 @@ async function runMigrations() {
   created_by TEXT NOT NULL DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 )`);
+
+  // Deals a seller withdrew from the staff portal, with their reason. The
+  // deal itself leaves the Deal Tracker; this copy lets the office see what
+  // went and why, and put it back. `deal` is the whole deals row as it was.
+  await sql(`CREATE TABLE IF NOT EXISTS withdrawn_deals (
+  id SERIAL PRIMARY KEY,
+  deal_id INT,
+  company TEXT NOT NULL DEFAULT '',
+  amount NUMERIC(14,2),
+  currency TEXT NOT NULL DEFAULT 'GBP',
+  tax_vat NUMERIC(14,2),
+  deal_month TEXT NOT NULL DEFAULT '',
+  fiscal_year INT,
+  sales_employee_id INT,
+  sales_name TEXT NOT NULL DEFAULT '',
+  events JSONB NOT NULL DEFAULT '[]',
+  deal JSONB NOT NULL DEFAULT '{}',
+  reason TEXT NOT NULL DEFAULT '',
+  withdrawn_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  office_seen BOOLEAN NOT NULL DEFAULT FALSE
+)`);
 }
 
 module.exports = { sql, initDb };
