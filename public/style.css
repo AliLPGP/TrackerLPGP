@@ -6679,17 +6679,55 @@ body { font-variant-numeric: tabular-nums; }
 }
 :root .dm .deal-package-row input { min-height: 36px; }
 
-/* Documents: two quiet drop slots. */
+/* Documents: an empty slot is a quiet dashed drop target; a slot holding a
+   file is solid and tinted, with the file's type, its name and what to do */
 .dm-file {
-  display: flex; flex-direction: column; gap: 3px; padding: 12px 14px; cursor: pointer;
-  border: 1px dashed var(--border-bright); border-radius: 4px; background: var(--surface);
+  min-width: 0; border: 1px dashed var(--border-bright); border-radius: 4px; background: var(--surface);
   transition: border-color .15s, background .15s;
 }
-.dm-file:hover { border-color: var(--accent); background: var(--accent-soft); }
-.dm-file input { display: none; }
+.dm-file:not(.is-filled):hover { border-color: var(--accent); background: var(--accent-soft); }
+.dm-file-body { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; min-width: 0; }
+.dm-file:not(.is-filled) .dm-file-body { padding: 0; }
+.dm-file-add {
+  all: unset; box-sizing: border-box; width: 100%; display: flex; flex-direction: column; gap: 3px;
+  padding: 12px 14px; cursor: pointer;
+}
+.dm-file-add:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .dm-file-name { font: 500 13px/1.3 var(--font-sans); color: var(--text); }
-.dm-file-state { font: 400 12px/1.3 var(--font-sans); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dm-file-state:empty::before { content: 'Click to attach a PDF or Word file'; color: var(--dim); }
+.dm-file-hint { font: 400 12px/1.3 var(--font-sans); color: var(--dim); }
+.dm-file.is-filled {
+  border-style: solid; border-color: color-mix(in srgb, var(--positive) 45%, transparent);
+  background: var(--positive-soft);
+}
+.dm-file.is-pending { border-color: var(--accent); background: var(--accent-soft); }
+.dm-file-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dm-file-chip {
+  font: 700 10px/1.6 var(--font-mono); letter-spacing: .04em; text-transform: uppercase; white-space: nowrap;
+  padding: 1px 7px; border-radius: 3px;
+  color: var(--positive); background: color-mix(in srgb, var(--positive) 16%, transparent);
+}
+.is-pending .dm-file-chip { color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.dm-file-doc { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.dm-file-kind {
+  flex-shrink: 0; width: 32px; height: 38px; display: grid; place-items: center; border-radius: 3px;
+  font: 700 9px/1 var(--font-mono); letter-spacing: .04em; color: #fff; background: var(--muted);
+}
+.dm-file-kind[data-kind="PDF"] { background: #c8312b; }
+.dm-file-kind[data-kind="DOC"] { background: #2b5797; }
+/* The whole name, over two lines at most: invoice numbers run long */
+.dm-file-title, button.dm-file-open {
+  flex: 1; min-width: 0; overflow: hidden; text-align: left; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  font: 600 13px/1.3 var(--font-sans); color: var(--text);
+}
+button.dm-file-open { all: unset; box-sizing: border-box; flex: 1; min-width: 0; overflow: hidden; text-align: left; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  font: 600 13px/1.3 var(--font-sans); color: var(--text); cursor: pointer; }
+button.dm-file-open:hover { color: var(--accent); text-decoration: underline; }
+button.dm-file-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.dm-file-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.dm-file-acts .btn { background: var(--surface); }
+.dm-file-acts .dm-file-remove { color: var(--negative); }
 
 :root .dm .dm-foot {
   flex-shrink: 0; display: flex; justify-content: flex-end; gap: 10px;

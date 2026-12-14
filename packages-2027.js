@@ -3,11 +3,11 @@
 /**
  * The sponsorship packages in the 2027 brochures, by series.
  *
- * Source: the four 2027 sponsorship brochures (CFO/COO, Fundraising for the
- * Private Debt series, Operating Partners, Operational Luxembourg for the
- * Operational Fund Summit). The Company Overview lists events, not packages,
- * and the Data & Technology and Sports Investing series have no brochure yet,
- * so they have no packages here.
+ * Source: the five 2027 sponsorship brochures as updated in December 2026
+ * (CFO/COO, AI Data & Tech, Fundraising for the Private Debt series,
+ * Operating Partners, Operational Luxembourg for the Operational Fund
+ * Summit). The Company Overview lists events, not packages, and the Sports
+ * Investing series has no brochure yet, so it has no packages here.
  *
  * When an event is picked for a deal or an invoice, its series' packages are
  * offered; choosing one fills the package name, its bullet points (one per
@@ -22,6 +22,10 @@
  * branding, email campaigns, room access, media partners) when its own list
  * leaves them out. Where a brochure's at-a-glance table and a package's own
  * list disagree, the package's own list is followed.
+ *
+ * Every brochure offers the same three further packages (meetings, keynote,
+ * round table) at the same prices; they are listed under "Additional
+ * packages", between the event packages and the branding options.
  */
 
 const CATALOG_YEAR = 2027;
@@ -35,6 +39,7 @@ const PD_BRANDING = 'Online branding – logo & images of speakers and direct li
 const PD_EMAILS = 'Marketing campaigns – included on all email campaigns prior to the event';
 
 const EVENT = 'Event packages';
+const ADDITIONAL = 'Additional packages';
 const EXTRA = 'Additional branding';
 const PODCAST = 'Return on Insight podcast';
 
@@ -68,6 +73,42 @@ const ROI = [
       '1 LinkedIn post integration on launch day',
       'Logo in the YouTube description and pinned comment',
       'Optional pre-roll or post-roll host read, 15 to 30 seconds',
+    ] },
+];
+
+// The three further packages every brochure offers, with the same wording and prices
+const RECEPTION_2 = '2 passes to the LPGP drinks and canapés reception after the conference';
+const ADDITIONAL_3 = (prefix) => [
+  { id: `${prefix}-meetings`, group: ADDITIONAL, name: 'Meetings Package', price: 30000, note: '7 to 10 one-to-one meetings, with a meeting room',
+    bullets: [
+      'A minimum of 7 and up to 10 one-to-one meeting introductions through the LPGP pre-event format',
+      '2 delegate passes for sponsor firm, full access to the event and networking sessions',
+      'Dedicated 1-2-1 meeting room at the event',
+      'Delegate list supplied before the conference (name and company)',
+      ROOMS, RECEPTION_2,
+    ] },
+  { id: `${prefix}-keynote`, group: ADDITIONAL, name: 'Keynote Presentation', price: 19950,
+    bullets: [
+      'Exclusive sponsorship of the keynote opening session (20 minutes)',
+      'Delegate list supplied 1 week before the conference',
+      '2 conference passes for the firm to attend',
+      'Access to all presentations and networking functions',
+      'Logo on the conference website and all promotional materials',
+      'Speaker branding on the website and all promotional materials',
+      'Opportunity to distribute approved thought-leadership material',
+      'One-page A4 advert included into the conference brochure',
+      'Opportunity to feature in an episode of Return on Insight, the LPGP podcast for private capital',
+      RECEPTION_2,
+    ] },
+  { id: `${prefix}-roundtable`, group: ADDITIONAL, name: 'Interactive Round Table', price: 17950,
+    bullets: [
+      'Lead a 45-minute round table on a topic you set (we can also suggest options)',
+      'Delegate list supplied 1 week before the conference',
+      '2 delegate passes for sponsor firm, full access to the event and networking sessions',
+      '2 LinkedIn advert posts for the sponsor prior to the conference',
+      ROOMS, PD_BRANDING, PD_EMAILS,
+      'One-page A4 advert included into the conference brochure',
+      RECEPTION_2,
     ] },
 ];
 
@@ -123,7 +164,7 @@ const CFO_COO = [
       'Two-page A4 advert in the conference brochure',
       'Additional delegate passes at a 50% discount for your firm',
       'Host of the drinks reception after the conference, open to all attendees for one hour, including beers, wines and soft drinks',
-      'Exclusive use of the golf simulator in the exhibition space, with the option to brand its covers',
+      'Exclusive use of the golf simulator in the exhibition space, with the option to brand its covers and host a competition such as longest drive, the winner’s prize (up to £3,000) covered by LPGP Connect',
     ] },
   { id: 'cfo-lead', group: EVENT, name: 'Lead Sponsor', price: 25950,
     bullets: [
@@ -181,8 +222,116 @@ const CFO_COO = [
       '2 passes to the LPGP drinks and canapés reception',
       BRANDING, EMAILS, ROOMS,
     ] },
+  ...ADDITIONAL_3('cfo'),
   ...BRANDING_4('cfo'),
   ...ROI,
+];
+
+// AI, Data & Tech: the CFO/COO packages' wording, its own prices, and a raffle for Platinum
+const DATA_TECH = [
+  { id: 'dt-platinum', group: EVENT, name: 'Platinum Sponsor', price: 44495,
+    bullets: [
+      'Moderator or speaker on a panel, subject to availability',
+      'A total of 4 delegate passes with full access to the event and networking sessions',
+      'A minimum of 10 one-to-one meeting introductions through the LPGP pre-event format',
+      '15-minute standalone showcase presentation',
+      'Delegate list supplied 4 weeks before the conference',
+      '4 LinkedIn advert posts prior to the conference',
+      'Branded products or report placed at each delegate seat in the conference room',
+      'Dedicated on-site account manager',
+      'Two-page A4 advert in the conference brochure',
+      '4 passes to the LPGP drinks and canapés reception after the conference',
+      '3×3 metre exhibition space with table and chairs in the networking area',
+      'Additional delegate passes at a 50% discount for your firm',
+      '12-month rolling banner on the LPGP home page, hyperlinked to your website',
+      'Host of the drinks reception after the conference, open to all attendees for one hour',
+      'Host of the raffle of the day, with the winner’s prize covered by LPGP Connect',
+      ROOMS, BRANDING, EMAILS,
+    ] },
+  { id: 'dt-lead', group: EVENT, name: 'Lead Sponsor', price: 32250,
+    bullets: [
+      'Moderator or speaker on a panel, subject to availability',
+      'A total of 4 delegate passes with full access to the event and networking sessions',
+      'A minimum of 5 one-to-one meeting introductions through the LPGP pre-event format',
+      '15-minute standalone showcase presentation',
+      'Delegate list supplied 3 weeks before the conference',
+      '4 LinkedIn advert posts prior to the conference',
+      'Branded products or report placed at each delegate seat in the conference room',
+      'Dedicated on-site account manager',
+      '3×3 metre exhibition space with table and chairs in the networking area',
+      'Two-page A4 advert in the conference brochure',
+      '4 passes to the LPGP drinks and canapés reception',
+      'Additional delegate passes at a 50% discount for your firm',
+      BRANDING, EMAILS, ROOMS,
+    ] },
+  { id: 'dt-co', group: EVENT, name: 'Co-sponsor', price: 19950,
+    bullets: [
+      'Moderator or speaker on a panel, subject to availability',
+      'A total of 3 delegate passes with full access to the event and networking sessions',
+      'Delegate list supplied 2 weeks before the conference',
+      '3 LinkedIn advert posts prior to the conference',
+      'Dedicated on-site account manager',
+      '3×3 metre exhibition space with table and chairs in the networking area',
+      'One-page A4 advert in the conference brochure',
+      '3 passes to the LPGP drinks and canapés reception',
+      'Additional delegate passes at a 50% discount for your firm',
+      BRANDING, EMAILS, ROOMS,
+    ] },
+  { id: 'dt-spotlight', group: EVENT, name: 'Spotlight Presentation', price: 12950,
+    bullets: [
+      '15-minute case study presentation',
+      'Projector access for video or slides',
+      'A total of 2 delegate passes, full event access',
+      'Delegate list supplied 1 week before the conference',
+      '2 LinkedIn advert posts prior to the conference',
+      'One-page A4 advert in the conference brochure',
+      '1 pass to the LPGP drinks and canapés reception',
+      BRANDING, EMAILS, ROOMS,
+    ] },
+  { id: 'dt-partner', group: EVENT, name: 'Event Partner', price: 10950,
+    bullets: [
+      'Speaker on a panel, subject to availability',
+      'A total of 2 delegate passes, full event access',
+      'Delegate list supplied 1 week before the conference',
+      '2 LinkedIn advert posts prior to the conference',
+      'One-page A4 advert in the conference brochure',
+      '1 pass to the LPGP drinks and canapés reception',
+      BRANDING, EMAILS, ROOMS,
+    ] },
+  { id: 'dt-exhibitor', group: EVENT, name: 'Exhibitor', price: 8950,
+    bullets: [
+      '3×3 metre exhibition space with table and chairs',
+      'A total of 2 delegate passes, full event access',
+      'Delegate list supplied 1 week before the conference',
+      '2 LinkedIn advert posts prior to the conference',
+      '2 passes to the LPGP drinks and canapés reception',
+      BRANDING, EMAILS, ROOMS,
+    ] },
+  ...ADDITIONAL_3('dt'),
+  { id: 'dt-badges', group: EXTRA, name: 'Badges & Lanyards', price: 14950,
+    bullets: [
+      'Your logo on every badge and lanyard worn throughout the conference',
+      'A total of 2 delegate passes with full event access',
+      'Delegate list before the conference: name and company',
+      ROOMS, EMAILS,
+    ] },
+  { id: 'dt-drinks', group: EXTRA, name: 'Drinks Sponsor', price: 10950,
+    bullets: [
+      '3×3 metre exhibition space with table and chairs',
+      'A total of 2 delegate passes',
+      'Delegate list supplied 1 week before the conference',
+      '2 LinkedIn advert posts prior to the conference',
+      '2 passes to the LPGP drinks and canapés reception',
+      BRANDING, ROOMS, EMAILS,
+    ] },
+  { id: 'dt-wifi', group: EXTRA, name: 'WiFi Sponsor', price: 10950,
+    bullets: [
+      'Your logo and the access code on the main presentation-room slides',
+      'Branded as WiFi sponsor on all event marketing material',
+      'A total of 2 delegate passes',
+      'Delegate list before the conference',
+      ROOMS, EMAILS,
+    ] },
 ];
 
 // The Private Debt (Fundraising) and Operational Luxembourg brochures share
@@ -256,24 +405,18 @@ const PRIVATE_DEBT = [
   { id: 'pd-lead', group: EVENT, name: 'Lead Sponsor', price: 15550, bullets: PD_LEAD(false) },
   { id: 'pd-co', group: EVENT, name: 'Co-sponsor', price: 10950, bullets: PD_CO(false) },
   { id: 'pd-partner', group: EVENT, name: 'Event Partner', price: 8550, bullets: PD_PARTNER(false) },
-  { id: 'pd-exhibitor', group: EVENT, name: 'Exhibitor', price: 8550, bullets: PD_EXHIBITOR(false) },
-  { id: 'pd-meetings', group: EVENT, name: 'Meetings Package', price: null, price_text: '£8,000 to £10,000', note: 'Limited to 8 GPs per event',
-    bullets: [
-      'Meetings with investors arranged by LPGP Connect before the event',
-      '2 delegate passes for sponsor firm, full access to the event and networking sessions',
-      'Dedicated 1-2-1 meeting space at the event',
-      'Delegate list supplied before the conference (name and company)',
-      ROOMS,
-    ] },
+  { id: 'pd-exhibitor', group: EVENT, name: 'Exhibitor', price: 9950, bullets: PD_EXHIBITOR(false) },
+  ...ADDITIONAL_3('pd'),
   ...BRANDING_4('pd'),
 ];
 
 const OPERATIONAL_FUND = [
   { id: 'ofs-platinum', group: EVENT, name: 'Platinum Sponsor', price: 24950, bullets: PD_PLATINUM(true) },
   { id: 'ofs-lead', group: EVENT, name: 'Lead Sponsor', price: 15550, bullets: PD_LEAD(true) },
-  { id: 'ofs-co', group: EVENT, name: 'Co-sponsor', price: 14950, bullets: PD_CO(true) },
-  { id: 'ofs-partner', group: EVENT, name: 'Event Partner', price: 8950, bullets: PD_PARTNER(true) },
+  { id: 'ofs-co', group: EVENT, name: 'Co-sponsor', price: 10950, bullets: PD_CO(true) },
+  { id: 'ofs-partner', group: EVENT, name: 'Event Partner', price: 8550, bullets: PD_PARTNER(true) },
   { id: 'ofs-exhibitor', group: EVENT, name: 'Exhibitor', price: 5950, bullets: PD_EXHIBITOR(true) },
+  ...ADDITIONAL_3('ofs'),
   { id: 'ofs-badges', group: EXTRA, name: 'Badges & Lanyards', price: 12950,
     bullets: [
       'Your logo will be present on all badges and lanyards that attendees will wear throughout the conference',
@@ -378,16 +521,7 @@ const OPERATING_PARTNERS = [
       '1 pass to the LPGP drinks and canapés reception',
       BRANDING, EMAILS, MEDIA, ROOMS,
     ] },
-  { id: 'ops-roundtable', group: EXTRA, name: 'Interactive Round Table', price: 17950, note: 'Limited to 5 round tables per event',
-    bullets: [
-      'Lead a 30-minute round table on a topic you set (we can suggest options)',
-      '1 delegate pass',
-      'Delegate list supplied 1 week before the conference',
-      '2 LinkedIn posts',
-      'One-page A4 advert in the conference brochure',
-      '1 pass to the LPGP drinks and canapés reception',
-      ROOMS, MEDIA, EMAILS,
-    ] },
+  ...ADDITIONAL_3('ops'),
   { id: 'ops-badges', group: EXTRA, name: 'Badges & Lanyards', price: 19950,
     bullets: [
       'Your logo on every badge and lanyard worn throughout the conference',
@@ -424,6 +558,7 @@ const OPERATING_PARTNERS = [
 
 const CATALOG = {
   'cfo-coo':            { brochure: 'CFO/COO sponsorship brochure 2027', packages: CFO_COO },
+  'data-tech':          { brochure: 'AI, Data & Tech sponsorship brochure 2027', packages: DATA_TECH },
   'private-debt':       { brochure: 'Fundraising sponsorship brochure 2027', packages: PRIVATE_DEBT },
   'operating-partners': { brochure: 'Operating Partners sponsorship brochure 2027', packages: OPERATING_PARTNERS },
   'operational-fund':   { brochure: 'Operational Luxembourg sponsorship brochure 2027', packages: OPERATIONAL_FUND },
