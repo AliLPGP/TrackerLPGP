@@ -5225,9 +5225,6 @@ tbody tr:last-child td { border-bottom: none; }
 
 
 /* ── Cancelled deals section ── */
-#cancelledTable thead th { background: rgba(239,68,68,0.06); }
-#cancelledTable tbody tr { opacity: 0.75; }
-#cancelledTable tbody tr:hover { opacity: 1; }
 .cancelled-reason-cell { color: var(--muted); font-style: italic; font-size: 0.82rem; }
 
 
@@ -7178,7 +7175,18 @@ body.login-body { background: var(--bg); position: relative; min-height: 100vh; 
   .md-flow b { display: none; }
   .md-tile strong { font-size: 18px; }
   .md-table td, .md-table th { padding-left: 12px; padding-right: 12px; }
-  .md-act { display: none; }
+  .md-act .md-edit, .md-act svg { display: none; }
+  .md-inv-btn { margin-right: 0; }
+  /* Each deal as a small card: company and value, then status and Invoice */
+  .md-table thead { display: none; }
+  :root .md-table, .md-table tbody { display: block; width: 100%; min-width: 0; }
+  .md-table .md-act { width: auto; }
+  .md-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; align-items: center; padding: 13px 14px; border-bottom: 1px solid var(--line); }
+  .md-table tr:last-child { border-bottom: none; }
+  .md-table td { display: block; padding: 0; border: 0; }
+  .md-table td.md-val { text-align: right; }
+  .md-table td:nth-child(5) { min-width: 0; }
+  .md-table td:nth-child(5) .md-inv { overflow-wrap: anywhere; }
   .md-row-money { grid-template-columns: 1fr 1fr; }
   .md-row-money > :last-child { grid-column: 1 / -1; }
 }
@@ -7223,10 +7231,142 @@ body.login-body { background: var(--bg); position: relative; min-height: 100vh; 
 .md-pkg-fields { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 8px; }
 .md-pkg-amt { position: relative; display: block; }
 .md-pkg-amt span { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); font: 400 13px/1 var(--font-sans); color: var(--muted); pointer-events: none; }
-:root .md-modal .md-pkg-amt input { padding-left: 26px; }
 :root .md-modal .md-pkg input { min-height: 36px; padding-top: 7px; padding-bottom: 7px; font-size: 13.5px; }
+/* The sign sits inside the box, so the number starts after it: wider for "AED"
+   than for "£" (an id, so the general .modal input padding does not win) */
+#myDealModal .md-pkg-amt input { padding-left: calc(var(--md-sym, 1) * 1ch + 22px); font-variant-numeric: tabular-nums; }
 .md-off { opacity: .45; pointer-events: none; }
 @media (max-width: 520px) { .md-pkg-fields { grid-template-columns: 1fr; } }
+
+/* My deals: the Package section (brochure, name, what it includes, price note) */
+.md-pkg-one { display: flex; flex-direction: column; gap: 12px; }
+.md-pkg-one.hidden { display: none; }
+.md-pkg-one .dm-field textarea, .md-pkg-details { width: 100%; resize: vertical; min-height: 64px; }
+.md-pkg-note:empty { display: none; }
+.md-pkg-note { margin-top: -2px; font: 400 12.5px/1.45 var(--font-sans); color: var(--muted); }
+.md-pkg-note .dm-link { margin-left: 4px; }
+.md-pkg-brochure { margin-bottom: 8px; }
+.md-pkg-brochure select { width: 100%; }
+.md-pkg-details { margin-top: 8px; font-size: 13px; }
+#mdPkgSec .dm-sec-hd { flex-wrap: wrap; gap: 8px 12px; }
+#mdPkgSec .md-split-left { margin-top: 10px; }
+#mdPkgSec .md-split-left:empty { display: none; }
+
+/* My deals: the Invoice button on each deal (shows on phones too) */
+.md-act { white-space: nowrap; }
+.md-act > * { vertical-align: middle; }
+.md-inv-btn {
+  margin-right: 10px; padding: 5px 10px; border: 1px solid var(--border-bright); border-radius: 4px; background: var(--surface);
+  font: 500 12.5px/1.2 var(--font-sans); color: var(--text-2); cursor: pointer; transition: border-color .12s, color .12s;
+}
+.md-inv-btn:hover, .md-inv-btn:focus-visible { border-color: var(--accent); color: var(--accent); }
+.md-inv-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* My deals: the deals the seller withdrew, with their reasons */
+.md-wd { margin-top: 26px; }
+.md-wd-h { display: flex; align-items: center; gap: 8px; margin: 0 2px 4px; font: 600 14px/1.3 var(--font-sans); color: var(--text); }
+.md-wd-h span { padding: 1px 7px; border-radius: 3px; background: var(--surface-3); color: var(--muted); font: 600 11.5px/1.5 var(--font-sans); }
+.md-wd-sub { margin: 0 2px 10px; font: 400 12.5px/1.45 var(--font-sans); color: var(--muted); }
+.md-wd-item { padding: 13px 16px; border-bottom: 1px solid var(--line); }
+.md-wd-item:last-child { border-bottom: none; }
+.md-wd-top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.md-wd-top .md-co { color: var(--text-2); }
+.md-wd-top .md-val { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--dim); }
+.md-wd-meta { margin-top: 2px; font: 400 12px/1.4 var(--font-sans); color: var(--muted); }
+.md-wd-reason {
+  margin-top: 8px; padding: 7px 10px; border-left: 2px solid var(--border-bright); background: var(--surface-2);
+  font: 400 13px/1.45 var(--font-sans); color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+
+/* Withdraw window: the reason */
+.md-wd-modal { max-width: 480px; }
+.md-wd-what { margin: 0 0 14px; font: 400 13.5px/1.5 var(--font-sans); color: var(--text-2); }
+.md-wd-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 10px; }
+.md-wd-chip {
+  padding: 6px 11px; border: 1px solid var(--border-bright); border-radius: 4px; background: var(--surface);
+  font: 500 12.5px/1.2 var(--font-sans); color: var(--text-2); cursor: pointer; transition: border-color .12s, background .12s, color .12s;
+}
+.md-wd-chip:hover { border-color: var(--text-2); }
+.md-wd-chip.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.md-wd-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.md-wd-modal textarea { width: 100%; resize: vertical; }
+
+/* Invoice window from the staff portal */
+.ig-staff-note {
+  margin: 0 0 16px; padding: 10px 12px; border-left: 2px solid var(--accent); background: var(--accent-soft);
+  font: 400 13px/1.45 var(--font-sans); color: var(--text-2);
+}
+.ig-staff-note.is-locked { border-left-color: var(--warning); background: var(--warning-soft); }
+#invoiceGenModal.ig-is-locked [data-ig-lock] { opacity: .65; cursor: not-allowed; }
+
+/* Deals page: Withdrawn deals */
+.wd { margin-top: 26px; }
+.wd-head {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 2px; border: 0; background: none;
+  cursor: pointer; text-align: left; color: inherit;
+}
+.wd-head:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+.wd-title { font: 600 13.5px/1.3 var(--font-sans); color: var(--text-2); }
+.wd-count { padding: 1px 7px; border-radius: 3px; background: var(--surface-3); color: var(--muted); font: 700 11px/1.6 var(--font-sans); }
+.wd-new { padding: 1px 7px; border-radius: 3px; background: var(--accent); color: #fff; font: 600 11px/1.6 var(--font-sans); }
+.wd-rule { flex: 1; height: 1px; background: var(--border); }
+.wd-chev { color: var(--muted); font-size: 12px; transition: transform .2s; }
+.wd.is-open .wd-chev { transform: rotate(180deg); }
+.wd-sub { margin: 4px 2px 12px; font: 400 12.5px/1.45 var(--font-sans); color: var(--muted); }
+.wd-list { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); overflow: hidden; }
+.wd-item { display: flex; align-items: flex-start; gap: 16px; padding: 14px 16px; border-bottom: 1px solid var(--line); transition: background .3s; }
+.wd-item:last-child { border-bottom: none; }
+.wd-item.is-flash { background: var(--accent-soft); }
+.wd-main { flex: 1; min-width: 0; }
+.wd-co { font: 600 14px/1.3 var(--font-sans); color: var(--text); overflow-wrap: anywhere; }
+.wd-facts { margin-top: 3px; font: 400 12.5px/1.45 var(--font-sans); color: var(--muted); overflow-wrap: anywhere; }
+.wd-facts b { font-weight: 600; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.wd-reason {
+  display: flex; gap: 10px; margin: 10px 0 0; padding: 8px 12px; border-left: 2px solid var(--negative); background: var(--surface-2);
+  font: 400 13.5px/1.45 var(--font-sans); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.wd-reason-lbl { flex-shrink: 0; font: 600 11px/1.9 var(--font-sans); letter-spacing: .04em; text-transform: uppercase; color: var(--negative); }
+.wd-by { margin-top: 8px; font: 400 12px/1.4 var(--font-sans); color: var(--muted); }
+.wd-by b { font-weight: 600; color: var(--text-2); }
+.wd-acts { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.wd-x {
+  width: 30px; height: 30px; border: 1px solid transparent; border-radius: 4px; background: none; color: var(--dim);
+  font-size: 13px; cursor: pointer;
+}
+.wd-x:hover { border-color: var(--border); color: var(--negative); }
+.wd-x:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (max-width: 560px) {
+  .wd-item { flex-direction: column; gap: 10px; }
+  .wd-acts { align-self: stretch; justify-content: space-between; }
+}
+
+/* Looking at a file before downloading it */
+.fv-link {
+  flex: 1; min-width: 0; padding: 0; border: 0; background: none; cursor: pointer; text-align: left;
+  font: 600 13px/1.4 var(--font-sans); color: var(--positive); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.fv-link:hover { text-decoration: underline; }
+.fv-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+:root .fv-modal { width: min(940px, calc(100vw - 32px)); max-width: none; height: min(92vh, 1100px); padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+.fv-head { display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--border); }
+.fv-head-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.fv-title { font: 600 14.5px/1.3 var(--font-sans); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fv-sub { font: 400 12px/1.3 var(--font-sans); color: var(--muted); }
+.fv-sub:empty { display: none; }
+.fv-body { flex: 1; min-height: 0; overflow: auto; background: var(--surface-3); }
+.fv-pages { display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 16px; }
+.fv-page { max-width: 100%; height: auto; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.18); }
+.fv-docx { padding: 8px 0; }
+.fv-docx .fvdoc-wrapper { background: transparent; padding: 16px; }
+.fv-docx .fvdoc-wrapper > section.fvdoc { box-shadow: 0 1px 3px rgba(0,0,0,.18); margin-bottom: 16px; }
+.fv-msg { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 64px 20px; text-align: center; font: 400 13.5px/1.5 var(--font-sans); color: var(--muted); }
+.fv-msg strong { font: 600 15px/1.3 var(--font-sans); color: var(--text); }
+.fv-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 12px 18px; border-top: 1px solid var(--border); background: var(--surface); }
+.fv-foot .is-off { opacity: .5; pointer-events: none; }
+@media (max-width: 560px) {
+  :root .fv-modal { width: 100vw; height: 100dvh; max-height: none; border-radius: 0; }
+  .fv-pages { padding: 10px; }
+}
 
 /* Invoice generator: paid copy */
 .ig-paid { margin: 0 0 18px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 4px; }

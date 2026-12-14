@@ -669,25 +669,20 @@
   </div>
   <p class="deal-hint">Click any cell to change it. Click a company name to open the whole deal.</p>
 
-  <!-- Cancelled deals section -->
-  <div id="cancelledSection" style="margin-top:24px">
-    <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;cursor:pointer" onclick="toggleCancelledSection()">
-      <span style="font:600 13.5px/1.3 var(--font-sans);color:var(--text-2)">Cancelled deals</span>
-      <span id="cancelledCount" style="background:var(--negative-soft);color:var(--negative);border:1px solid var(--negative-soft);border-radius:3px;padding:1px 7px;font-size:0.7rem;font-weight:700">0</span>
-      <span style="flex:1;height:1px;background:var(--border)"></span>
-      <span id="cancelledChevron" style="color:var(--muted);font-size:0.8rem;transition:transform 0.2s">▼</span>
+  <!-- Deals the sales team withdrew from the staff portal, with their reasons -->
+  <section id="wdSection" class="wd hidden" aria-labelledby="wdTitle">
+    <button type="button" class="wd-head" id="wdHead" onclick="wdToggle()" aria-expanded="false" aria-controls="wdBody">
+      <span class="wd-title" id="wdTitle">Withdrawn deals</span>
+      <span class="wd-count" id="wdCount">0</span>
+      <span class="wd-new hidden" id="wdNew"></span>
+      <span class="wd-rule" aria-hidden="true"></span>
+      <span class="wd-chev" aria-hidden="true">▾</span>
+    </button>
+    <div id="wdBody" class="wd-body hidden">
+      <p class="wd-sub">Deals the sales team took back in the staff portal, and why. They are not in the tracker or any total. Restore puts one back as it was.</p>
+      <div id="wdList" class="wd-list"></div>
     </div>
-    <div id="cancelledTableWrap" class="hidden">
-      <div class="table-wrap" style="border:1px solid rgba(239,68,68,0.2);border-radius:4px;overflow:hidden">
-        <table id="cancelledTable" style="min-width:800px">
-          <thead><tr>
-            <th>Month</th><th>Company</th><th>Amount</th><th>Invoice #</th><th>Reason cancelled</th><th style="width:80px"></th>
-          </tr></thead>
-          <tbody id="cancelledTableBody"></tbody>
-        </table>
-      </div>
-    </div>
-  </div>
+  </section>
 </div>
 
 <!-- ══ ONE EMPLOYEE'S PAGE ══ -->
@@ -1945,10 +1940,6 @@
             <label for="mdMonth">Month signed</label>
             <select id="mdMonth"></select>
           </div>
-          <div class="dm-field" id="mdPackageWrap">
-            <label for="mdPackage">Package <span class="dm-opt">optional</span></label>
-            <input type="text" id="mdPackage" placeholder="e.g. Gold sponsor" maxlength="80">
-          </div>
         </div>
       </section>
       <section class="dm-sec">
@@ -1960,14 +1951,34 @@
           <input type="search" id="mdEvSearch" placeholder="Search events" oninput="mdRenderEventPicker()">
         </div>
         <div class="md-ev-list" id="mdEvList"></div>
-        <div class="md-split-mode hidden" id="mdSplitMode">
-          <div class="emp-seg" role="group" aria-label="How the value is split">
-            <button type="button" data-v="even" class="active" onclick="mdSetSplitMode(false)">Even split</button>
+      </section>
+      <!-- The package: from the brochure with its price, as in the Deal Tracker,
+           one for all the events or (custom split) one per event -->
+      <section class="dm-sec" id="mdPkgSec">
+        <div class="dm-sec-hd">
+          <h3 class="dm-sec-title">Package <span class="dm-opt">optional</span></h3>
+          <div class="emp-seg hidden" id="mdSplitMode" role="group" aria-label="How the value is split">
+            <button type="button" data-v="even" class="active" onclick="mdSetSplitMode(false)">One for all</button>
             <button type="button" data-v="custom" onclick="mdSetSplitMode(true)">Custom split</button>
           </div>
-          <span class="md-split-left" id="mdSplitLeft"></span>
+        </div>
+        <div id="mdPkgOne" class="md-pkg-one">
+          <div class="dm-field md-brochure" id="mdBrochureWrap" hidden>
+            <label for="mdBrochurePkg">From the brochure</label>
+            <select id="mdBrochurePkg" data-search onchange="mdUseBrochurePackage(this.value)"></select>
+          </div>
+          <div class="dm-field">
+            <label for="mdPackage">Package name</label>
+            <input type="text" id="mdPackage" placeholder="e.g. Gold sponsor" maxlength="80">
+          </div>
+          <div class="dm-field">
+            <label for="mdPackageDetails">What it includes <span class="dm-opt">one per line · goes on the invoice</span></label>
+            <textarea id="mdPackageDetails" rows="3" maxlength="4000" placeholder="e.g. Speaking slot&#10;Two delegate passes"></textarea>
+          </div>
+          <div class="md-pkg-note" id="mdBrochureNote" aria-live="polite"></div>
         </div>
         <div class="md-pkgs hidden" id="mdPkgs"></div>
+        <div class="md-split-left" id="mdSplitLeft" aria-live="polite"></div>
       </section>
       <section class="dm-sec">
         <h3 class="dm-sec-title">Notes <span class="dm-opt">optional</span></h3>
@@ -1979,6 +1990,32 @@
       <span class="md-foot-gap"></span>
       <button class="btn btn-ghost" onclick="closeModal('myDealModal')">Cancel</button>
       <button class="btn btn-primary" id="mdSaveBtn" onclick="mdSave()">Add deal</button>
+    </div>
+  </div>
+</div>
+
+<!-- ══ MODAL: Withdraw a deal from the staff portal (says why) ══ -->
+<div class="modal-overlay" id="mdWithdrawModal">
+  <div class="modal dm md-wd-modal" role="dialog" aria-labelledby="mdWdTitle">
+    <div class="modal-header dm-head">
+      <div>
+        <h2 id="mdWdTitle">Withdraw this deal?</h2>
+        <p class="dm-sub" id="mdWdSub"></p>
+      </div>
+      <button class="modal-close" onclick="closeModal('mdWithdrawModal')" aria-label="Close">✕</button>
+    </div>
+    <div class="dm-body">
+      <p class="md-wd-what">It leaves the Deal Tracker. Your managers see it under Withdrawn deals with your reason, and can put it back.</p>
+      <div class="dm-field">
+        <label for="mdWdReason">Why is it being withdrawn?</label>
+        <div class="md-wd-chips" id="mdWdChips"></div>
+        <textarea id="mdWdReason" rows="3" maxlength="1000" placeholder="e.g. The client's budget was not approved" oninput="mdWdCheck()"></textarea>
+      </div>
+    </div>
+    <div class="dm-foot">
+      <span class="md-foot-gap"></span>
+      <button class="btn btn-ghost" onclick="closeModal('mdWithdrawModal')">Keep the deal</button>
+      <button class="btn btn-danger" id="mdWdBtn" onclick="mdWithdrawConfirm()" disabled>Withdraw deal</button>
     </div>
   </div>
 </div>
@@ -2052,10 +2089,11 @@
 <div class="modal-overlay" id="invoiceGenModal">
   <div class="modal" style="max-width:560px">
     <div class="modal-header">
-      <span class="modal-title">Generate invoice</span>
+      <span class="modal-title" id="igTitle">Generate invoice</span>
       <button class="modal-close" onclick="closeInvoiceGenModal()">✕</button>
     </div>
     <input type="hidden" id="igDealId">
+    <div class="ig-staff-note hidden" id="igStaffNote"></div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
       <div class="form-group">
         <label>Contact name *</label>
@@ -2184,8 +2222,8 @@
       </div>
     </div>
     <div style="display:flex;gap:10px;justify-content:flex-end">
-      <button class="btn btn-ghost" onclick="closeInvoiceGenModal()">Cancel</button>
-      <button class="btn btn-ghost" onclick="previewInvoice()" style="border-color:var(--accent);color:var(--accent)">Preview</button>
+      <button class="btn btn-ghost" id="igCancelBtn" onclick="closeInvoiceGenModal()">Cancel</button>
+      <button class="btn btn-ghost" id="igPreviewBtn" onclick="previewInvoice()" style="border-color:var(--accent);color:var(--accent)">Preview</button>
       <button class="btn btn-ghost" id="igSaveBtn" onclick="generateInvoice(false)" title="Save the contact details, invoice number, date, amounts, due date, events and package on the deal, without downloading anything">Save</button>
       <button class="btn btn-primary" id="igSaveGenBtn" onclick="generateInvoice(true)" title="Save them on the deal, then download what you picked under What to make">Save &amp; generate</button>
     </div>
@@ -2207,8 +2245,26 @@
       <div style="display:flex;gap:10px;flex-shrink:0;flex-wrap:wrap">
         <button class="btn btn-ghost" onclick="closeModal('invoicePreviewModal')">Back to edit</button>
         <button class="btn btn-ghost" id="igPreviewSaveBtn" onclick="closeModal('invoicePreviewModal');generateInvoice(false)">Save</button>
-        <button class="btn btn-primary" onclick="closeModal('invoicePreviewModal');generateInvoice(true)">Save &amp; generate</button>
+        <button class="btn btn-primary" id="igPreviewGenBtn" onclick="closeModal('invoicePreviewModal');generateInvoice(true)">Save &amp; generate</button>
       </div>
+    </div>
+  </div>
+</div>
+
+<!-- ══ MODAL: Look at a file on a deal before downloading it ══ -->
+<div class="modal-overlay" id="fileViewModal">
+  <div class="modal fv-modal" role="dialog" aria-labelledby="fvTitle">
+    <div class="fv-head">
+      <div class="fv-head-text">
+        <span class="fv-title" id="fvTitle">Document</span>
+        <span class="fv-sub" id="fvSub"></span>
+      </div>
+      <button class="modal-close" onclick="fvClose()" aria-label="Close">✕</button>
+    </div>
+    <div class="fv-body" id="fvBody"></div>
+    <div class="fv-foot">
+      <button class="btn btn-ghost" onclick="fvClose()">Close</button>
+      <a class="btn btn-primary" id="fvDownload" href="#" download>Download</a>
     </div>
   </div>
 </div>

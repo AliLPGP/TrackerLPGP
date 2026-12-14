@@ -333,10 +333,13 @@ const STAFF_ROUTES = [
   /^\/(login|logout|employee-login|me)$/,
   /^\/employee\//,                                  // their own profile, records, onboarding, payslips…
   /^\/my-deals(\/\d+)?$/,                            // sales staff: their own deals
+  /^\/my-deals\/\d+\/(withdraw|invoice-details|document)$/, // …withdrawn with a reason, invoiced
+  /^\/my-deals\/next-invoice$/,                       // the next free invoice number
   /^\/(contracts|payslips)\/\d+\/file$/,              // their own files (checked by owner)
   /^\/onboarding\/templates\/[a-z_]+\/file$/, /^\/nda-text$/,
 ];
-const STAFF_READ_ONLY = [/^\/employees(\/all)?$/, /^\/calendar$/]; // names and team days off only
+// Names and team days off; the brochure packages and prices sellers quote from
+const STAFF_READ_ONLY = [/^\/employees(\/all)?$/, /^\/calendar$/, /^\/packages$/];
 app.use('/api', (req, res, next) => {
   let user = null;
   try { user = req.cookies.token ? jwt.verify(req.cookies.token, JWT_SECRET) : null; } catch { return next(); }
@@ -3989,7 +3992,7 @@ app.get('/api/deals/:id/invoice/:n', requireAuth, requirePage('deals'), async (r
     const ext = (r.name||'').split('.').pop().toLowerCase();
     const mimes = { pdf:'application/pdf', docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document', doc:'application/msword', png:'image/png', jpg:'image/jpeg', jpeg:'image/jpeg' };
     res.setHeader('Content-Type', mimes[ext] || 'application/octet-stream');
-    res.setHeader('Content-Disposition', `inline; filename="${r.name}"`);
+    res.setHeader('Content-Disposition', `inline; filename="${fileNameOnce(r.name).replace(/["\\\r\n]/g, '')}"`);
     res.send(Buffer.from(r.data, 'base64'));
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -4252,7 +4255,7 @@ app.get('/api/deals/portal-new', requireAuth, requirePage('deals'), async (_req,
   try {
     const { rows } = await q(`
       SELECT d.id, COALESCE(NULLIF(d.company,''), d.title) AS company, d.amount, d.currency, d.created_at,
-             d.sales_employee_id, e.name AS sales_name
+             d.sales_employee_id, e.name AS sales_name, d.invoice_number
         FROM deals d LEFT JOIN employees e ON e.id = d.sales_employee_id
        WHERE NOT d.office_seen ORDER BY d.created_at DESC`);
     res.json(rows);
@@ -4295,6 +4298,10 @@ function myDealShape(d) {
     tax_vat: d.tax_vat == null ? null : parseFloat(d.tax_vat),
     cancelled: !!d.stage_cancelled, from_portal: !!d.from_portal, created_at: d.created_at,
     events: d.events || [], locked: myDealLocked(d),
+    // What the invoice window fills in from the deal
+    title: d.title || '', contact_email: d.contact_email || '', contact_address: d.contact_address || '',
+    invoice_company: d.invoice_company || '', invoice_notes: d.invoice_notes || '',
+    payment_due: d.payment_due || null, payment_plan: d.payment_plan || null, bank: d.bank || '',
   };
 }
 
@@ -4336,8 +4343,10 @@ async function myDealInput(body) {
   let event_packages;
   if (custom) {
     if (ids.length !== custom.length) return { error: 'Each event can only appear once in the split' };
+    // Details are only replaced when sent, so an older page never wipes them
     event_packages = custom.map(p => ({ event_id: Number(p.event_id), amount: Math.round((parseFloat(p.amount) || 0) * 100) / 100,
-      package_label: String(p.package_label || '').trim().slice(0, 80) }));
+      package_label: String(p.package_label || '').trim().slice(0, 80),
+      ...(typeof p.package_details === 'string' ? { package_details: p.package_details } : {}) }));
     if (event_packages.some(p => p.amount < 0)) return { error: 'Split amounts cannot be negative' };
     const sum = event_packages.reduce((t, p) => t + p.amount, 0);
     if (Math.abs(sum - amount) > 0.01) return { error: 'The split has to add up to the deal value' };
@@ -4345,7 +4354,8 @@ async function myDealInput(body) {
     // Even split in pence; the first events absorb the remainder so it adds up.
     const pence = Math.round(amount * 100), base = Math.floor(pence / ids.length);
     const label = String(body.package_label || '').trim().slice(0, 80);
-    event_packages = ids.map((id, i) => ({ event_id: id, amount: (base + (i < pence - base * ids.length ? 1 : 0)) / 100, package_label: label }));
+    const details = typeof body.package_details === 'string' ? { package_details: body.package_details } : {};
+    event_packages = ids.map((id, i) => ({ event_id: id, amount: (base + (i < pence - base * ids.length ? 1 : 0)) / 100, package_label: label, ...details }));
   }
   return {
     company, amount, currency, tax_vat, deal_month, event_packages,
@@ -4360,13 +4370,17 @@ app.get('/api/my-deals', requireAuth, async (req, res) => {
   try {
     const empId = myDealEmployeeId(req);
     if (!empId) return res.status(403).json({ error: 'Staff portal only' });
-    const [deals, canAdd, ev] = await Promise.all([
+    const [deals, canAdd, ev, gone] = await Promise.all([
       myDealsFor(empId),
       isSalesStaff(empId),
-      q(`SELECT id, name, event_date, date_tbc, programme_year, location FROM portfolio_events
+      q(`SELECT id, name, event_date, date_tbc, programme_year, location, producer, programme_key FROM portfolio_events
           ORDER BY event_date NULLS LAST, name`),
+      q(`SELECT id, company, amount, currency, deal_month, fiscal_year, events, reason, withdrawn_at
+           FROM withdrawn_deals WHERE sales_employee_id=? ORDER BY withdrawn_at DESC`, [empId]),
     ]);
-    res.json({ can_add: canAdd, deals, events: ev.rows, currencies: MY_DEAL_CURRENCIES });
+    // Each event's brochure series, so the seller can pick a package and its price
+    const events = ev.rows.map(({ programme_key, ...e }) => ({ ...e, series: eventSeries({ programme_key, name: e.name }) || null }));
+    res.json({ can_add: canAdd, deals, events, currencies: MY_DEAL_CURRENCIES, withdrawn: gone.rows.map(withdrawnShape) });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -4412,14 +4426,138 @@ app.put('/api/my-deals/:id', requireAuth, async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-app.delete('/api/my-deals/:id', requireAuth, async (req, res) => {
+// Withdraw: the seller says why. The deal leaves the Deal Tracker (so no total
+// counts it) and a copy goes to Withdrawn deals, where the office sees what
+// went and why, and can put it back.
+async function withdrawMyDeal(req, res) {
   try {
     const empId = myDealEmployeeId(req);
     if (!empId) return res.status(403).json({ error: 'Staff portal only' });
     const [cur] = await myDealsFor(empId, parseInt(req.params.id, 10) || 0);
     if (!cur) return res.status(404).json({ error: 'Not found' });
     if (cur.locked) return res.status(409).json({ error: 'The office has invoiced this deal. Ask them to cancel it.' });
+    const reason = String((req.body && req.body.reason) || '').trim().slice(0, 1000);
+    if (reason.length < 3) return res.status(400).json({ error: 'Say why the deal is being withdrawn' });
+    const { rows: [deal] } = await q('SELECT * FROM deals WHERE id=? AND sales_employee_id=?', [cur.id, empId]);
+    if (!deal) return res.status(404).json({ error: 'Not found' });
+    const { rows: [me] } = await q('SELECT name FROM employees WHERE id=?', [empId]);
+    await q(`INSERT INTO withdrawn_deals (deal_id, company, amount, currency, tax_vat, deal_month, fiscal_year,
+               sales_employee_id, sales_name, events, deal, reason)
+             VALUES (?,?,?,?,?,?,?,?,?,?::jsonb,?::jsonb,?)`,
+      [deal.id, cur.company, cur.amount, cur.currency, cur.tax_vat, cur.deal_month || '',
+       Number.isInteger(deal.fiscal_year) ? deal.fiscal_year : null, empId, (me && me.name) || '',
+       JSON.stringify(cur.events || []), JSON.stringify(deal), reason]);
     await q('DELETE FROM deals WHERE id=? AND sales_employee_id=?', [cur.id, empId]);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+}
+app.post('/api/my-deals/:id/withdraw', requireAuth, withdrawMyDeal);
+app.delete('/api/my-deals/:id', requireAuth, withdrawMyDeal);
+
+function withdrawnShape(r) {
+  return {
+    id: r.id, deal_id: r.deal_id, company: r.company, amount: r.amount == null ? null : parseFloat(r.amount),
+    currency: r.currency || 'GBP', tax_vat: r.tax_vat == null ? null : parseFloat(r.tax_vat),
+    deal_month: r.deal_month || '', fiscal_year: r.fiscal_year, sales_employee_id: r.sales_employee_id,
+    sales_name: r.sales_name || '', events: Array.isArray(r.events) ? r.events : [], reason: r.reason || '',
+    withdrawn_at: r.withdrawn_at, office_seen: !!r.office_seen,
+  };
+}
+
+// The seller's own invoice: the same window and document as the office's,
+// for their own deals only, and only until the deal is invoiced. Once it has
+// an invoice number it is the office's record, so it can still be previewed
+// and downloaded again but no longer changed.
+async function myDealOwned(req, res) {
+  const empId = myDealEmployeeId(req);
+  if (!empId) { res.status(403).json({ error: 'Staff portal only' }); return null; }
+  const [cur] = await myDealsFor(empId, parseInt(req.params.id, 10) || 0);
+  if (!cur) { res.status(404).json({ error: 'Not found' }); return null; }
+  return { empId, cur };
+}
+app.get('/api/my-deals/next-invoice', requireAuth, async (req, res) => {
+  try {
+    if (!myDealEmployeeId(req)) return res.status(403).json({ error: 'Staff portal only' });
+    const { invoice_number, next_number } = await lastInvoice();
+    res.json({ invoice_number, next_number });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.patch('/api/my-deals/:id/invoice-details', requireAuth, async (req, res) => {
+  try {
+    const own = await myDealOwned(req, res);
+    if (!own) return;
+    if (own.cur.locked) return res.status(409).json({ error: 'This deal has been invoiced. Ask the office if something needs changing.' });
+    const b = { ...(req.body || {}) };
+    delete b.currency;   // the deal's currency is set in the deal itself
+    // One invoice number, one deal
+    const num = String(b.invoice_number || '').trim();
+    if (num) {
+      const { rows } = await q("SELECT 1 FROM deals WHERE LOWER(TRIM(invoice_number))=LOWER(?) AND id<>? LIMIT 1", [num, own.cur.id]);
+      if (rows.length) return res.status(409).json({ error: `Invoice number ${num} is already on another deal. Press Use next for a free one.` });
+    }
+    const out = await saveInvoiceDetails(own.cur.id, b);
+    // The office sees in its notifications that the seller invoiced it
+    if (out.status === 200) await q('UPDATE deals SET office_seen=FALSE WHERE id=?', [own.cur.id]);
+    res.status(out.status).json(out.json);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/my-deals/:id/document', requireAuth, async (req, res) => {
+  try {
+    if (!(await myDealOwned(req, res))) return;
+    const { buf, filename } = renderInvoiceDoc(req.body || {});
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(buf);
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+
+// Office: the deals sellers withdrew, newest first, with who and why
+app.get('/api/deals/withdrawn', requireAuth, requirePage('deals'), async (_req, res) => {
+  try {
+    const { rows } = await q(`SELECT id, deal_id, company, amount, currency, tax_vat, deal_month, fiscal_year, sales_employee_id,
+                                     sales_name, events, reason, withdrawn_at, office_seen
+                                FROM withdrawn_deals ORDER BY withdrawn_at DESC`);
+    res.json(rows.map(withdrawnShape));
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.patch('/api/deals/withdrawn/:id/seen', requireAuth, requirePage('deals'), async (req, res) => {
+  try {
+    await q('UPDATE withdrawn_deals SET office_seen=TRUE WHERE id=?', [parseInt(req.params.id, 10) || 0]);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// Put a withdrawn deal back in the Deal Tracker as it was, under its old
+// number, with the events that still exist.
+app.post('/api/deals/withdrawn/:id/restore', requireAuth, requirePage('deals'), async (req, res) => {
+  try {
+    const { rows: [w] } = await q('SELECT * FROM withdrawn_deals WHERE id=?', [parseInt(req.params.id, 10) || 0]);
+    if (!w) return res.status(404).json({ error: 'Not found' });
+    const snap = w.deal && typeof w.deal === 'object' ? w.deal : {};
+    const { rows: colRows } = await q(`SELECT column_name FROM information_schema.columns
+                                        WHERE table_name='deals' AND table_schema=current_schema() AND is_generated='NEVER'`);
+    const taken = snap.id ? (await q('SELECT 1 FROM deals WHERE id=?', [snap.id])).rows.length > 0 : true;
+    // Only the columns the copy has (a column added since keeps its default)
+    const cols = colRows.map(r => r.column_name).filter(c => c in snap && !(c === 'id' && taken) && c !== 'office_seen');
+    if (!cols.length) return res.status(400).json({ error: 'Nothing to restore' });
+    const list = cols.map(c => `"${c}"`).join(', ');
+    const { rows: [back] } = await q(
+      `INSERT INTO deals (${list}, office_seen) SELECT ${list}, TRUE FROM jsonb_populate_record(NULL::deals, ?::jsonb) RETURNING id`,
+      [JSON.stringify(snap)]);
+    const evs = (Array.isArray(w.events) ? w.events : []).filter(e => e && Number.isInteger(Number(e.event_id)));
+    const ids = evs.map(e => Number(e.event_id));
+    const { rows: still } = ids.length
+      ? await q(`SELECT id FROM portfolio_events WHERE id IN (${ids.map(() => '?').join(',')})`, ids) : { rows: [] };
+    const exists = new Set(still.map(r => r.id));
+    await insertDealEvents(back.id, w.amount, null, evs.filter(e => exists.has(Number(e.event_id))).map(e => ({
+      event_id: Number(e.event_id), amount: e.allocated_amount, package_label: e.package_label || '', package_details: e.package_details || '',
+    })));
+    await q('DELETE FROM withdrawn_deals WHERE id=?', [w.id]);
+    res.json({ ok: true, id: back.id, events_missing: evs.length - exists.size });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.delete('/api/deals/withdrawn/:id', requireAuth, requirePage('deals'), async (req, res) => {
+  try {
+    await q('DELETE FROM withdrawn_deals WHERE id=?', [parseInt(req.params.id, 10) || 0]);
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -4857,7 +4995,12 @@ function renderInvoiceDoc(body = {}) {
       terms_main, terms_extra, schedule });
     const buf = doc.getZip().generate({ type: 'nodebuffer', compression: 'DEFLATE' });
     const filename = `LPGPCONNECTCOMLTD${invoice_number || 'DRAFT'}${{ invoice: '-INVOICE', agreement: '-AGREEMENT' }[kind] || ''}${paid ? '-PAID' : ''}.docx`;
-  return { buf, filename };
+  return { buf, filename: fileNameOnce(filename) };
+}
+// A file name that starts with the company's name twice, as when the invoice
+// number already carries it, has it once ("ABCLTDABCLTD0680.docx" -> "ABCLTD0680.docx")
+function fileNameOnce(name) {
+  return String(name || '').replace(/^([A-Za-z]{8,})\1/i, '$1');
 }
 app.post('/api/generate-invoice', requireAuth, requirePage('deals'), async (req, res) => {
   try {

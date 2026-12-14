@@ -6791,13 +6791,15 @@ async function htDeleteInvoice(id) {
 
 async function refreshNotifBadge() {
   try {
-    const [hrRes, pdRes] = await Promise.all([
+    const [hrRes, pdRes, wdRes] = await Promise.all([
       fetch('/api/holiday-requests/count'),
-      fetch('/api/deals/portal-new')
+      fetch('/api/deals/portal-new'),
+      fetch('/api/deals/withdrawn')
     ]);
     const { count: hrCount } = hrRes.ok ? await hrRes.json() : { count: 0 };
     const pdItems = pdRes.ok ? await pdRes.json() : [];
-    const total = hrCount + pdItems.length;
+    const wdItems = wdRes.ok ? (await wdRes.json()).filter(w => !w.office_seen) : [];
+    const total = hrCount + pdItems.length + wdItems.length;
     const badge = document.getElementById('notifBadge');
     badge.textContent = total;
     badge.classList.toggle('hidden', total === 0);
@@ -6822,17 +6824,32 @@ async function loadNotifPanel() {
   const list = document.getElementById('notifList');
   list.innerHTML = '<div class="notif-empty">Loading…</div>';
   try {
-    const [hrRes, pdRes] = await Promise.all([
+    const [hrRes, pdRes, wdRes] = await Promise.all([
       fetch('/api/holiday-requests?status=pending'),
-      fetch('/api/deals/portal-new')
+      fetch('/api/deals/portal-new'),
+      fetch('/api/deals/withdrawn')
     ]);
     const hrItems = hrRes.ok ? await hrRes.json() : [];
     const pdItems = pdRes.ok ? await pdRes.json() : [];
-    if (!hrItems.length && !pdItems.length) { list.innerHTML = '<div class="notif-empty">No pending notifications</div>'; return; }
+    const wdItems = wdRes.ok ? (await wdRes.json()).filter(w => !w.office_seen) : [];
+    if (!hrItems.length && !pdItems.length && !wdItems.length) { list.innerHTML = '<div class="notif-empty">No pending notifications</div>'; return; }
+    // A seller withdrew a deal: who, which, and why
+    const wdHtml = wdItems.map(w => {
+      const since = new Date(w.withdrawn_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+      return `<div class="notif-item" id="wd-notif-${w.id}">
+        <div class="notif-item-name">${esc(w.sales_name || 'A seller')} withdrew a deal</div>
+        <div class="notif-item-meta">${esc(w.company)}${w.amount != null ? ` · ${mdMoney(w.amount, w.currency)}` : ''} · ${since}</div>
+        <div class="notif-item-note">"${esc(w.reason)}"</div>
+        <div class="notif-item-actions">
+          <button class="notif-approve-btn" onclick="wdOpenFromBell(${w.id})">View</button>
+          <button class="notif-deny-btn" onclick="wdDismiss(${w.id})">Dismiss</button>
+        </div>
+      </div>`;
+    }).join('');
     const dealHtml = pdItems.map(d => {
       const since = new Date(d.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
       return `<div class="notif-item" id="pd-notif-${d.id}">
-        <div class="notif-item-name">Deal from ${esc(d.sales_name || 'the sales team')}</div>
+        <div class="notif-item-name">${d.invoice_number ? `Invoice ${esc(d.invoice_number)} made by ${esc(d.sales_name || 'the sales team')}` : `Deal from ${esc(d.sales_name || 'the sales team')}`}</div>
         <div class="notif-item-meta">${esc(d.company)} · ${mdMoney(d.amount, d.currency)} · ${since}</div>
         <div class="notif-item-actions">
           <button class="notif-approve-btn" onclick="openPortalDeal(${d.id})">Open</button>
@@ -6859,8 +6876,123 @@ async function loadNotifPanel() {
         </div>
       </div>`;
     }).join('');
-    list.innerHTML = dealHtml + hrHtml;
+    list.innerHTML = wdHtml + dealHtml + hrHtml;
   } catch { list.innerHTML = '<div class="notif-empty">Failed to load</div>'; }
+}
+
+// ── Withdrawn deals (Deals page) ────────────────────────────────────────────
+// A seller who withdraws a deal in the staff portal says why. The deal leaves
+// the tracker; here the office sees what went, who withdrew it and why, and
+// can put it back as it was.
+let _wdData = [];
+
+async function wdLoad() {
+  try {
+    const r = await fetch('/api/deals/withdrawn');
+    _wdData = r.ok ? await r.json() : [];
+  } catch { _wdData = []; }
+  wdRender();
+}
+
+function wdRender() {
+  const sec = document.getElementById('wdSection');
+  if (!sec) return;
+  sec.classList.toggle('hidden', !_wdData.length);
+  document.getElementById('wdCount').textContent = _wdData.length;
+  const unseen = _wdData.filter(w => !w.office_seen).length;
+  const isNew = document.getElementById('wdNew');
+  isNew.textContent = unseen ? `${unseen} new` : '';
+  isNew.classList.toggle('hidden', !unseen);
+  document.getElementById('wdList').innerHTML = _wdData.map(wdItemHtml).join('');
+}
+
+function wdItemHtml(w) {
+  const when = new Date(w.withdrawn_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  const evs = (w.events || []).map(e => e.event_name).filter(Boolean);
+  const pm = parseDealMonth(w.deal_month);
+  const month = pm ? `${MD_MONTHS[pm.month - 1]} ${pm.year}` : '';
+  const facts = [w.amount != null ? `<b>${mdMoney(w.amount, w.currency)}</b>${w.tax_vat ? ' + VAT' : ''}` : '',
+    evs.length ? esc(evs.join(', ')) : '', month ? `signed ${esc(month)}` : ''].filter(Boolean).join(' · ');
+  return `<article class="wd-item${w.office_seen ? '' : ' is-new'}" id="wd-item-${w.id}">
+    <div class="wd-main">
+      <div class="wd-co">${esc(w.company)}${w.office_seen ? '' : '<span class="deal-new">New</span>'}</div>
+      ${facts ? `<div class="wd-facts">${facts}</div>` : ''}
+      <p class="wd-reason"><span class="wd-reason-lbl">Why</span>${esc(w.reason)}</p>
+      <div class="wd-by">Withdrawn by <b>${esc(w.sales_name || 'the seller')}</b> on ${esc(when)}</div>
+    </div>
+    <div class="wd-acts">
+      <button type="button" class="btn btn-ghost btn-sm" onclick="wdRestore(${w.id})" title="Put the deal back in the Deal Tracker as it was">Restore</button>
+      <button type="button" class="wd-x" onclick="wdRemove(${w.id})" title="Remove from this list" aria-label="Remove ${esc(w.company)} from Withdrawn deals">✕</button>
+    </div>
+  </article>`;
+}
+
+// Open or close the list; opening it counts as the office having seen them
+function wdToggle(open) {
+  const body = document.getElementById('wdBody');
+  if (open === undefined) open = body.classList.contains('hidden');
+  body.classList.toggle('hidden', !open);
+  document.getElementById('wdHead').setAttribute('aria-expanded', open ? 'true' : 'false');
+  document.getElementById('wdSection').classList.toggle('is-open', open);
+  if (open) wdMarkSeen();
+}
+
+async function wdMarkSeen(ids) {
+  const list = _wdData.filter(w => !w.office_seen && (!ids || ids.includes(w.id)));
+  if (!list.length) return;
+  await Promise.all(list.map(w => fetch(`/api/deals/withdrawn/${w.id}/seen`, { method: 'PATCH' }).catch(() => {})));
+  list.forEach(w => { w.office_seen = true; });
+  // The New tags stay on the cards until the list is drawn again
+  const isNew = document.getElementById('wdNew');
+  const unseen = _wdData.filter(w => !w.office_seen).length;
+  if (isNew) { isNew.textContent = unseen ? `${unseen} new` : ''; isNew.classList.toggle('hidden', !unseen); }
+  refreshNotifBadge();
+}
+
+async function wdRestore(id) {
+  const w = _wdData.find(x => x.id === id);
+  if (!w || !await showConfirm(`Put the ${w.company} deal back in the Deal Tracker? It comes back as it was, under ${w.sales_name || 'the seller'}'s name.`)) return;
+  const r = await fetch(`/api/deals/withdrawn/${id}/restore`, { method: 'POST' }).catch(() => null);
+  const out = r ? await r.json().catch(() => ({})) : {};
+  if (!r || !r.ok) { showToast(out.error || 'Could not restore the deal', 'error'); return; }
+  showToast(out.events_missing ? `Deal restored. ${out.events_missing} of its events no longer exist, so it is not linked to them.` : 'Deal restored to the Deal Tracker', 'success');
+  loadDeals();
+}
+
+async function wdRemove(id) {
+  const w = _wdData.find(x => x.id === id);
+  if (!w || !await showConfirm(`Remove the ${w.company} deal from Withdrawn deals? It can no longer be restored after that.`)) return;
+  const r = await fetch(`/api/deals/withdrawn/${id}`, { method: 'DELETE' }).catch(() => null);
+  if (!r || !r.ok) { showToast('Could not remove it', 'error'); return; }
+  _wdData = _wdData.filter(x => x.id !== id);
+  wdRender();
+  refreshNotifBadge();
+}
+
+// From the bell: the Deals page, the list open, that deal in view
+async function wdOpenFromBell(id) {
+  document.getElementById('notifPanel')?.classList.add('hidden');
+  navigate('deals');
+  for (let i = 0; i < 40 && !_wdData.some(w => w.id === id); i++) await new Promise(r => setTimeout(r, 100));
+  wdToggle(true);
+  const card = document.getElementById(`wd-item-${id}`);
+  if (card) {
+    card.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    card.classList.add('is-flash');
+    setTimeout(() => card.classList.remove('is-flash'), 1600);
+  }
+}
+
+async function wdDismiss(id) {
+  await fetch(`/api/deals/withdrawn/${id}/seen`, { method: 'PATCH' }).catch(() => {});
+  const w = _wdData.find(x => x.id === id);
+  if (w) { w.office_seen = true; wdRender(); }
+  document.getElementById(`wd-notif-${id}`)?.remove();
+  if (!document.querySelectorAll('#notifList .notif-item').length) {
+    const l = document.getElementById('notifList');
+    if (l) l.innerHTML = '<div class="notif-empty">No pending notifications</div>';
+  }
+  refreshNotifBadge();
 }
 
 // A deal the sales team added from the staff portal: open it in the tracker,
@@ -8857,6 +8989,7 @@ async function refileDealsByEvents(n) {
 async function loadDeals() {
   checkDealsToRefile();
   dealStaffLoad();   // ready for the Sold by picker
+  wdLoad();          // the deals sellers withdrew, under the table
   try {
     const [dealsRes, invRes] = await Promise.all([
       fetch('/api/deals'),
@@ -9702,7 +9835,7 @@ function openDealInvoicePanel(dealId) {
       </div>
       ${name
         ? `<div style="display:flex;align-items:center;gap:10px">
-            <a href="/api/deals/${dealId}/invoice/${n}" target="_blank" style="font-size:13px;font-weight:600;color:var(--positive);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(name)}">📄 ${esc(name)}</a>
+            <button type="button" class="fv-link" onclick="fvOpen('/api/deals/${dealId}/invoice/${n}', ${esc(JSON.stringify(name))}, ${esc(JSON.stringify(label))})" title="Open ${esc(fileNameOnce(name))}">📄 ${esc(fileNameOnce(name))}</button>
             <button class="btn btn-ghost btn-sm" style="color:var(--negative);flex-shrink:0" onclick="dealInvoiceDelete(${dealId},${n})">Remove</button>
           </div>`
         : `<label style="display:flex;align-items:center;gap:10px;cursor:pointer">
@@ -11007,6 +11140,119 @@ async function obUploadId(btn) {
     obEl('obIdErr').textContent = e.message;
     btn.disabled = false; btn.classList.remove('is-busy');
   }
+}
+
+// A file name that starts with the company's name twice ("ABCLTDABCLTD0680.docx"),
+// as when the invoice number already carries it, has it once
+function fileNameOnce(name) {
+  return String(name || '').replace(/^([A-Za-z]{8,})\1/i, '$1');
+}
+
+// ── Looking at a file before downloading it ──
+// A PDF or picture as it is, a Word document laid out as pages (docx-preview,
+// served from this site). Download saves it under a tidy name.
+let _fvUrl = null, _fvSeq = 0, _docxPromise = null;
+function loadDocxPreview() {
+  if (window.docx && window.docx.renderAsync) return Promise.resolve(window.docx);
+  if (!_docxPromise) {
+    const add = src => new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = src; s.onload = resolve; s.onerror = reject;
+      document.head.appendChild(s);
+    });
+    _docxPromise = (window.JSZip ? Promise.resolve() : add('/vendor/docx-preview/jszip.min.js'))
+      .then(() => add('/vendor/docx-preview/docx-preview.min.js'))
+      .then(() => window.docx)
+      .catch(() => { _docxPromise = null; throw new Error('The document viewer could not load'); });
+  }
+  return _docxPromise;
+}
+
+async function fvOpen(src, name, what) {
+  const seq = ++_fvSeq;
+  const clean = fileNameOnce(name) || 'Document';
+  const ext = (clean.split('.').pop() || '').toLowerCase();
+  const body = document.getElementById('fvBody');
+  const dl = document.getElementById('fvDownload');
+  document.getElementById('fvTitle').textContent = clean;
+  document.getElementById('fvSub').textContent = what || '';
+  body.innerHTML = '<div class="fv-msg">Opening…</div>';
+  dl.removeAttribute('href');
+  dl.classList.add('is-off');
+  openModal('fileViewModal');
+  try {
+    const res = await fetch(src);
+    if (!res.ok) throw new Error('The file could not be opened');
+    const blob = await res.blob();
+    if (seq !== _fvSeq) return;
+    if (_fvUrl) URL.revokeObjectURL(_fvUrl);
+    _fvUrl = URL.createObjectURL(blob);
+    dl.href = _fvUrl;
+    dl.download = clean;
+    dl.classList.remove('is-off');
+    if (ext === 'pdf') {
+      const pdfjs = await loadPdfJs();
+      const doc = await pdfjs.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
+      if (seq !== _fvSeq) return;
+      body.innerHTML = '<div class="fv-pages"></div>';
+      const pages = body.firstChild;
+      const width = Math.min(860, body.clientWidth - 32) || 600;
+      for (let i = 1; i <= doc.numPages; i++) {
+        const page = await doc.getPage(i);
+        if (seq !== _fvSeq) return;
+        const scale = width / page.getViewport({ scale: 1 }).width;
+        const vp = page.getViewport({ scale: scale * (window.devicePixelRatio || 1) });
+        const canvas = document.createElement('canvas');
+        canvas.width = vp.width; canvas.height = vp.height;
+        canvas.style.width = `${width}px`;
+        canvas.className = 'fv-page';
+        pages.appendChild(canvas);
+        await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+      }
+    } else if (['png', 'jpg', 'jpeg'].includes(ext)) {
+      body.innerHTML = `<div class="fv-pages"><img class="fv-page" src="${_fvUrl}" alt="${esc(clean)}"></div>`;
+    } else if (ext === 'docx') {
+      const docx = await loadDocxPreview();
+      if (seq !== _fvSeq) return;
+      const view = await fvPageBreaks(blob);
+      if (seq !== _fvSeq) return;
+      body.innerHTML = '<div class="fv-docx"></div>';
+      await docx.renderAsync(view, body.firstChild, null, { className: 'fvdoc', inWrapper: true, ignoreLastRenderedPageBreak: true, breakPages: true });
+      // Pages are A4 wide: on a narrow screen they are shrunk to fit
+      const page = body.querySelector('section.fvdoc');
+      const room = body.clientWidth - 32;
+      if (page && page.offsetWidth > room) body.firstChild.style.zoom = String(Math.max(0.35, room / page.offsetWidth));
+    } else {
+      body.innerHTML = `<div class="fv-msg"><strong>This file cannot be shown here</strong><span>Download it to open it on your computer.</span></div>`;
+    }
+  } catch (e) {
+    if (seq !== _fvSeq) return;
+    body.innerHTML = `<div class="fv-msg"><strong>${esc(e.message || 'The file could not be opened')}</strong><span>${_fvUrl ? 'You can still download it.' : 'Try again in a moment.'}</span></div>`;
+  }
+}
+
+// Word starts a page with "page break before" on its first paragraph; the
+// viewer splits pages only at page breaks, so for showing it (not for the
+// download) each of those gets one
+async function fvPageBreaks(blob) {
+  try {
+    const zip = await window.JSZip.loadAsync(blob);
+    const f = zip.file('word/document.xml');
+    if (!f) return blob;
+    const xml = await f.async('string');
+    const out = xml.replace(/(<w:pPr>(?:(?!<\/w:pPr>)[\s\S])*?<w:pageBreakBefore(?: w:val="(?:1|true|on)")?\/>(?:(?!<\/w:pPr>)[\s\S])*?<\/w:pPr>)/g,
+      '$1<w:r><w:br w:type="page"/></w:r>');
+    if (out === xml) return blob;
+    zip.file('word/document.xml', out);
+    return await zip.generateAsync({ type: 'blob' });
+  } catch { return blob; }
+}
+
+function fvClose() {
+  _fvSeq++;
+  closeModal('fileViewModal');
+  document.getElementById('fvBody').innerHTML = '';
+  if (_fvUrl) { URL.revokeObjectURL(_fvUrl); _fvUrl = null; }
 }
 
 // ── PDF viewer (pdf.js, served from this site) ──
@@ -14862,7 +15108,7 @@ function openSetPinModal(empId, empName) {
 // withdraw it until the office invoices it, then follows it to paid here.
 const MD_SYM = { GBP: '£', USD: '$', EUR: '€', AED: 'AED ', PHP: '₱' };
 const MD_MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-let _md = { deals: [], events: [], currencies: ['GBP'], canAdd: false, year: null, picked: new Set(), custom: false, pkgs: {} };
+let _md = { deals: [], events: [], currencies: ['GBP'], canAdd: false, year: null, picked: new Set(), custom: false, pkgs: {}, withdrawn: [] };
 
 function mdMoney(n, cur) {
   const v = Number(n || 0);
@@ -14901,12 +15147,14 @@ function mdTake(data) {
   _md.events = data.events || [];
   _md.currencies = data.currencies || ['GBP'];
   _md.canAdd = !!data.can_add;
+  _md.withdrawn = data.withdrawn || [];
 }
 
 async function loadMyDealsPage() {
   const root = document.getElementById('mdRoot');
   if (!root) return;
   if (!_md.deals.length && !_md.events.length) root.innerHTML = '<div class="md-loading">Loading…</div>';
+  pkgLoad();   // the brochure packages, ready for the deal window
   try {
     const res = await fetch('/api/my-deals');
     if (!res.ok) throw new Error();
@@ -14918,9 +15166,11 @@ async function loadMyDealsPage() {
 function mdRender() {
   const root = document.getElementById('mdRoot');
   if (!root) return;
-  const years = [...new Set(_md.deals.map(mdYearOf).concat(new Date().getFullYear() + (new Date().getMonth() >= 8 ? 1 : 0)))].sort((a, b) => b - a);
+  const wdYear = w => mdYearOf({ fiscal_year: w.fiscal_year, deal_month: w.deal_month, created_at: w.withdrawn_at });
+  const years = [...new Set(_md.deals.map(mdYearOf).concat(_md.withdrawn.map(wdYear), new Date().getFullYear() + (new Date().getMonth() >= 8 ? 1 : 0)))].sort((a, b) => b - a);
   if (!_md.year || !years.includes(_md.year)) _md.year = years[0];
   const list = _md.deals.filter(d => mdYearOf(d) === _md.year);
+  const gone = _md.withdrawn.filter(w => wdYear(w) === _md.year);
   const live = list.filter(d => !d.cancelled);
 
   // Totals per currency, shown side by side when a seller works in several.
@@ -14952,7 +15202,7 @@ function mdRender() {
 
     <div class="md-flow" aria-hidden="true">
       <span><i>1</i>You add the deal</span><b></b>
-      <span><i>2</i>The office invoices it</span><b></b>
+      <span><i>2</i>It is invoiced</span><b></b>
       <span><i>3</i>The client pays</span>
     </div>
 
@@ -14965,7 +15215,23 @@ function mdRender() {
         <span>${_md.canAdd ? 'Add a deal when it is signed. The office sees it in the Deal Tracker straight away.' : 'Deals you sell appear here.'}</span>
         ${_md.canAdd ? '<button class="btn btn-primary btn-sm" onclick="mdOpen()">+ Add your first deal</button>' : ''}
       </div>`}
-    </div>`;
+    </div>
+    ${gone.length ? `<div class="md-wd">
+      <h3 class="md-wd-h">Withdrawn <span>${gone.length}</span></h3>
+      <p class="md-wd-sub">Out of the Deal Tracker and your totals. Your managers can see why, and can put one back.</p>
+      <div class="md-card">${gone.map(mdWithdrawnHtml).join('')}</div>
+    </div>` : ''}`;
+}
+
+// A deal the seller withdrew: what it was, when, and the reason they gave
+function mdWithdrawnHtml(w) {
+  const evs = w.events || [];
+  const when = new Date(w.withdrawn_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  return `<div class="md-wd-item">
+    <div class="md-wd-top"><span class="md-co">${esc(w.company)}</span><span class="md-val">${w.amount != null ? mdMoney(w.amount, w.currency) : ''}</span></div>
+    <div class="md-wd-meta">${evs.length ? esc(evs.map(e => e.event_name).filter(Boolean).join(', ')) + ' · ' : ''}Withdrawn ${esc(when)}</div>
+    <div class="md-wd-reason">${esc(w.reason)}</div>
+  </div>`;
 }
 
 function mdRowHtml(d) {
@@ -14976,19 +15242,21 @@ function mdRowHtml(d) {
   const pm = parseDealMonth(d.deal_month);
   const month = pm ? `${MD_MONTHS[pm.month - 1]} ${pm.year}` : (d.deal_month || '—');
   const paidLine = s.key === 'part' ? `<small>${mdMoney(d.paid_inc_vat, d.currency)} of ${mdMoney(d.amount + (d.tax_vat || 0), d.currency)} in</small>` : '';
-  return `<tr class="md-row${d.locked ? ' is-locked' : ''}" ${d.locked ? `title="The office has invoiced this deal. Ask them if something needs changing."` : `onclick="mdOpen(${d.id})" tabindex="0" onkeydown="if(event.key==='Enter')mdOpen(${d.id})"`}>
+  return `<tr class="md-row${d.locked ? ' is-locked' : ''}" ${d.locked ? `title="This deal has been invoiced. Ask the office if something needs changing."` : `onclick="mdOpen(${d.id})" tabindex="0" onkeydown="if(event.key==='Enter')mdOpen(${d.id})"`}>
     <td><span class="md-co">${esc(d.company)}</span>${d.contact_name ? `<small>${esc(d.contact_name)}</small>` : ''}</td>
     <td class="md-evs" title="${esc(evs.map(e => e.event_name).join(', '))}">${evTxt}${pkg ? `<small>${esc(pkg)}</small>` : ''}</td>
     <td class="md-when">${esc(month)}</td>
     <td class="dt-r md-val">${mdMoney(d.amount, d.currency)}${paidLine}</td>
     <td><span class="md-pill md-pill--${s.key}">${s.label}</span>${d.invoice_number ? `<small class="md-inv">${esc(d.invoice_number)}</small>` : ''}</td>
-    <td class="md-act">${d.locked ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-label="Locked"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>' : '<span class="md-edit">Edit</span>'}</td>
+    <td class="md-act"><button type="button" class="md-inv-btn" onclick="event.stopPropagation();mdInvoice(${d.id})" onkeydown="event.stopPropagation()" title="${d.locked ? 'Preview or download the invoice and agreement again' : 'Make the invoice and agreement for this deal'}">Invoice</button>${d.locked ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-label="Locked"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>' : '<span class="md-edit">Edit</span>'}</td>
   </tr>`;
 }
 
 function mdOpen(id) {
   const d = id ? _md.deals.find(x => x.id === id) : null;
   if (id && (!d || d.locked)) return;
+  // The brochure's packages and prices (loaded once; the boxes work without them)
+  if (!_pkgCatalog) pkgLoad().then(() => { if (document.getElementById('myDealModal').classList.contains('open')) mdUpdateSplit(true); });
   document.getElementById('mdEditId').value = d ? d.id : '';
   document.getElementById('mdModalTitle').textContent = d ? 'Edit deal' : 'Add a deal';
   document.getElementById('mdSaveBtn').textContent = d ? 'Save changes' : 'Add deal';
@@ -14996,17 +15264,25 @@ function mdOpen(id) {
   document.getElementById('mdCompany').value = d ? d.company : '';
   document.getElementById('mdContact').value = d ? d.contact_name : '';
   document.getElementById('mdAmount').value = d ? d.amount : '';
+  document.getElementById('mdAmount').dataset.auto = '';
   document.getElementById('mdVat').value = d && d.tax_vat != null ? d.tax_vat : '';
   document.getElementById('mdNotes').value = d ? d.notes : '';
   // A saved deal with different amounts or packages per event reopens in
-  // custom split; one package on an even split fills the Package field.
+  // custom split; one package on an even split fills the Package fields.
   const evs = d ? (d.events || []) : [];
   const share = evs.length ? d.amount / evs.length : 0;
   const label0 = evs[0] ? (evs[0].package_label || '') : '';
-  _md.custom = evs.length > 1 && !evs.every(e => (e.package_label || '') === label0 && Math.abs((parseFloat(e.allocated_amount) || 0) - share) <= 0.011);
+  const details0 = evs[0] ? (evs[0].package_details || '') : '';
+  _md.custom = evs.length > 1 && !evs.every(e => (e.package_label || '') === label0 && (e.package_details || '') === details0
+    && Math.abs((parseFloat(e.allocated_amount) || 0) - share) <= 0.011);
   _md.pkgs = {};
-  evs.forEach(e => { _md.pkgs[e.event_id] = { amount: parseFloat(e.allocated_amount) || 0, label: e.package_label || '' }; });
+  evs.forEach(e => { _md.pkgs[e.event_id] = { amount: parseFloat(e.allocated_amount) || 0, label: e.package_label || '', details: e.package_details || '' }; });
   document.getElementById('mdPackage').value = _md.custom ? '' : label0;
+  document.getElementById('mdPackageDetails').value = _md.custom ? '' : details0;
+  document.getElementById('mdBrochureNote').textContent = '';
+  const wrap = document.getElementById('mdBrochureWrap');
+  wrap.dataset.series = ''; wrap.dataset.n = '';
+  document.getElementById('mdPkgs').dataset.sig = '';
   document.getElementById('mdCurrency').innerHTML = _md.currencies.map(c => `<option value="${c}">${(MD_SYM[c] || '').trim() && MD_SYM[c].trim() !== c ? MD_SYM[c] + ' ' : ''}${c}</option>`).join('');
   document.getElementById('mdCurrency').value = d ? d.currency : 'GBP';
 
@@ -15052,30 +15328,43 @@ function mdToggleEvent(id, on) {
   mdRenderEventPicker();
 }
 
+// One package for all the events, or a package, amount and details for each.
+// Switching keeps what was typed: each event starts from the one package and
+// an even share, and back again the package stays when every event had it.
 function mdSetSplitMode(custom) {
+  if (_md.custom === custom) return;
   _md.custom = custom;
+  const label = document.getElementById('mdPackage');
+  const details = document.getElementById('mdPackageDetails');
+  const ids = [..._md.picked];
   if (custom) {
-    // Start from the even split, keeping anything already typed.
     const amt = parseFloat(document.getElementById('mdAmount').value) || 0;
-    const ids = [..._md.picked];
-    const label = document.getElementById('mdPackage').value.trim();
     ids.forEach(id => {
-      const p = _md.pkgs[id] || (_md.pkgs[id] = { amount: 0, label: '' });
+      const p = _md.pkgs[id] || (_md.pkgs[id] = { amount: 0, label: '', details: '' });
       if (!p.amount) p.amount = Math.round(amt / ids.length * 100) / 100;
-      if (!p.label) p.label = label;
+      if (!p.label) p.label = label.value.trim();
+      if (!p.details) p.details = details.value.trim();
     });
+  } else {
+    const labels = [...new Set(ids.map(id => ((_md.pkgs[id] && _md.pkgs[id].label) || '').trim()).filter(Boolean))];
+    if (labels.length === 1) label.value = labels[0];
+    const sets = [...new Set(ids.map(id => ((_md.pkgs[id] && _md.pkgs[id].details) || '').trim()).filter(Boolean))];
+    if (sets.length === 1) details.value = sets[0];
+    document.getElementById('mdBrochureWrap').dataset.series = '';
   }
-  mdUpdateSplit();
+  mdUpdateSplit(true);
 }
 
 function mdPkgInput(id, field, value) {
-  const p = _md.pkgs[id] || (_md.pkgs[id] = { amount: 0, label: '' });
-  if (field === 'amount') p.amount = parseFloat(value) || 0; else p.label = value;
-  mdUpdateSplitLeft();
+  const p = _md.pkgs[id] || (_md.pkgs[id] = { amount: 0, label: '', details: '' });
+  if (field === 'amount') p.amount = parseFloat(value) || 0; else p[field] = value;
+  if (field === 'amount') mdUpdateSplitLeft();
 }
 
-// Money line, split switch and (in custom mode) one row per picked event.
-function mdUpdateSplit() {
+// Money line, split switch, and the package: one for all the events (with the
+// brochure's packages when they share one), or one row per event.
+// `redraw` rebuilds the per-event rows even when the events have not changed.
+function mdUpdateSplit(redraw) {
   const el = document.getElementById('mdSplit');
   if (!el) return;
   const n = _md.picked.size;
@@ -15091,27 +15380,150 @@ function mdUpdateSplit() {
     ? `Invoice total <strong>${mdMoney(amt + vat, cur)}</strong>${vat ? ` <span class="md-muted">(${mdMoney(amt, cur)} + ${mdMoney(vat, cur)} VAT)</span>` : ''}` : '';
 
   const multi = n > 1;
-  document.getElementById('mdSplitMode').classList.toggle('hidden', !multi);
-  document.querySelectorAll('#mdSplitMode button').forEach(b => b.classList.toggle('active', (b.dataset.v === 'custom') === _md.custom));
-  document.getElementById('mdPackageWrap').classList.toggle('md-off', _md.custom && multi);
-  const box = document.getElementById('mdPkgs');
   const custom = multi && _md.custom;
+  document.getElementById('mdSplitMode').classList.toggle('hidden', !multi);
+  document.querySelectorAll('#mdSplitMode button').forEach(b => {
+    const on = (b.dataset.v === 'custom') === _md.custom;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+  document.getElementById('mdPkgOne').classList.toggle('hidden', custom);
+  const box = document.getElementById('mdPkgs');
   box.classList.toggle('hidden', !custom);
   if (custom) {
-    const sym = (MD_SYM[cur] || cur + ' ').trim();
-    box.innerHTML = [..._md.picked].map(id => {
-      const e = _md.events.find(x => x.id === id);
-      const p = _md.pkgs[id] || { amount: 0, label: '' };
-      return `<div class="md-pkg">
-        <div class="md-pkg-name">${esc(e ? e.name : 'Event')}</div>
-        <div class="md-pkg-fields">
-          <label class="md-pkg-amt"><span>${esc(sym)}</span><input type="number" min="0" step="0.01" value="${p.amount || ''}" placeholder="0.00" aria-label="Amount for ${esc(e ? e.name : 'event')}" oninput="mdPkgInput(${id},'amount',this.value)"></label>
-          <input type="text" maxlength="80" value="${esc(p.label || '')}" placeholder="Package" aria-label="Package for ${esc(e ? e.name : 'event')}" oninput="mdPkgInput(${id},'label',this.value)">
-        </div>
-      </div>`;
-    }).join('');
+    // Rebuilt only when the events, currency or catalogue change (or asked),
+    // so typing the deal value does not reset the boxes
+    const sig = [...[..._md.picked], cur, _pkgCatalog ? 'p' : ''].join(',');
+    if (redraw || box.dataset.sig !== sig) { box.dataset.sig = sig; mdRenderPkgRows(); }
+  } else {
+    box.dataset.sig = '';
+    mdSyncBrochure();
   }
   mdUpdateSplitLeft();
+}
+
+// Custom split: for each event, a package from its brochure (which fills the
+// name, what it includes and the price), the amount, name and details
+function mdRenderPkgRows() {
+  const cur = document.getElementById('mdCurrency').value || 'GBP';
+  const sym = (MD_SYM[cur] || cur + ' ').trim();
+  document.getElementById('mdPkgs').innerHTML = [..._md.picked].map(id => {
+    const e = _md.events.find(x => x.id === id);
+    const name = e ? e.name : 'Event';
+    const p = _md.pkgs[id] || { amount: 0, label: '', details: '' };
+    const seriesId = e ? pkgSeriesId(e) : null;
+    return `<div class="md-pkg">
+      <div class="md-pkg-name" title="${esc(name)}">${esc(name)}</div>
+      ${seriesId ? `<div class="md-pkg-brochure"><select data-search aria-label="Package from the brochure for ${esc(name)}" onchange="mdUseRowPackage(${id}, '${esc(seriesId)}', this.value)">${pkgOptions(seriesId, p.label)}</select></div>` : ''}
+      <div class="md-pkg-fields">
+        <label class="md-pkg-amt" style="--md-sym:${sym.length}"><span>${esc(sym)}</span><input type="number" min="0" step="0.01" value="${p.amount || ''}" placeholder="0.00" aria-label="Amount for ${esc(name)}" oninput="mdPkgInput(${id},'amount',this.value)"></label>
+        <input type="text" maxlength="80" value="${esc(p.label || '')}" placeholder="Package name" aria-label="Package for ${esc(name)}" oninput="mdPkgInput(${id},'label',this.value)">
+      </div>
+      <textarea class="md-pkg-details" rows="2" maxlength="4000" placeholder="What it includes, one per line (goes on the invoice)" aria-label="What the package for ${esc(name)} includes" oninput="mdPkgInput(${id},'details',this.value)">${esc(p.details || '')}</textarea>
+    </div>`;
+  }).join('');
+}
+
+// A brochure package picked for one event: its name, what it includes and,
+// in pounds, its price. The deal value follows the amounts while it is empty
+// or was filled this way; a value typed by hand is kept.
+function mdUseRowPackage(id, seriesId, pkgId) {
+  const p = pkgFind(seriesId, pkgId);
+  if (!p) return;
+  const row = _md.pkgs[id] || (_md.pkgs[id] = { amount: 0, label: '', details: '' });
+  row.label = p.name;
+  row.details = p.bullets.join('\n');
+  const filledBefore = row.auto != null && row.amount === row.auto;
+  const gbp = (document.getElementById('mdCurrency').value || 'GBP') === 'GBP';
+  if (p.price && gbp) { row.amount = p.price; row.auto = p.price; }
+  else if (filledBefore) { row.amount = 0; row.auto = null; }
+  const amountEl = document.getElementById('mdAmount');
+  if (!amountEl.value || amountEl.value === amountEl.dataset.auto) {
+    const sum = Math.round([..._md.picked].reduce((t, x) => t + ((_md.pkgs[x] && _md.pkgs[x].amount) || 0), 0) * 100) / 100;
+    amountEl.value = sum ? String(sum) : '';
+    amountEl.dataset.auto = amountEl.value;
+  }
+  mdUpdateSplit(true);
+  if (!p.price) showToast(`${p.name} is ${p.price_text} + VAT: type the agreed amount for this event.`);
+  else if (!gbp) showToast(`The brochure price is ${pkgPrice(p)}, in pounds. Type the amount in this deal's currency.`);
+}
+
+// One package for every event: offered from the brochure when the events
+// picked all come from one
+function mdBrochureState() {
+  const evs = [..._md.picked].map(id => _md.events.find(e => e.id === id)).filter(Boolean);
+  const series = [...new Set(evs.map(e => pkgSeriesId(e)))];
+  if (!evs.length || (series.length === 1 && !series[0])) return { id: null, n: evs.length };
+  if (series.length === 1) return { id: series[0], n: evs.length };
+  return { id: null, n: evs.length, mixed: true };
+}
+
+function mdSyncBrochure() {
+  const wrap = document.getElementById('mdBrochureWrap');
+  const sel = document.getElementById('mdBrochurePkg');
+  const note = document.getElementById('mdBrochureNote');
+  const st = _pkgCatalog ? mdBrochureState() : { id: null };
+  wrap.hidden = !st.id;
+  if (st.mixed) {
+    wrap.dataset.series = '';
+    note.textContent = 'These events come from different brochures. To pick a package for each one, use Custom split.';
+    return;
+  }
+  if (!st.id) { if (wrap.dataset.series) note.textContent = ''; wrap.dataset.series = ''; return; }
+  if (wrap.dataset.series !== st.id) {
+    wrap.dataset.series = st.id;
+    wrap.dataset.n = st.n;
+    sel.innerHTML = pkgOptions(st.id, document.getElementById('mdPackage').value);
+    note.textContent = '';
+    return;
+  }
+  // More or fewer events on the same package: its price follows
+  if (String(st.n) !== wrap.dataset.n) {
+    wrap.dataset.n = st.n;
+    const p = pkgFind(st.id, sel.value);
+    if (p && p.name === document.getElementById('mdPackage').value.trim()) mdBrochurePrice(p);
+  }
+}
+
+function mdUseBrochurePackage(pkgId, force) {
+  const p = pkgFind(document.getElementById('mdBrochureWrap').dataset.series, pkgId);
+  if (!p) return;
+  if (!force) {
+    document.getElementById('mdPackage').value = p.name;
+    document.getElementById('mdPackageDetails').value = p.bullets.join('\n');
+  }
+  mdBrochurePrice(p, force);
+}
+
+// The brochure price times the events fills the deal value when it is empty
+// or was filled this way; a value typed by hand is kept, with an offer to use it
+function mdBrochurePrice(p, force) {
+  const n = Math.max(1, mdBrochureState().n);
+  const amountEl = document.getElementById('mdAmount');
+  const note = document.getElementById('mdBrochureNote');
+  const was = parseFloat(amountEl.value) || 0;
+  const autoNow = amountEl.dataset.auto && amountEl.value === amountEl.dataset.auto;
+  const gbp = (document.getElementById('mdCurrency').value || 'GBP') === 'GBP';
+  note.innerHTML = '';
+  if (!p.price) {
+    if (autoNow) amountEl.value = '';
+    amountEl.dataset.auto = '';
+    note.textContent = `${p.price_text} + VAT per event: type the agreed value.`;
+  } else if (!gbp) {
+    if (autoNow) amountEl.value = '';
+    amountEl.dataset.auto = '';
+    note.textContent = `The brochure price is ${pkgPrice(p)} per event, in pounds. Type the value in this deal's currency.`;
+  } else {
+    const total = Math.round(p.price * n * 100) / 100;
+    if (force || !was || autoNow) {
+      amountEl.value = String(total);
+      amountEl.dataset.auto = amountEl.value;
+      note.textContent = `Deal value set to ${pkgPrice(p)} per event${n > 1 ? ` for ${n} events` : ''}.`;
+    } else if (Math.abs(was - total) >= 0.005) {
+      note.innerHTML = `The brochure price is ${esc(pkgPrice(p))} per event${n > 1 ? esc(`, ${mdMoney(total, 'GBP')} for ${n} events`) : ''}. The value you typed is kept. <button type="button" class="dm-link" onclick="mdUseBrochurePackage('${esc(p.id)}', true)">Use ${esc(mdMoney(total, 'GBP'))}</button>`;
+    }
+  }
+  mdUpdateSplit();
 }
 
 // How much of the deal value is still to allocate in a custom split.
@@ -15124,7 +15536,8 @@ function mdUpdateSplitLeft() {
   const sum = [..._md.picked].reduce((t, id) => t + ((_md.pkgs[id] && _md.pkgs[id].amount) || 0), 0);
   const left = Math.round((amt - sum) * 100) / 100;
   el.className = 'md-split-left ' + (Math.abs(left) < 0.01 ? 'is-ok' : 'is-off');
-  el.textContent = Math.abs(left) < 0.01 ? 'Adds up' : left > 0 ? `${mdMoney(left, cur)} left to allocate` : `${mdMoney(-left, cur)} over`;
+  el.textContent = Math.abs(left) < 0.01 ? '✓ The amounts add up to the deal value'
+    : left > 0 ? `${mdMoney(left, cur)} of the deal value left to allocate` : `${mdMoney(-left, cur)} more than the deal value`;
 }
 
 async function mdSave() {
@@ -15137,11 +15550,15 @@ async function mdSave() {
     deal_month: document.getElementById('mdMonth').value,
     tax_vat: document.getElementById('mdVat').value === '' ? null : parseFloat(document.getElementById('mdVat').value),
     package_label: document.getElementById('mdPackage').value.trim(),
+    package_details: document.getElementById('mdPackageDetails').value.trim(),
     notes: document.getElementById('mdNotes').value.trim(),
     event_ids: [..._md.picked],
   };
   if (_md.custom && body.event_ids.length > 1) {
-    body.packages = body.event_ids.map(id => ({ event_id: id, amount: (_md.pkgs[id] && _md.pkgs[id].amount) || 0, package_label: ((_md.pkgs[id] && _md.pkgs[id].label) || '').trim() }));
+    body.packages = body.event_ids.map(id => {
+      const p = _md.pkgs[id] || {};
+      return { event_id: id, amount: p.amount || 0, package_label: (p.label || '').trim(), package_details: (p.details || '').trim() };
+    });
     const sum = body.packages.reduce((t, p) => t + p.amount, 0);
     if (Math.abs(sum - body.amount) > 0.01) { showToast('The split has to add up to the deal value', 'error'); return; }
   }
@@ -15166,17 +15583,66 @@ async function mdSave() {
   } finally { btn.disabled = false; }
 }
 
-async function mdDelete() {
+// Withdraw: the seller says why, so the managers can see it under Withdrawn deals
+const MD_WD_REASONS = ['The client pulled out', 'Budget not approved', 'Added by mistake', 'A duplicate of another deal', 'Replaced by a new deal'];
+
+function mdDelete() {
   const id = parseInt(document.getElementById('mdEditId').value, 10);
   const d = _md.deals.find(x => x.id === id);
-  if (!d || !await showConfirm(`Withdraw the ${d.company} deal? It is removed from the Deal Tracker.`)) return;
-  const res = await fetch(`/api/my-deals/${id}`, { method: 'DELETE' });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) { showToast(data.error || 'Could not withdraw the deal', 'error'); return; }
-  _md.deals = _md.deals.filter(x => x.id !== id);
-  closeModal('myDealModal');
-  showToast('Deal withdrawn', 'success');
-  mdRender();
+  if (!d) return;
+  document.getElementById('mdWdSub').textContent = `${d.company} · ${mdMoney(d.amount, d.currency)}`;
+  document.getElementById('mdWdReason').value = '';
+  document.getElementById('mdWdChips').innerHTML = MD_WD_REASONS.map(r =>
+    `<button type="button" class="md-wd-chip" aria-pressed="false" onclick="mdWdPick(this)">${esc(r)}</button>`).join('');
+  mdWdCheck();
+  openModal('mdWithdrawModal');
+  setTimeout(() => document.getElementById('mdWdReason').focus(), 50);
+}
+
+// A quick reason fills the box (replacing another quick reason), ready to add to
+function mdWdPick(btn) {
+  const box = document.getElementById('mdWdReason');
+  const now = box.value.trim();
+  if (!now || MD_WD_REASONS.includes(now)) box.value = btn.textContent;
+  else if (!now.toLowerCase().startsWith(btn.textContent.toLowerCase())) box.value = `${btn.textContent}. ${now}`;
+  mdWdCheck();
+  box.focus();
+  box.setSelectionRange(box.value.length, box.value.length);
+}
+
+function mdWdCheck() {
+  const v = document.getElementById('mdWdReason').value.trim();
+  document.getElementById('mdWdBtn').disabled = v.length < 3;
+  document.querySelectorAll('#mdWdChips .md-wd-chip').forEach(c => {
+    const on = v.toLowerCase().startsWith(c.textContent.toLowerCase());
+    c.classList.toggle('on', on);
+    c.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+}
+
+async function mdWithdrawConfirm() {
+  const id = parseInt(document.getElementById('mdEditId').value, 10);
+  const reason = document.getElementById('mdWdReason').value.trim();
+  if (reason.length < 3) { showToast('Say why the deal is being withdrawn', 'error'); return; }
+  const btn = document.getElementById('mdWdBtn');
+  btn.disabled = true;
+  try {
+    const res = await fetch(`/api/my-deals/${id}/withdraw`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { showToast(data.error || 'Could not withdraw the deal', 'error'); btn.disabled = false; return; }
+    closeModal('mdWithdrawModal');
+    closeModal('myDealModal');
+    showToast('Deal withdrawn · your managers can see why', 'success');
+    await loadMyDealsPage();
+  } catch { showToast('Could not withdraw the deal', 'error'); btn.disabled = false; }
+}
+
+// The invoice and agreement for one of the seller's own deals: the office's
+// invoice window, for this deal only
+function mdInvoice(id) {
+  openInvoiceGenModal(id, true);
 }
 
 // ── Invoice Generator ──────────────────────────────────────────────────────────
@@ -15191,6 +15657,9 @@ let _igSplit = false; // a package for each event
 let _igRows = {};     // in a split, per event: { label, details, amount, auto }
 let _igOther = 0;     // numbers the events typed in by hand
 let _igEventsLoaded = false; // the events list came in, so the ticks can be saved
+let _igDeal = null;   // the deal the window is for
+let _igStaff = false; // opened from the staff portal, for the seller's own deal
+let _igLocked = false; // staff portal: the deal is invoiced, so preview and download only
 
 const igSym = () => document.getElementById('igEventsChecks')?.dataset.sym || '£';
 const igLines = v => String(v || '').split('\n').map(x => x.trim()).filter(Boolean);
@@ -15302,7 +15771,7 @@ function igRenderRows() {
 function igAddEvent(btn) {
   if (!_igSplit) igToggleSplit();
   const taken = new Set(igSelected().filter(s => s.ev).map(s => s.ev.id));
-  const deal = dealsData.find(d => d.id === parseInt(document.getElementById('igDealId').value, 10));
+  const deal = _igDeal;
   evAddPicker(btn, _igEvents, taken, deal ? dealYearOf(deal) : '', v => {
     if (v === 'other') { igAddOtherEvent(); return; }
     const cb = document.querySelector(`#igEventsChecks input[type="checkbox"][value="${CSS.escape(v)}"]`);
@@ -15427,7 +15896,7 @@ function igBrochurePrice(p, force) {
 // same as the deal modal's Use Next
 async function igUseNextInvoice() {
   try {
-    const res = await fetch('/api/deals/last-invoice');
+    const res = await fetch(_igStaff ? '/api/my-deals/next-invoice' : '/api/deals/last-invoice');
     const d = res.ok ? await res.json() : {};
     if (d.invoice_number && d.next_number) {
       const prefix = d.invoice_number.replace(/\d+$/, '');
@@ -15435,7 +15904,7 @@ async function igUseNextInvoice() {
       return;
     }
   } catch { /* fall through to cached value */ }
-  const el = document.getElementById('dealNextInvNum');
+  const el = !_igStaff && document.getElementById('dealNextInvNum');
   if (el && el.textContent) document.getElementById('igInvoiceNum').value = el.textContent;
   else showToast('No previous invoice number found', 'error');
 }
@@ -15478,10 +15947,21 @@ function igCollectEventObjs() {
   });
 }
 
-async function openInvoiceGenModal(dealId) {
-  const deal = dealsData.find(d => d.id === dealId);
+// staff: opened from My deals in the staff portal, for one of the seller's own
+// deals (its events come with the page; saving goes through their own routes)
+async function openInvoiceGenModal(dealId, staff) {
+  const deal = staff ? _md.deals.find(d => d.id === dealId) : dealsData.find(d => d.id === dealId);
   if (!deal) return;
-  try {
+  _igDeal = deal;
+  _igStaff = !!staff;
+  _igLocked = _igStaff && !!deal.locked;
+  // What an invoiced deal's window made read only last time opens again
+  document.querySelectorAll('#invoiceGenModal [data-ig-lock]').forEach(el => { el.disabled = false; el.removeAttribute('data-ig-lock'); });
+  if (_igStaff) {
+    await pkgLoad();
+    _igEvents = _md.events.filter(ev => ev && ev.name);
+    _igEventsLoaded = true;
+  } else try {
     _igEventsLoaded = false;
     const [r] = await Promise.all([fetch('/api/portfolio-events'), pkgLoad()]);
     const list = r.ok ? await r.json() : null;
@@ -15552,7 +16032,39 @@ async function openInvoiceGenModal(dealId) {
   igKindChanged();
   igApplySplit();
   igRecalcTotals(false);
+  igStaffMode();
   document.getElementById('invoiceGenModal').classList.add('open');
+}
+
+// The window from the staff portal: saving puts the invoice on the seller's
+// deal; once a deal is invoiced it can be previewed and downloaded again, but
+// what it says is the office's to change.
+function igStaffMode() {
+  const modal = document.getElementById('invoiceGenModal');
+  document.getElementById('igTitle').textContent = _igStaff ? 'Invoice and agreement' : 'Generate invoice';
+  const note = document.getElementById('igStaffNote');
+  note.classList.toggle('hidden', !_igStaff);
+  note.classList.toggle('is-locked', _igLocked);
+  note.textContent = !_igStaff ? ''
+    : _igLocked ? 'This deal has been invoiced. You can preview and download it again; ask the office if something needs changing.'
+    : 'Saving with an invoice number marks the deal as invoiced. After that only the office can change it.';
+  // Invoiced: everything but What to make and the paid copy is read only
+  if (_igLocked) {
+    modal.querySelectorAll('.modal input, .modal select, .modal textarea, .modal button').forEach(el => {
+      if (el.disabled || el.closest('.modal-header') || el.closest('#igPaidBox') || el.name === 'igKind'
+          || ['igPreviewBtn', 'igCancelBtn', 'igSaveGenBtn'].includes(el.id)) return;
+      el.disabled = true;
+      el.setAttribute('data-ig-lock', '');
+    });
+  }
+  modal.classList.toggle('ig-is-locked', _igLocked);
+  document.getElementById('igSaveBtn').classList.toggle('hidden', _igLocked);
+  document.getElementById('igPreviewSaveBtn').classList.toggle('hidden', _igLocked);
+  const gen = _igLocked ? 'Download' : 'Save &amp; generate';
+  document.getElementById('igSaveGenBtn').innerHTML = gen;
+  document.getElementById('igPreviewGenBtn').innerHTML = gen;
+  document.getElementById('igSaveGenBtn').title = _igLocked ? 'Download what you picked under What to make'
+    : 'Save them on the deal, then download what you picked under What to make';
 }
 
 function closeInvoiceGenModal() {
@@ -15604,7 +16116,7 @@ function igCollectPayload() {
     // Split payment: each month and how much (none on a paid copy, which is paid in full)
     payment_plan:   igPlanOn() && !(document.getElementById('igPaid').checked && igKind() !== 'agreement') ? igPlanRead() : [],
     // The deal's own currency, so the document prints its sign (pounds when none is set).
-    currency:       (dealsData.find(d => d.id === parseInt(document.getElementById('igDealId').value, 10)) || {}).currency || 'GBP',
+    currency:       (_igDeal && _igDeal.currency) || 'GBP',
   };
 }
 
@@ -15964,7 +16476,9 @@ async function igSaveToDeal(p) {
   const body = { invoice_number: p.invoice_number, amount, tax_vat: vat ? igParseMoney(vat) : null,
     contact_name: p.contact_name, contact_email: p.email, contact_address: p.address,
     invoice_company: p.company_name, invoice_notes: p.additional_notes };
-  if (igIsoDate(p.date)) body.invoice_date = igIsoDate(p.date);
+  // From the staff portal the date goes on only with an invoice number, so
+  // saving the contact details alone leaves the deal open to change
+  if (igIsoDate(p.date) && (!_igStaff || p.invoice_number)) body.invoice_date = igIsoDate(p.date);
   if (!p.paid) {
     // A split payment is paid in full by the end of its last month
     const plan = igPlanOn() ? igPlanRead() : [];
@@ -15982,13 +16496,13 @@ async function igSaveToDeal(p) {
         : { event_id: s.ev.id, amount: dealEvenShare(amount, sel.length), package_label: label, package_details: details };
     });
   }
-  const r = await fetch(`/api/deals/${dealId}/invoice-details`, {
+  const r = await fetch(_igStaff ? `/api/my-deals/${dealId}/invoice-details` : `/api/deals/${dealId}/invoice-details`, {
     method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   }).catch(() => null);
   const out = r ? await r.json().catch(() => ({})) : {};
   if (!r || !r.ok) { showToast(out.error || 'Could not save to the deal', 'error'); return false; }
   // Opened again before the list reloads, the window still shows what was saved
-  const deal = dealsData.find(d => d.id === dealId);
+  const deal = _igDeal && _igDeal.id === dealId ? _igDeal : null;
   if (deal) {
     const own = String(deal.company || deal.title || '').trim().toLowerCase();
     Object.assign(deal, { contact_name: body.contact_name, contact_email: body.contact_email, contact_address: body.contact_address,
@@ -16004,46 +16518,49 @@ async function generateInvoice(download) {
   const paidCopy = document.getElementById('igPaid').checked && igKind() !== 'agreement';
   const planIssue = paidCopy ? '' : igPlanProblem();
   if (planIssue) { showToast(planIssue, 'error'); return; }
+  const payload = igCollectPayload();
+  // Staff portal: an invoice number makes the deal invoiced, theirs no longer to change
+  if (_igStaff && !_igLocked && payload.invoice_number && !(await showConfirm(
+    `Save invoice ${payload.invoice_number} on the ${_igDeal.company} deal? It then counts as invoiced, and only the office can change it.`))) return;
   const btns = ['igSaveBtn', 'igSaveGenBtn'].map(x => document.getElementById(x));
   const btn = btns[download ? 1 : 0];
-  const label = btn.textContent;
+  const label = btn.innerHTML;
   btns.forEach(b => { b.disabled = true; });
-  btn.textContent = 'Saving…';
-
-  const payload = igCollectPayload();
+  btn.textContent = _igLocked ? 'Making…' : 'Saving…';
+  const reload = () => (_igStaff ? loadMyDealsPage() : loadDeals());
 
   try {
-    if (!(await igSaveToDeal(payload))) return;
+    if (!_igLocked && !(await igSaveToDeal(payload))) return;
     if (!download) {
       showToast('Saved to the deal', 'success');
       closeInvoiceGenModal();
-      loadDeals();
+      reload();
       return;
     }
     btn.textContent = 'Generating…';
-    const res = await fetch('/api/generate-invoice', {
+    const res = await fetch(_igStaff ? `/api/my-deals/${_igDeal.id}/document` : '/api/generate-invoice', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
-    if (!res.ok) { showToast('Saved to the deal, but the document could not be made', 'error'); loadDeals(); return; }
+    if (!res.ok) { showToast(_igLocked ? 'The document could not be made' : 'Saved to the deal, but the document could not be made', 'error'); if (!_igLocked) reload(); return; }
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = igFileName(payload);
+    a.download = fileNameOnce(igFileName(payload));
     a.click();
     URL.revokeObjectURL(url);
     const made = payload.doc_kind === 'agreement' ? 'Agreement downloaded'
       : payload.doc_kind === 'invoice' ? (payload.paid ? 'Paid invoice downloaded' : 'Invoice downloaded')
       : (payload.paid ? 'Paid copy downloaded' : 'Invoice and agreement downloaded');
-    showToast(`Saved to the deal. ${made}`, 'success');
+    showToast(_igLocked ? made : `Saved to the deal. ${made}`, 'success');
     closeInvoiceGenModal();
-    loadDeals();
+    if (!_igLocked) reload();
   } catch { showToast(download ? 'Generation failed' : 'Could not save to the deal', 'error'); }
   finally {
     btns.forEach(b => { b.disabled = false; });
-    btn.textContent = label;
+    btn.innerHTML = label;
   }
 }
 
