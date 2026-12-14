@@ -12929,10 +12929,9 @@ async function openDealModal(id, defaultStage) {
   document.getElementById('dealEditId').value = id || '';
   document.getElementById('dealModalTitle').textContent = id ? 'Edit deal' : 'Add deal';
   document.querySelector('#dealModal .modal').classList.toggle('deal-modal-editing', !!id);
-  document.getElementById('dealInv1Preview').textContent = '';
-  document.getElementById('dealInv2Preview').textContent = '';
   document.getElementById('dealInv1File').value = '';
   document.getElementById('dealInv2File').value = '';
+  dmFileRender(1); dmFileRender(2);
   document.getElementById('dealPackageRows').classList.add('hidden');
   document.getElementById('dealPackageRows').innerHTML = '';
   document.getElementById('dealSplitPreview').classList.remove('hidden');
@@ -12994,8 +12993,7 @@ async function openDealModal(id, defaultStage) {
         d.events.forEach(e => { _dealPackages[e.event_id] = { amount: e.allocated_amount, label: e.package_label || '', details: e.package_details || '' }; });
       }
     }
-    if (d.invoice1_name) document.getElementById('dealInv1Preview').textContent = `Current: ${d.invoice1_name}`;
-    if (d.invoice2_name) document.getElementById('dealInv2Preview').textContent = `Current: ${d.invoice2_name}`;
+    dmFileRender(1); dmFileRender(2);
     setDealPayment(d.bank === 'Stripe' ? 'Stripe' : d.bank ? 'HSBC' : '');
   } else {
     document.getElementById('dealTitle').value = '';
@@ -13613,17 +13611,80 @@ function dealPackageEdit(evId, field, value) {
 
 function dealFilePreview(n, input) {
   const file = input.files[0];
-  const previewEl = document.getElementById(`dealInv${n}Preview`);
-  if (!file) { previewEl.textContent = ''; return; }
+  if (!file) return;
   if (file.size > 8 * 1024 * 1024) { showToast('File must be under 8 MB', 'error'); input.value = ''; return; }
-  previewEl.textContent = `Selected: ${file.name}`;
   const reader = new FileReader();
   reader.onload = e => {
     const base64 = e.target.result.split(',')[1];
     if (n === 1) _dealInv1 = { name: file.name, data: base64 };
     else _dealInv2 = { name: file.name, data: base64 };
+    dmFileRender(n);
   };
   reader.readAsDataURL(file);
+}
+
+// The deal window's two file slots: empty, a file on the deal (open, replace,
+// remove), or a file picked here that goes up when the deal is saved
+function dmFileDeal() {
+  const id = parseInt(document.getElementById('dealEditId').value, 10);
+  return id ? dealsData.find(d => d.id === id) || null : null;
+}
+function dmFileRender(n) {
+  const slot = document.getElementById(`dealInv${n}Slot`), body = document.getElementById(`dealInv${n}Body`);
+  if (!slot || !body) return;
+  const deal = dmFileDeal();
+  const pending = n === 1 ? _dealInv1 : _dealInv2;
+  const saved = deal ? deal[`invoice${n}_name`] : null;
+  const name = pending ? pending.name : saved;
+  slot.classList.toggle('is-filled', !!name);
+  slot.classList.toggle('is-pending', !!pending);
+  const label = `Invoice ${n}`;
+  if (!name) {
+    body.innerHTML = `<button type="button" class="dm-file-add" onclick="dmFilePick(${n})">
+      <span class="dm-file-name">${label}</span>
+      <span class="dm-file-hint">+ Attach a PDF or Word file</span></button>`;
+    return;
+  }
+  const shown = fileNameOnce(name);
+  const ext = (String(name).match(/\.([a-z0-9]+)$/i) || [])[1] || '';
+  const kind = /^pdf$/i.test(ext) ? 'PDF' : /^docx?$/i.test(ext) ? 'DOC' : 'FILE';
+  const chip = pending ? (saved ? 'Replaces it on Save' : 'Added on Save') : '✓ Attached';
+  body.innerHTML = `
+    <div class="dm-file-top"><span class="dm-file-name">${label}</span><span class="dm-file-chip">${chip}</span></div>
+    <div class="dm-file-doc">
+      <span class="dm-file-kind" data-kind="${kind}" aria-hidden="true">${kind}</span>
+      ${pending
+        ? `<span class="dm-file-title" title="${esc(shown)}">${esc(shown)}</span>`
+        : `<button type="button" class="dm-file-title dm-file-open" onclick="dmFileOpen(${n})" title="Open ${esc(shown)}">${esc(shown)}</button>`}
+    </div>
+    <div class="dm-file-acts">
+      ${pending
+        ? `<button type="button" class="btn btn-ghost btn-sm" onclick="dmFileUndo(${n})">Undo</button>`
+        : `<button type="button" class="btn btn-ghost btn-sm" onclick="dmFileOpen(${n})">Open</button>
+           <button type="button" class="btn btn-ghost btn-sm" onclick="dmFilePick(${n})">Replace</button>
+           <button type="button" class="btn btn-ghost btn-sm dm-file-remove" onclick="dmFileRemove(${n})">Remove</button>`}
+    </div>`;
+}
+function dmFilePick(n) { document.getElementById(`dealInv${n}File`).click(); }
+function dmFileOpen(n) {
+  const deal = dmFileDeal(), name = deal && deal[`invoice${n}_name`];
+  if (name) fvOpen(`/api/deals/${deal.id}/invoice/${n}`, name, `Invoice ${n}`);
+}
+function dmFileUndo(n) {
+  if (n === 1) _dealInv1 = null; else _dealInv2 = null;
+  document.getElementById(`dealInv${n}File`).value = '';
+  dmFileRender(n);
+}
+async function dmFileRemove(n) {
+  const deal = dmFileDeal();
+  if (!deal) return;
+  if (!(await showConfirm(`Remove ${fileNameOnce(deal[`invoice${n}_name`])} from this deal?`))) return;
+  const res = await fetch(`/api/deals/${deal.id}/invoice/${n}`, { method: 'DELETE' });
+  if (!res.ok) { showToast('Could not remove the file', 'error'); return; }
+  deal[`invoice${n}_name`] = null; deal[`invoice${n}_data`] = null;
+  dmFileRender(n);
+  renderDealsTable();
+  showToast('File removed', 'success');
 }
 
 async function saveDeal() {

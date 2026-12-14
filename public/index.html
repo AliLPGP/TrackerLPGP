@@ -1871,16 +1871,14 @@
       <section class="dm-sec deal-edit-only-row">
         <h3 class="dm-sec-title">Documents</h3>
         <div class="dm-row dm-row--2">
-          <label class="dm-file">
-            <span class="dm-file-name">Invoice 1</span>
-            <span class="dm-file-state" id="dealInv1Preview"></span>
-            <input type="file" id="dealInv1File" accept=".pdf,.doc,.docx" onchange="dealFilePreview(1,this)">
-          </label>
-          <label class="dm-file">
-            <span class="dm-file-name">Invoice 2</span>
-            <span class="dm-file-state" id="dealInv2Preview"></span>
-            <input type="file" id="dealInv2File" accept=".pdf,.doc,.docx" onchange="dealFilePreview(2,this)">
-          </label>
+          <div class="dm-file" id="dealInv1Slot">
+            <div class="dm-file-body" id="dealInv1Body"></div>
+            <input type="file" id="dealInv1File" accept=".pdf,.doc,.docx" hidden onchange="dealFilePreview(1,this)">
+          </div>
+          <div class="dm-file" id="dealInv2Slot">
+            <div class="dm-file-body" id="dealInv2Body"></div>
+            <input type="file" id="dealInv2File" accept=".pdf,.doc,.docx" hidden onchange="dealFilePreview(2,this)">
+          </div>
         </div>
       </section>
 
