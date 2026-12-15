@@ -12,6 +12,8 @@
  * Debt New York and Chicago, both Sports Investing forums) and renamed five
  * events (Private Debt Europe, the two Women in Private Debt partnerships,
  * the Chicago edition number, and "Annual" for the Operational Fund Summit).
+ * The Data & Tech sponsorship brochure of December 2026 put the Amsterdam
+ * forum on 15 April, confirmed as the right date (it had been 22 April).
  * This is the list a deal is allocated against and the list the sales CRM
  * reads over the bridge; it is transcribed here once and nowhere else.
  *
@@ -72,7 +74,7 @@ const EVENTS = [
   { key: 'sports-new-york',     name: 'Sports Investing Forum New York',                                      producer: 'Gio & Karam',   series: 'sports-investing',    location: 'New York, USA',       date: '2027-11-09', tbc: '' },
 
   // Tara & Maryam -- 5
-  { key: 'dt-europe',           name: 'AI, Data & Technology in Private Markets Europe - Amsterdam',          producer: 'Tara & Maryam', series: 'data-tech',           location: 'Amsterdam, Netherlands', date: '2027-04-22', tbc: '' },
+  { key: 'dt-europe',           name: 'AI, Data & Technology in Private Markets Europe - Amsterdam',          producer: 'Tara & Maryam', series: 'data-tech',           location: 'Amsterdam, Netherlands', date: '2027-04-15', tbc: '' },
   { key: 'ops-new-york',        name: '3rd Annual Operating Partners New York',                               producer: 'Tara & Maryam', series: 'operating-partners',  location: 'New York, USA',       date: '2027-05-19', tbc: '' },
   { key: 'dt-west-coast',       name: 'AI, Data & Technology in Private Markets West Coast - San Francisco',  producer: 'Tara & Maryam', series: 'data-tech',           location: 'San Francisco, USA',  date: '2027-05-04', tbc: '' },
   { key: 'ops-europe',          name: 'Operating Partners Europe - London',                                   producer: 'Tara & Maryam', series: 'operating-partners',  location: 'London, UK',          date: '2027-10-06', tbc: '' },
