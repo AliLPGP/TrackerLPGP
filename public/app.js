@@ -16003,8 +16003,8 @@ function igCollectEventObjs() {
   return igSelected().map(s => {
     const r = _igRows[s.key] || {};
     return _igSplit
-      ? { name: s.name, pkg: String(r.label || '').trim(), amount: String(r.amount ?? '').trim(), benefits: igLines(r.details) }
-      : { name: s.name, pkg: label, amount: '', benefits: details };
+      ? { name: s.name, ev: s.ev, pkg: String(r.label || '').trim(), amount: String(r.amount ?? '').trim(), benefits: igLines(r.details) }
+      : { name: s.name, ev: s.ev, pkg: label, amount: '', benefits: details };
   });
 }
 
@@ -16160,6 +16160,11 @@ function igCollectPayload() {
     invoice_number: document.getElementById('igInvoiceNum').value.trim(),
     date:           document.getElementById('igDate').value.trim(),
     event_name:     eventLines.join('\n'),
+    // Each picked event's date, for its row on the agreement (an event typed
+    // by hand has none; the server looks those up in the event list by name)
+    event_info:     evs.filter(e => e.ev && e.name).map(e => ({ name: e.name,
+                      event_date: e.ev.event_date ? String(e.ev.event_date).slice(0, 10) : null,
+                      date_tbc: e.ev.date_tbc || '', programme_year: e.ev.programme_year || null })),
     package_name:   '',
     amount_ex_vat:  document.getElementById('igAmountExVat').value.trim(),
     // With no VAT the invoice leaves the VAT row out.
@@ -16346,7 +16351,22 @@ function igBoxes(packages, events) {
   const missing = events.filter(ev => !boxes.some(b => b.events.includes(ev)));
   if (missing.length && boxes.length === 1 && !boxes[0].events.length) boxes[0].events = missing;
   else boxes.push(...missing.map(ev => ({ name: '', events: [ev], items: [] })));
-  return boxes.map(b => ({ events: b.events.length ? b.events : [b.name || 'Package'], name: b.events.length ? b.name : '', pkg: b.name, items: b.items }));
+  return boxes.map(b => ({ events: b.events.length ? b.events : [b.name || 'Package'], dated: b.events.length > 0, name: b.events.length ? b.name : '', pkg: b.name, items: b.items }));
+}
+
+// How an event's date reads on the agreement, as the server writes it
+// (agreementEventDate in server.js): "Thursday 15 April 2027",
+// "April 2027 · day to be confirmed" or "2027 · date to be confirmed"
+function igAgreementDate(ev) {
+  if (!ev) return '';
+  const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const m = String(ev.event_date || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const tbc = ev.date_tbc || '';
+  const year = /^\d{4}$/.test(String(ev.programme_year || '')) ? String(ev.programme_year) : m ? m[1] : '';
+  if (!m || tbc === 'date' || !months[+m[2] - 1]) return year ? `${year} · date to be confirmed` : 'Date to be confirmed';
+  if (tbc === 'day') return `${months[+m[2] - 1]} ${m[1]} · day to be confirmed`;
+  const day = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).getUTCDay()];
+  return `${day} ${+m[3]} ${months[+m[2] - 1]} ${m[1]}`;
 }
 
 function previewInvoice() {
@@ -16368,6 +16388,7 @@ function previewInvoice() {
   const foot = n => `<div class="ig-foot"><span>LPGPCONNECT.COM LTD · 1 Oakcroft Road, Trident Court, Studio 111, KT9 1BD · accounts@lpgpconnect.com</span><span>Page ${n} of ${pageCount}</span></div>`;
   const events = String(p.event_name || '').split('\n').map(s => s.trim()).filter(Boolean);
   const boxes = igBoxes(p.packages, events);
+  const whenOf = name => igAgreementDate((p.event_info || []).find(e => e.name.toLowerCase() === String(name).toLowerCase()));
   // Under "Sponsorship & benefits": a pointer to page 2, or with no agreement
   // attached, the events and packages themselves (as the server writes it)
   const itemsNote = withAgr ? ['Please refer to your sponsorship & benefits on page 2']
@@ -16445,7 +16466,10 @@ function previewInvoice() {
       <div class="ig-doc-meta">${p.company_name ? `Prepared for ${esc(p.company_name)} · ` : ''}Invoice ${esc(p.invoice_number || '—')} · ${esc(p.date || '—')}</div>
       ${boxes.length
         ? `<div class="ig-pkg-h">${boxes.length > 1 ? 'Your packages' : 'Your package'}</div>` +
-          boxes.map(b => `<div class="ig-pkg"><div class="ig-pkg-title">${b.events.map(e => `<b>${esc(e)}</b>`).join('')}</div>` +
+          boxes.map(b => `<div class="ig-pkg"><div class="ig-pkg-title">${b.events.map(e => {
+            const when = b.dated ? whenOf(e) : '';
+            return `<div class="ig-pkg-ev">${when ? `<span class="ig-pkg-when">${esc(when)}</span>` : ''}<b>${esc(e)}</b></div>`;
+          }).join('')}</div>` +
             (b.name || b.items.length ? `<div class="ig-pkg-body">${b.name ? `<div class="ig-pkg-name">${esc(b.name)}</div>` : ''}` +
               (b.items.length ? `<ul class="ig-bul">${b.items.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '') + '</div>' : '') + '</div>').join('')
         : '<div class="ig-pkg-h ig-muted">No events or package picked</div>'}

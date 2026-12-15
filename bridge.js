@@ -290,7 +290,7 @@ function parseDate(v) {
  *   The tracker's own allocation writer, passed in so there is exactly one
  *   implementation of "how a deal's money is split across events".
  * @param {(id: any, body: object) => Promise<{status: number, json: object}>} [deps.saveInvoiceDetails]
- * @param {(body: object) => {buf: Buffer, filename: string}} [deps.renderInvoiceDoc]
+ * @param {(body: object) => ({buf: Buffer, filename: string} | Promise<{buf: Buffer, filename: string}>)} [deps.renderInvoiceDoc]
  * @param {() => Promise<{next_number: number|null, invoice_number: string|null}>} [deps.lastInvoice]
  *   The invoice window's own save, generator and numbering (server.js), so a
  *   document made from the sales CRM is the one the panel makes.
@@ -1021,7 +1021,7 @@ function createBridgeRouter({ q, ensureDb, insertDealEvents, saveInvoiceDetails,
     handle(async (req, res) => {
       if (typeof renderInvoiceDoc !== 'function') return res.status(501).json({ error: 'This tracker cannot make invoices over the bridge.' });
       try {
-        const { buf, filename } = renderInvoiceDoc(req.body || {});
+        const { buf, filename } = await renderInvoiceDoc(req.body || {});
         res.json({ name: filename, type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', data: buf.toString('base64') });
       } catch (e) {
         res.status(e.status || 500).json({ error: e.message });
