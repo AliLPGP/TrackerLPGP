@@ -3661,13 +3661,36 @@ function nameInitials(name) {
   return String(name || '').split(/\s+/).filter(Boolean).map(w => w[0]).join('').slice(0, 3).toUpperCase();
 }
 
-// Who a deal's typed initials clearly point to: the one person on the staff
-// list with those initials (or that first name, when a name was typed in
-// instead, like "ALEX"), or, when several match, the one in sales.
+// Initials the sales sheets use that are not a person's own (someone who
+// signed deals as "RT" though their name gives other initials), each set by
+// hand once on the Accounts page: { "RT": employee id }. Kept in app_settings.
+const SELLER_ALIASES_KEY = 'seller_aliases';
+const sellerKey = (v) => String(v || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 30);
+async function loadSellerAliases() {
+  try {
+    const { rows } = await q(`SELECT value FROM app_settings WHERE key = ?`, [SELLER_ALIASES_KEY]);
+    const saved = rows.length ? JSON.parse(rows[0].value || '{}') : {};
+    const out = {};
+    if (saved && typeof saved === 'object') for (const [k, v] of Object.entries(saved)) {
+      const key = sellerKey(k), id = Number(v);
+      if (key && Number.isInteger(id) && id > 0) out[key] = id;
+    }
+    return out;
+  } catch { return {}; }
+}
+
+// Who a deal's typed initials clearly point to: the person they were set to
+// stand for by hand, else the one person on the staff list with those
+// initials (or that first name, when a name was typed in instead, like
+// "ALEX"), or, when several match, the one in sales.
 // Anything less clear-cut is left for someone to choose.
-function sellerFromInitials(initials, staff) {
-  const key = String(initials || '').toUpperCase().replace(/[^A-Z]/g, '');
+function sellerFromInitials(initials, staff, aliases) {
+  const key = sellerKey(initials);
   if (!key) return null;
+  if (aliases && aliases[key]) {
+    const set = staff.find(e => Number(e.id) === aliases[key]);
+    if (set) return set;
+  }
   const firstName = e => String(e.name || '').trim().split(/\s+/)[0].toUpperCase().replace(/[^A-Z]/g, '');
   const all = staff.filter(e => nameInitials(e.name) === key || (key.length > 3 && firstName(e) === key));
   if (all.length === 1) return all[0];
@@ -3682,9 +3705,10 @@ async function linkDealsByInitials() {
     `SELECT id, initials FROM deals WHERE sales_employee_id IS NULL AND TRIM(COALESCE(initials, '')) <> ''`);
   if (!deals.length) return [];
   const { rows: staff } = await q('SELECT id, name, department FROM employees');
+  const aliases = await loadSellerAliases();
   const byPerson = new Map();
   for (const d of deals) {
-    const emp = sellerFromInitials(d.initials, staff);
+    const emp = sellerFromInitials(d.initials, staff, aliases);
     if (!emp) continue;
     if (!byPerson.has(emp.id)) byPerson.set(emp.id, { emp, ids: [] });
     byPerson.get(emp.id).ids.push(d.id);
@@ -3840,6 +3864,39 @@ app.get('/api/deals/marketing-team', requireAuth, requirePage('deals'), async (_
 });
 app.post('/api/deals/link-sellers', requireAuth, requirePage('deals'), async (_req, res) => {
   try { res.json({ linked: await linkDealsByInitials() }); } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// Initials set by hand to stand for someone on the staff list (see sellerFromInitials)
+app.get('/api/sellers/aliases', requireAuth, requirePage('deals'), async (_req, res) => {
+  try { res.json({ aliases: await loadSellerAliases() }); } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// Saves the initials given, { aliases: { "RT": 12, "HS": null } }: a person's id
+// sets who they stand for, null forgets it; any initials not sent stay as they
+// were. Deals typed with those initials are then linked to that person.
+app.post('/api/sellers/aliases', requireAuth, requirePage('deals'), async (req, res) => {
+  try {
+    const sent = req.body && req.body.aliases;
+    if (!sent || typeof sent !== 'object' || Array.isArray(sent)) return res.status(400).json({ error: 'Nothing to save' });
+    const entries = Object.entries(sent).slice(0, 100);
+    const ids = [...new Set(entries.map(([, v]) => Number(v)).filter(v => Number.isInteger(v) && v > 0))];
+    const known = new Set();
+    if (ids.length) {
+      const { rows } = await q(`SELECT id FROM employees WHERE id IN (${ids.map(() => '?').join(',')})`, ids);
+      rows.forEach(r => known.add(Number(r.id)));
+    }
+    const aliases = await loadSellerAliases();
+    for (const [k, v] of entries) {
+      const key = sellerKey(k);
+      if (!key) continue;
+      if (v === null || v === '' || v === undefined) { delete aliases[key]; continue; }
+      const id = Number(v);
+      if (!known.has(id)) return res.status(400).json({ error: `Choose someone from the staff list for ${key}` });
+      aliases[key] = id;
+    }
+    await q(`INSERT INTO app_settings (key, value) VALUES (?, ?)
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`, [SELLER_ALIASES_KEY, JSON.stringify(aliases)]);
+    const linked = await linkDealsByInitials();
+    res.json({ aliases, linked });
+  } catch (e) { res.status(500).json({ error: e.message }); }
 });
 // The currencies an invoice can be made in, with the sign printed before each amount.
 const INVOICE_CURRENCIES = { GBP: '£', USD: '$', EUR: '€', CHF: 'CHF ' };
@@ -4101,7 +4158,7 @@ function addSellerChanges(items, deals, staff) {
   const byId = new Map(deals.map((d) => [d.id, d]));
   const nameOf = new Map(staff.map((e) => [e.id, e.name]));
   const fix = (row, d, changes) => {
-    const emp = d && row.initials ? sellerFromInitials(row.initials, staff) : null;
+    const emp = d && row.initials ? sellerFromInitials(row.initials, staff, staff.aliases) : null;
     if (!emp || Number(d.sales_employee_id) === emp.id) return changes;
     const was = d.sales_employee_id ? nameOf.get(Number(d.sales_employee_id)) || '' : String(d.initials || '').trim();
     return [...changes.filter((c) => c.field !== 'initials'),
@@ -4116,7 +4173,8 @@ function addSellerChanges(items, deals, staff) {
   }
   return items;
 }
-const sheetStaff = async () => (await q('SELECT id, name, department FROM employees')).rows;
+// (carrying the initials set by hand to stand for someone, for sellerFromInitials)
+const sheetStaff = async () => Object.assign((await q('SELECT id, name, department FROM employees')).rows, { aliases: await loadSellerAliases() });
 
 // The events a sheet's Events column can be matched to (deal-sheet.js eventHint)
 async function sheetEvents() {
@@ -4156,7 +4214,7 @@ app.post('/api/deals/sheet/apply', requireAuth, requirePage('deals'), async (req
     // Who sold a new deal: a rep's name or initials on the sheet that clearly
     // belong to one person on the staff list link the deal to them, as the
     // Deals page does for initials typed in by hand
-    const sellerOf = async (initials) => (String(initials || '').trim() ? sellerFromInitials(initials, staffList) : null);
+    const sellerOf = async (initials) => (String(initials || '').trim() ? sellerFromInitials(initials, staffList, staffList.aliases) : null);
 
     for (const it of items) {
       const dec = decisions.get(it.line);

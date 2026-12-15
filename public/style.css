@@ -10758,6 +10758,16 @@ body.is-staff .topbar-date { display: none; }
 .acct-sort { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); }
 .acct-count { margin: 10px 2px 12px; font-size: 13px; color: var(--muted); }
 .acct-clear { border: 0; background: none; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+/* Who are these initials? (Accounts) */
+.acct-ini-lead { margin: 0 0 14px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.acct-ini-list { display: flex; flex-direction: column; gap: 8px; max-height: 52vh; overflow-y: auto; }
+.acct-ini-row { display: grid; grid-template-columns: 64px 92px minmax(0, 1fr); align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; }
+.acct-ini-key { font-family: var(--font-mono); font-weight: 700; font-size: 14px; letter-spacing: .04em; }
+.acct-ini-n { color: var(--muted); font-size: 12px; }
+@media (max-width: 560px) {
+  .acct-ini-row { grid-template-columns: auto 1fr; }
+  .acct-ini-row select, .acct-ini-row .cbx { grid-column: 1 / -1; }
+}
 
 .acct-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .acct-card { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 16px 18px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-card); cursor: pointer; transition: border-color .15s var(--ease), box-shadow .15s var(--ease), transform .15s var(--ease); }
