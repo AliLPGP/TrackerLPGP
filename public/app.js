@@ -12709,8 +12709,8 @@ function dealMarketingLabel() {
 }
 // What a Sold by list shows as chosen for a deal: its person, Marketing, or no one
 const dealSoldByValue = d => (d && d.sales_employee_id ? String(d.sales_employee_id) : dealIsMarketing(d) ? 'marketing' : '');
-// Who sold a deal, in words: the person, Marketing, or the initials typed in
-const dealSellerName = d => d.sales_name || (dealIsMarketing(d) ? dealMarketingLabel() : String(d.initials || '').trim());
+// Who sold a deal, in words: the person, Marketing, or whoever the initials typed in stand for
+const dealSellerName = d => d.sales_name || (dealIsMarketing(d) ? 'Marketing' : acctSellerOf(d.initials)?.name || '');
 // The choices for who sold a deal: no one, the sales team, the marketing team,
 // then everyone else
 function dealSoldByOptions(selectedId) {
@@ -16003,8 +16003,8 @@ function igCollectEventObjs() {
   return igSelected().map(s => {
     const r = _igRows[s.key] || {};
     return _igSplit
-      ? { name: s.name, pkg: String(r.label || '').trim(), amount: String(r.amount ?? '').trim(), benefits: igLines(r.details) }
-      : { name: s.name, pkg: label, amount: '', benefits: details };
+      ? { name: s.name, ev: s.ev, pkg: String(r.label || '').trim(), amount: String(r.amount ?? '').trim(), benefits: igLines(r.details) }
+      : { name: s.name, ev: s.ev, pkg: label, amount: '', benefits: details };
   });
 }
 
@@ -16160,6 +16160,11 @@ function igCollectPayload() {
     invoice_number: document.getElementById('igInvoiceNum').value.trim(),
     date:           document.getElementById('igDate').value.trim(),
     event_name:     eventLines.join('\n'),
+    // Each picked event's date, for its row on the agreement (an event typed
+    // by hand has none; the server looks those up in the event list by name)
+    event_info:     evs.filter(e => e.ev && e.name).map(e => ({ name: e.name,
+                      event_date: e.ev.event_date ? String(e.ev.event_date).slice(0, 10) : null,
+                      date_tbc: e.ev.date_tbc || '', programme_year: e.ev.programme_year || null })),
     package_name:   '',
     amount_ex_vat:  document.getElementById('igAmountExVat').value.trim(),
     // With no VAT the invoice leaves the VAT row out.
@@ -16346,7 +16351,22 @@ function igBoxes(packages, events) {
   const missing = events.filter(ev => !boxes.some(b => b.events.includes(ev)));
   if (missing.length && boxes.length === 1 && !boxes[0].events.length) boxes[0].events = missing;
   else boxes.push(...missing.map(ev => ({ name: '', events: [ev], items: [] })));
-  return boxes.map(b => ({ events: b.events.length ? b.events : [b.name || 'Package'], name: b.events.length ? b.name : '', pkg: b.name, items: b.items }));
+  return boxes.map(b => ({ events: b.events.length ? b.events : [b.name || 'Package'], dated: b.events.length > 0, name: b.events.length ? b.name : '', pkg: b.name, items: b.items }));
+}
+
+// How an event's date reads on the agreement, as the server writes it
+// (agreementEventDate in server.js): "Thursday 15 April 2027",
+// "April 2027 · day to be confirmed" or "2027 · date to be confirmed"
+function igAgreementDate(ev) {
+  if (!ev) return '';
+  const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const m = String(ev.event_date || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const tbc = ev.date_tbc || '';
+  const year = /^\d{4}$/.test(String(ev.programme_year || '')) ? String(ev.programme_year) : m ? m[1] : '';
+  if (!m || tbc === 'date' || !months[+m[2] - 1]) return year ? `${year} · date to be confirmed` : 'Date to be confirmed';
+  if (tbc === 'day') return `${months[+m[2] - 1]} ${m[1]} · day to be confirmed`;
+  const day = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).getUTCDay()];
+  return `${day} ${+m[3]} ${months[+m[2] - 1]} ${m[1]}`;
 }
 
 function previewInvoice() {
@@ -16368,6 +16388,7 @@ function previewInvoice() {
   const foot = n => `<div class="ig-foot"><span>LPGPCONNECT.COM LTD · 1 Oakcroft Road, Trident Court, Studio 111, KT9 1BD · accounts@lpgpconnect.com</span><span>Page ${n} of ${pageCount}</span></div>`;
   const events = String(p.event_name || '').split('\n').map(s => s.trim()).filter(Boolean);
   const boxes = igBoxes(p.packages, events);
+  const whenOf = name => igAgreementDate((p.event_info || []).find(e => e.name.toLowerCase() === String(name).toLowerCase()));
   // Under "Sponsorship & benefits": a pointer to page 2, or with no agreement
   // attached, the events and packages themselves (as the server writes it)
   const itemsNote = withAgr ? ['Please refer to your sponsorship & benefits on page 2']
@@ -16445,7 +16466,10 @@ function previewInvoice() {
       <div class="ig-doc-meta">${p.company_name ? `Prepared for ${esc(p.company_name)} · ` : ''}Invoice ${esc(p.invoice_number || '—')} · ${esc(p.date || '—')}</div>
       ${boxes.length
         ? `<div class="ig-pkg-h">${boxes.length > 1 ? 'Your packages' : 'Your package'}</div>` +
-          boxes.map(b => `<div class="ig-pkg"><div class="ig-pkg-title">${b.events.map(e => `<b>${esc(e)}</b>`).join('')}</div>` +
+          boxes.map(b => `<div class="ig-pkg"><div class="ig-pkg-title">${b.events.map(e => {
+            const when = b.dated ? whenOf(e) : '';
+            return `<div class="ig-pkg-ev">${when ? `<span class="ig-pkg-when">${esc(when)}</span>` : ''}<b>${esc(e)}</b></div>`;
+          }).join('')}</div>` +
             (b.name || b.items.length ? `<div class="ig-pkg-body">${b.name ? `<div class="ig-pkg-name">${esc(b.name)}</div>` : ''}` +
               (b.items.length ? `<ul class="ig-bul">${b.items.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '') + '</div>' : '') + '</div>').join('')
         : '<div class="ig-pkg-h ig-muted">No events or package picked</div>'}
@@ -17962,7 +17986,31 @@ document.addEventListener('keydown', e => {
 // - What is unpaid on a deal includes VAT; a cancelled deal counts for nothing.
 // With the CRM unreachable the page still works from the deals alone, and says so.
 let _acct = { list: [], year: null, span: [], q: '', yearF: '', seller: '', status: '', show: '', sort: 'latest', shown: 24,
-  crm: null, crmError: '', crmUrl: '', lines: {}, openKey: null, links: [], keyNames: new Map() };
+  crm: null, crmError: '', crmUrl: '', lines: {}, openKey: null, links: [], keyNames: new Map(), aliases: {}, unmatched: [] };
+
+// ── Who sold it: one name per person ──
+// Deals, the CRM and its sales sheets each write a seller their own way ("RS",
+// "Robin", a full name, "MARKETING"). Each is turned into one name: Marketing
+// as "Marketing"; initials someone was set to by hand (Match initials) as that
+// person; else the one person on the staff list the initials, first name or
+// full name clearly point to (the rule the Deals page links typed initials by);
+// else as written.
+const acctSellerKey = v => String(v || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 30);
+const acctNameInitials = n => String(n || '').split(/\s+/).filter(Boolean).map(w => w[0]).join('').slice(0, 3).toUpperCase();
+function acctSellerOf(label) {
+  const raw = String(label || '').trim(), key = acctSellerKey(raw);
+  if (!key) return null;
+  if (key === 'MARKETING' || key === 'MKT' || /^marketing\b/i.test(raw)) return { name: 'Marketing', how: 'marketing', key };
+  const staff = _dealStaffCache || [];
+  const set = _acct.aliases && _acct.aliases[key] ? staff.find(e => Number(e.id) === Number(_acct.aliases[key])) : null;
+  if (set) return { name: set.name, how: 'set', key, id: Number(set.id) };
+  const first = e => acctSellerKey(String(e.name || '').trim().split(/\s+/)[0]);
+  let all = staff.filter(e => acctSellerKey(e.name) === key);
+  if (!all.length) all = staff.filter(e => acctNameInitials(e.name) === key || (key.length > 3 && first(e) === key));
+  const sales = all.filter(e => /sales/i.test(e.department || ''));
+  const emp = all.length === 1 ? all[0] : sales.length === 1 ? sales[0] : null;
+  return emp ? { name: emp.name, how: 'staff', key, id: Number(emp.id) } : { name: raw, how: null, key };
+}
 const ACCT_PAGE = 24;
 const ACCT_RENEW_DAYS = 60;
 const ACCT_LEGAL = new Set(['ltd', 'limited', 'llc', 'llp', 'lp', 'inc', 'incorporated', 'corp', 'corporation', 'co', 'plc', 'gmbh', 'ag', 'sa', 'sas', 'nv', 'bv', 'pte', 'pty', 'srl', 'spa', 'sarl', 'the']);
@@ -18071,6 +18119,7 @@ function acctBuild(deals, crm, links) {
   // Each key's own name, for the joins listed in a sponsor's window
   const keyNames = new Map([...by].map(([k, g]) => [k, [...g.names][0] || k]));
   const list = [];
+  const unmatched = new Map();   // initials no one is known by, or set by hand: key → { label, keys }
   let top = 0;
   for (const a of acctGroup(by, links)) {
     const dealYears = new Map();   // year → currency → amount before VAT, from the deals
@@ -18092,6 +18141,7 @@ function acctBuild(deals, crm, links) {
       if (m.overdue) { overdue += 1; acctAdd(overdueBy, cur, m.out); }
       const who = dealSellerName(d);
       if (who) sellers.add(who);
+      if (!d.sales_employee_id && !dealIsMarketing(d)) acctNoteSeller(unmatched, String(d.initials || '').trim(), a.key);
     }
     for (const c of a.crm) for (const y of c.years || []) {
       if (!(Number(y.amount) > 0)) continue;
@@ -18129,8 +18179,14 @@ function acctBuild(deals, crm, links) {
       sheetOwed.amount += Number(c.unpaid); sheetOwed.lines += Number(c.unpaid_lines) || 0;
       if (c.unpaid_year > (sheetOwed.year || 0)) sheetOwed.year = c.unpaid_year;
     }
-    // The CRM names a seller by the sheet's initials; a name only when the deals have not already named them by those initials
-    for (const c of a.crm) { if (c.seller && sellers.has(c.seller)) continue; if (c.seller_name) sellers.add(c.seller_name); else if (c.seller && !sellers.size) sellers.add(c.seller); }
+    // The CRM gives the sheet's initials and the name it knows them by: whoever
+    // they stand for here, else the CRM's name, else the initials themselves
+    // when no deal names anyone
+    for (const c of a.crm) {
+      const who = acctCrmSeller(c);
+      if (who && (who.how || c.seller_name || !sellers.size)) sellers.add(who.name);
+      acctNoteSeller(unmatched, c.seller, a.key);
+    }
     // Someone to call: the CRM's person on file, else the deal's invoice contact, else the name a sheet gives
     const withContact = sorted.find(d => String(d.contact_name || '').trim() || String(d.contact_email || '').trim());
     const person = a.crm.map(c => c.contact).find(Boolean);
@@ -18148,7 +18204,7 @@ function acctBuild(deals, crm, links) {
       names: [...a.names].filter(Boolean), deals: sorted, cancelled: a.cancelled, crm: a.crm,
       years, dealYears, sheetYears, latest, total, owed, overdue, overdueBy, sheetOwed,
       sellers: [...sellers],
-      seller: latestDeal ? dealSellerName(latestDeal) : (c0 ? (c0.seller_name || c0.seller || '') : ''),
+      seller: latestDeal ? dealSellerName(latestDeal) : (c0 ? acctCrmSeller(c0)?.name || '' : ''),
       contact, since: Number.isFinite(firstYear) ? firstYear : null, events,
       owner: a.crm.map(c => c.owner).find(Boolean) || '', tier: a.crm.map(c => c.tier).find(Boolean) || '',
       owedLead: owed.get(lead) || [...owed.values()][0] || 0,
@@ -18164,7 +18220,21 @@ function acctBuild(deals, crm, links) {
     a.hay = [...a.names, a.contact?.name, a.contact?.email, a.owner, a.tier, ...a.sellers, ...a.crm.map(c => c.sheet_contact),
       ...a.deals.flatMap(d => (d.events || []).map(e => e.event_name)), ...a.deals.map(d => d.invoice_number)].filter(Boolean).join(' · ').toLowerCase();
   }
-  return { list, keyNames, year: top || null, span: top ? [top - 4, top - 3, top - 2, top - 1, top] : [] };
+  return { list, keyNames, year: top || null, span: top ? [top - 4, top - 3, top - 2, top - 1, top] : [],
+    unmatched: [...unmatched.values()].map(u => ({ ...u, sponsors: u.keys.size })).sort((x, y) => x.label.localeCompare(y.label)) };
+}
+// A CRM account's seller in words (see acctSellerOf): its initials first, then the CRM's name for them
+function acctCrmSeller(c) {
+  const ini = acctSellerOf(c.seller), named = acctSellerOf(c.seller_name);
+  return ini?.how ? ini : named?.how ? named : named || ini;
+}
+// Initials that point to no one (or were set by hand), for the Match initials window
+function acctNoteSeller(map, label, key) {
+  const who = acctSellerOf(label);
+  if (!who || (who.how && who.how !== 'set')) return;
+  const u = map.get(who.key) || { key: who.key, label: who.key, set: who.how === 'set' ? who.id : null, keys: new Set() };
+  u.keys.add(key);
+  map.set(who.key, u);
 }
 
 function acctStatusText(a, year) {
@@ -18184,18 +18254,19 @@ async function acctLoad(fresh) {
     .then(async r => { const j = await r.json().catch(() => ({})); return r.ok ? { j } : { error: j.error || 'The CRM did not answer.' }; },
       () => ({ error: 'Could not reach the tracker to ask the CRM.' }));
   const linksCall = acctLinksLoad();
-  const mktCall = dealMarketingTeamLoad();   // who "Marketing" stands for, as the Deals page names it
+  const aliasCall = acctAliasesLoad();
   try {
     const r = await fetch('/api/deals');
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Could not load the deals');
     dealsData = await r.json();
-    dealStaffLoad();
   } catch (e) {
     box.innerHTML = `<div class="alert alert-error">Could not load the sponsors: ${esc(e.message)}</div>`;
     return;
   }
+  // The staff list says who initials stand for; without it each is shown as written
+  await dealStaffLoad();
   _acct.links = await linksCall;
-  await mktCall;
+  _acct.aliases = await aliasCall;
   const got = await crmCall;
   if (got.j) {
     _acct.crm = Array.isArray(got.j.accounts) ? got.j.accounts : [];
@@ -18208,6 +18279,72 @@ async function acctLoad(fresh) {
   acctRender(dealsData);
 }
 function acctRetry() { _acct.lines = {}; acctLoad(true); }
+// ── Match initials: say once who a seller's initials stand for ──
+// Initials on the sales sheets or typed on a deal that point to no one on the
+// staff list ("RT" for someone whose name gives other initials) are listed
+// here; choosing a person puts their deals and sponsors under their name.
+function acctWhoLink() {
+  const open = (_acct.unmatched || []).filter(u => !u.set).length;
+  if (!(_acct.unmatched || []).length) return '';
+  return ` · <button type="button" class="acct-clear" onclick="acctWhoOpen()">${open ? `${open} seller initial${open === 1 ? '' : 's'} not matched to anyone` : 'Seller initials'}</button>`;
+}
+let _acctWho = null;   // { rows: [{ key, sponsors, was, now }] }
+function acctWhoOpen() {
+  const staff = (_dealStaffCache || []).slice().sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  _acctWho = { staff, rows: (_acct.unmatched || []).map(u => ({ key: u.key, sponsors: u.sponsors, was: u.set ? String(u.set) : '', now: u.set ? String(u.set) : '' })) };
+  let m = document.getElementById('acctWhoModal');
+  if (!m) {
+    m = document.createElement('div');
+    m.className = 'modal-overlay';
+    m.id = 'acctWhoModal';
+    m.addEventListener('click', e => { if (e.target === m && !acctWhoChanged().length) closeModal('acctWhoModal'); });
+    document.body.appendChild(m);
+  }
+  const here = staff.filter(e => e.active), gone = staff.filter(e => !e.active);
+  const people = cur => `<option value="">Not someone on the staff list</option>`
+    + (here.length ? `<optgroup label="Staff">${here.map(e => `<option value="${Number(e.id)}"${String(e.id) === cur ? ' selected' : ''}>${esc(e.name)}</option>`).join('')}</optgroup>` : '')
+    + (gone.length ? `<optgroup label="No longer here">${gone.map(e => `<option value="${Number(e.id)}"${String(e.id) === cur ? ' selected' : ''}>${esc(e.name)}</option>`).join('')}</optgroup>` : '');
+  m.innerHTML = `<div class="modal acct-ini-modal" style="max-width:560px">
+    <div class="modal-header"><h2>Who are these initials?</h2><button class="modal-close" aria-label="Close" onclick="closeModal('acctWhoModal')">✕</button></div>
+    <p class="acct-ini-lead">Initials on the sales sheets or on a deal that do not belong to anyone on the staff list. Choose who each one is, once: their sponsors are then listed under that person, and deals typed with those initials are linked to them.</p>
+    <div class="acct-ini-list">${_acctWho.rows.map((r, i) => `<div class="acct-ini-row">
+        <span class="acct-ini-key">${esc(r.key)}</span>
+        <span class="acct-ini-n">${r.sponsors} sponsor${r.sponsors === 1 ? '' : 's'}</span>
+        <select class="form-control" data-search="person" aria-label="Who ${esc(r.key)} is" onchange="acctWhoSet(${i}, this.value)">${people(r.now)}</select>
+      </div>`).join('')}</div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="closeModal('acctWhoModal')">Cancel</button>
+      <button class="btn btn-primary" id="acctWhoSave" onclick="acctWhoSave()" disabled>Save</button>
+    </div>
+  </div>`;
+  openModal('acctWhoModal');
+}
+const acctWhoChanged = () => (_acctWho ? _acctWho.rows.filter(r => r.now !== r.was) : []);
+function acctWhoSet(i, v) {
+  const r = _acctWho && _acctWho.rows[i];
+  if (!r) return;
+  r.now = String(v || '');
+  const n = acctWhoChanged().length, btn = document.getElementById('acctWhoSave');
+  if (btn) { btn.disabled = !n; btn.textContent = n ? `Save ${n} ${n === 1 ? 'change' : 'changes'}` : 'Save'; }
+}
+async function acctWhoSave() {
+  const changed = acctWhoChanged();
+  if (!changed.length) return;
+  const btn = document.getElementById('acctWhoSave');
+  if (btn) btn.disabled = true;
+  const aliases = Object.fromEntries(changed.map(r => [r.key, r.now ? Number(r.now) : null]));
+  const res = await fetch('/api/sellers/aliases', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ aliases }) }).catch(() => null);
+  const data = res ? await res.json().catch(() => ({})) : {};
+  if (!res || !res.ok) { if (btn) btn.disabled = false; showToast(data.error || 'Could not save. Check the connection and try again.', 'error'); return; }
+  closeModal('acctWhoModal');
+  const linked = Array.isArray(data.linked) ? data.linked.length : 0;
+  showToast(`Saved${linked ? ` · ${linked} deal${linked === 1 ? '' : 's'} linked to the person who sold ${linked === 1 ? 'it' : 'them'}` : ''}`, 'success');
+  _acctWho = null;
+  acctLoad();
+}
+function acctAliasesLoad() {
+  return fetch('/api/sellers/aliases').then(r => (r.ok ? r.json() : {})).then(j => (j && j.aliases && typeof j.aliases === 'object' ? j.aliases : {})).catch(() => ({}));
+}
 function acctLinksLoad() {
   return fetch('/api/accounts/links').then(r => (r.ok ? r.json() : [])).then(l => (Array.isArray(l) ? l : [])).catch(() => []);
 }
@@ -18215,7 +18352,7 @@ const acctFind = key => _acct.list.find(x => x.key === key || (x.keys || []).inc
 
 function acctRender(deals) {
   const built = acctBuild(deals || [], _acct.crm || [], _acct.links);
-  _acct.list = built.list; _acct.year = built.year; _acct.span = built.span; _acct.keyNames = built.keyNames;
+  _acct.list = built.list; _acct.year = built.year; _acct.span = built.span; _acct.keyNames = built.keyNames; _acct.unmatched = built.unmatched;
   acctDraw();
   // An open sponsor's window follows what was saved
   const open = document.getElementById('acctModal');
@@ -18326,7 +18463,7 @@ function acctDraw() {
       <label class="acct-sort"><span>Sort</span><select class="deal-select" aria-label="Sort" onchange="acctSet('sort', this.value)">${opt('latest', 'Latest year', _acct.sort)}${opt('unpaid', 'Most unpaid', _acct.sort)}${opt('total', 'Most spent in all', _acct.sort)}${linked ? opt('renewal', 'Renews soonest', _acct.sort) : ''}${opt('name', 'Name', _acct.sort)}</select></label>
     </div>
   </section>
-  <p class="acct-count">${rows.length === list.length ? `${list.length} sponsor${list.length === 1 ? '' : 's'}` : `${rows.length} of ${list.length} sponsors`}${filtersSet ? ' · <button type="button" class="acct-clear" onclick="acctClear()">Clear filters</button>' : ''}</p>`;
+  <p class="acct-count">${rows.length === list.length ? `${list.length} sponsor${list.length === 1 ? '' : 's'}` : `${rows.length} of ${list.length} sponsors`}${filtersSet ? ' · <button type="button" class="acct-clear" onclick="acctClear()">Clear filters</button>' : ''}${acctWhoLink()}</p>`;
 
   const cards = rows.length ? `<div class="acct-grid">${rows.slice(0, _acct.shown).map(acctCard).join('')}</div>
     ${rows.length > _acct.shown ? `<div class="acct-more"><button class="btn btn-ghost" onclick="acctMore()">Show ${Math.min(ACCT_PAGE, rows.length - _acct.shown)} more</button></div>` : ''}`

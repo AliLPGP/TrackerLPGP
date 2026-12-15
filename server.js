@@ -857,7 +857,8 @@ async function calcExcessDeductions(empId, year, annualSalary, allowance) {
 // Read-only surface for the Sales CRM (LPGP-CRM). Authenticated by the shared
 // OPS_BRIDGE_KEY secret rather than an admin cookie — the caller is a server,
 // not a browser. Mounted before the auth routes so it never inherits them.
-app.use('/api/bridge', createBridgeRouter({ q, ensureDb, insertDealEvents, saveInvoiceDetails, renderInvoiceDoc, lastInvoice }));
+app.use('/api/bridge', createBridgeRouter({ q, ensureDb, insertDealEvents, saveInvoiceDetails,
+  renderInvoiceDoc: async body => renderInvoiceDoc(await withEventDates(body)), lastInvoice }));
 // The confirmed programme, reconciled against existing events. Admin-only:
 // applying it renames rows that deals are allocated to.
 // Filling the events list from the calendar is Portfolio work: a manager needs that page
@@ -3661,13 +3662,36 @@ function nameInitials(name) {
   return String(name || '').split(/\s+/).filter(Boolean).map(w => w[0]).join('').slice(0, 3).toUpperCase();
 }
 
-// Who a deal's typed initials clearly point to: the one person on the staff
-// list with those initials (or that first name, when a name was typed in
-// instead, like "ALEX"), or, when several match, the one in sales.
+// Initials the sales sheets use that are not a person's own (someone who
+// signed deals as "RT" though their name gives other initials), each set by
+// hand once on the Accounts page: { "RT": employee id }. Kept in app_settings.
+const SELLER_ALIASES_KEY = 'seller_aliases';
+const sellerKey = (v) => String(v || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 30);
+async function loadSellerAliases() {
+  try {
+    const { rows } = await q(`SELECT value FROM app_settings WHERE key = ?`, [SELLER_ALIASES_KEY]);
+    const saved = rows.length ? JSON.parse(rows[0].value || '{}') : {};
+    const out = {};
+    if (saved && typeof saved === 'object') for (const [k, v] of Object.entries(saved)) {
+      const key = sellerKey(k), id = Number(v);
+      if (key && Number.isInteger(id) && id > 0) out[key] = id;
+    }
+    return out;
+  } catch { return {}; }
+}
+
+// Who a deal's typed initials clearly point to: the person they were set to
+// stand for by hand, else the one person on the staff list with those
+// initials (or that first name, when a name was typed in instead, like
+// "ALEX"), or, when several match, the one in sales.
 // Anything less clear-cut is left for someone to choose.
-function sellerFromInitials(initials, staff) {
-  const key = String(initials || '').toUpperCase().replace(/[^A-Z]/g, '');
+function sellerFromInitials(initials, staff, aliases) {
+  const key = sellerKey(initials);
   if (!key) return null;
+  if (aliases && aliases[key]) {
+    const set = staff.find(e => Number(e.id) === aliases[key]);
+    if (set) return set;
+  }
   const firstName = e => String(e.name || '').trim().split(/\s+/)[0].toUpperCase().replace(/[^A-Z]/g, '');
   const all = staff.filter(e => nameInitials(e.name) === key || (key.length > 3 && firstName(e) === key));
   if (all.length === 1) return all[0];
@@ -3682,9 +3706,10 @@ async function linkDealsByInitials() {
     `SELECT id, initials FROM deals WHERE sales_employee_id IS NULL AND TRIM(COALESCE(initials, '')) <> ''`);
   if (!deals.length) return [];
   const { rows: staff } = await q('SELECT id, name, department FROM employees');
+  const aliases = await loadSellerAliases();
   const byPerson = new Map();
   for (const d of deals) {
-    const emp = sellerFromInitials(d.initials, staff);
+    const emp = sellerFromInitials(d.initials, staff, aliases);
     if (!emp) continue;
     if (!byPerson.has(emp.id)) byPerson.set(emp.id, { emp, ids: [] });
     byPerson.get(emp.id).ids.push(d.id);
@@ -3840,6 +3865,39 @@ app.get('/api/deals/marketing-team', requireAuth, requirePage('deals'), async (_
 });
 app.post('/api/deals/link-sellers', requireAuth, requirePage('deals'), async (_req, res) => {
   try { res.json({ linked: await linkDealsByInitials() }); } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// Initials set by hand to stand for someone on the staff list (see sellerFromInitials)
+app.get('/api/sellers/aliases', requireAuth, requirePage('deals'), async (_req, res) => {
+  try { res.json({ aliases: await loadSellerAliases() }); } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// Saves the initials given, { aliases: { "RT": 12, "HS": null } }: a person's id
+// sets who they stand for, null forgets it; any initials not sent stay as they
+// were. Deals typed with those initials are then linked to that person.
+app.post('/api/sellers/aliases', requireAuth, requirePage('deals'), async (req, res) => {
+  try {
+    const sent = req.body && req.body.aliases;
+    if (!sent || typeof sent !== 'object' || Array.isArray(sent)) return res.status(400).json({ error: 'Nothing to save' });
+    const entries = Object.entries(sent).slice(0, 100);
+    const ids = [...new Set(entries.map(([, v]) => Number(v)).filter(v => Number.isInteger(v) && v > 0))];
+    const known = new Set();
+    if (ids.length) {
+      const { rows } = await q(`SELECT id FROM employees WHERE id IN (${ids.map(() => '?').join(',')})`, ids);
+      rows.forEach(r => known.add(Number(r.id)));
+    }
+    const aliases = await loadSellerAliases();
+    for (const [k, v] of entries) {
+      const key = sellerKey(k);
+      if (!key) continue;
+      if (v === null || v === '' || v === undefined) { delete aliases[key]; continue; }
+      const id = Number(v);
+      if (!known.has(id)) return res.status(400).json({ error: `Choose someone from the staff list for ${key}` });
+      aliases[key] = id;
+    }
+    await q(`INSERT INTO app_settings (key, value) VALUES (?, ?)
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`, [SELLER_ALIASES_KEY, JSON.stringify(aliases)]);
+    const linked = await linkDealsByInitials();
+    res.json({ aliases, linked });
+  } catch (e) { res.status(500).json({ error: e.message }); }
 });
 // The currencies an invoice can be made in, with the sign printed before each amount.
 const INVOICE_CURRENCIES = { GBP: '£', USD: '$', EUR: '€', CHF: 'CHF ' };
@@ -4101,7 +4159,7 @@ function addSellerChanges(items, deals, staff) {
   const byId = new Map(deals.map((d) => [d.id, d]));
   const nameOf = new Map(staff.map((e) => [e.id, e.name]));
   const fix = (row, d, changes) => {
-    const emp = d && row.initials ? sellerFromInitials(row.initials, staff) : null;
+    const emp = d && row.initials ? sellerFromInitials(row.initials, staff, staff.aliases) : null;
     if (!emp || Number(d.sales_employee_id) === emp.id) return changes;
     const was = d.sales_employee_id ? nameOf.get(Number(d.sales_employee_id)) || '' : String(d.initials || '').trim();
     return [...changes.filter((c) => c.field !== 'initials'),
@@ -4116,7 +4174,8 @@ function addSellerChanges(items, deals, staff) {
   }
   return items;
 }
-const sheetStaff = async () => (await q('SELECT id, name, department FROM employees')).rows;
+// (carrying the initials set by hand to stand for someone, for sellerFromInitials)
+const sheetStaff = async () => Object.assign((await q('SELECT id, name, department FROM employees')).rows, { aliases: await loadSellerAliases() });
 
 // The events a sheet's Events column can be matched to (deal-sheet.js eventHint)
 async function sheetEvents() {
@@ -4156,7 +4215,7 @@ app.post('/api/deals/sheet/apply', requireAuth, requirePage('deals'), async (req
     // Who sold a new deal: a rep's name or initials on the sheet that clearly
     // belong to one person on the staff list link the deal to them, as the
     // Deals page does for initials typed in by hand
-    const sellerOf = async (initials) => (String(initials || '').trim() ? sellerFromInitials(initials, staffList) : null);
+    const sellerOf = async (initials) => (String(initials || '').trim() ? sellerFromInitials(initials, staffList, staffList.aliases) : null);
 
     for (const it of items) {
       const dec = decisions.get(it.line);
@@ -4504,7 +4563,7 @@ app.patch('/api/my-deals/:id/invoice-details', requireAuth, async (req, res) => 
 app.post('/api/my-deals/:id/document', requireAuth, async (req, res) => {
   try {
     if (!(await myDealOwned(req, res))) return;
-    const { buf, filename } = renderInvoiceDoc(req.body || {});
+    const { buf, filename } = renderInvoiceDoc(await withEventDates(req.body || {}));
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.send(buf);
@@ -4904,7 +4963,7 @@ function invoiceDueText(v) {
 // separate list of events, so an event no package covers gets a box of its own.
 // Older callers send no events per package: the events are read from the title
 // ("Lead Sponsor (A, B):"), and a lone "Lead Sponsor:" covers them all.
-function invoiceBoxes(packages, events) {
+function invoiceBoxes(packages, events, whenOf = () => '') {
   const boxes = packages.map(p => {
     let name = p.title.replace(/:\s*$/, '').trim();
     const evs = p.events || events.filter(ev => name.includes(ev));
@@ -4917,8 +4976,60 @@ function invoiceBoxes(packages, events) {
   return boxes.map(b => {
     const event = b.events.join('\n');
     const name = event ? b.name : '';
-    return { event: event || b.name || 'Package', name, pkg: b.name, items: b.items, has_body: !!name || b.items.length > 0 };
+    // On the black bar each event has a row of its own: its date over its name,
+    // a thin line between events that share the package
+    const evs = (b.events.length ? b.events : [b.name || 'Package'])
+      .map((title, i) => ({ title, when: b.events.length ? whenOf(title) : '', sep: i > 0 }));
+    return { event: event || b.name || 'Package', evs, name, pkg: b.name, items: b.items, has_body: !!name || b.items.length > 0 };
   });
+}
+
+// How an event's date reads on the agreement: "Thursday 15 April 2027", or
+// "April 2027 · day to be confirmed", or "2027 · date to be confirmed".
+// An event the list does not have (typed by hand) has no date line.
+const AGREEMENT_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const AGREEMENT_DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+function agreementEventDate(ev) {
+  if (!ev) return '';
+  const m = String(ev.event_date || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const tbc = ev.date_tbc || '';
+  const year = /^\d{4}$/.test(String(ev.programme_year || '')) ? String(ev.programme_year) : m ? m[1] : '';
+  if (!m || tbc === 'date') return year ? `${year} · date to be confirmed` : 'Date to be confirmed';
+  const month = AGREEMENT_MONTHS[+m[2] - 1];
+  if (!month) return year ? `${year} · date to be confirmed` : 'Date to be confirmed';
+  if (tbc === 'day') return `${month} ${m[1]} · day to be confirmed`;
+  const day = AGREEMENT_DAYS[new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).getUTCDay()];
+  return `${day} ${+m[3]} ${month} ${m[1]}`;
+}
+// Each event's date for the agreement. The invoice window sends the dates of
+// the events it picked (event_info); the CRM sends names only, so any event
+// without one is looked up in the event list by name: the next one to come
+// when the name is on several, else the latest.
+async function withEventDates(body = {}) {
+  const clean = v => String(v == null ? '' : v).trim();
+  const names = new Set(String(body.event_name || '').split('\n').map(clean).filter(Boolean));
+  (Array.isArray(body.packages) ? body.packages : []).forEach(p => (Array.isArray(p && p.events) ? p.events : []).map(clean).filter(Boolean).forEach(n => names.add(n)));
+  const info = (Array.isArray(body.event_info) ? body.event_info : [])
+    .filter(e => e && clean(e.name))
+    .map(e => ({ name: clean(e.name), event_date: /^\d{4}-\d{2}-\d{2}/.test(String(e.event_date || '')) ? String(e.event_date).slice(0, 10) : null,
+                 date_tbc: ['day', 'date'].includes(e.date_tbc) ? e.date_tbc : '', programme_year: /^\d{4}$/.test(String(e.programme_year || '')) ? String(e.programme_year) : null }));
+  const known = new Set(info.map(e => e.name.toLowerCase()));
+  const want = [...names].filter(n => !known.has(n.toLowerCase()));
+  if (want.length) {
+    try {
+      const { rows } = await q(`SELECT name, event_date, date_tbc, programme_year FROM portfolio_events
+        WHERE LOWER(TRIM(name)) IN (${want.map(() => '?').join(',')})`, want.map(n => n.toLowerCase()));
+      const today = new Date().toISOString().slice(0, 10);
+      const iso = d => (d instanceof Date ? d.toISOString() : String(d || '')).slice(0, 10);
+      want.forEach(n => {
+        const hits = rows.filter(r => clean(r.name).toLowerCase() === n.toLowerCase())
+          .sort((a, b) => iso(a.event_date).localeCompare(iso(b.event_date)));
+        const pick = hits.find(r => iso(r.event_date) >= today) || hits[hits.length - 1];
+        if (pick) info.push({ name: n, event_date: iso(pick.event_date) || null, date_tbc: pick.date_tbc || '', programme_year: pick.programme_year || null });
+      });
+    } catch { /* the agreement still lists the events, without dates */ }
+  }
+  return { ...body, event_info: info };
 }
 
 // The invoice and agreement as a Word file, from what the invoice window
@@ -4956,7 +5067,9 @@ function renderInvoiceDoc(body = {}) {
     const kind = ['invoice', 'agreement'].includes(body.doc_kind) ? body.doc_kind : 'both';
     const show_invoice = kind !== 'agreement', show_agreement = kind !== 'invoice';
     const events = String(event_name || '').split('\n').map(clean).filter(Boolean);
-    const boxes = invoiceBoxes(packages, events);
+    const dates = new Map((Array.isArray(body.event_info) ? body.event_info : [])
+      .filter(e => e && clean(e.name)).map(e => [clean(e.name).toLowerCase(), agreementEventDate(e)]));
+    const boxes = invoiceBoxes(packages, events, title => dates.get(title.toLowerCase()) || '');
     // Under "Sponsorship & benefits" on the invoice: a pointer to page 2, or
     // with no agreement attached, the events and packages themselves.
     const items_note = show_agreement ? 'Please refer to your sponsorship & benefits on page 2'
@@ -5004,7 +5117,7 @@ function fileNameOnce(name) {
 }
 app.post('/api/generate-invoice', requireAuth, requirePage('deals'), async (req, res) => {
   try {
-    const { buf, filename } = renderInvoiceDoc(req.body || {});
+    const { buf, filename } = renderInvoiceDoc(await withEventDates(req.body || {}));
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.send(buf);
