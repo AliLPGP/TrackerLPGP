@@ -2596,7 +2596,93 @@ app.get('/api/hotel-expenses', requireAuth, requirePage('hotels'), async (req, r
     const { rows } = await q('SELECT * FROM hotel_expenses ORDER BY sort_order, id');
     // Blob is streamed on demand via /api/hotel-expenses/:id/invoice
     rows.forEach(r => { delete r.invoice_data; });
+    // Each event's other costs (the invoice files themselves are fetched one at a time)
+    const costs = (await q(`SELECT ${HOTEL_COST_COLS} FROM hotel_event_costs ORDER BY id`)).rows;
+    rows.forEach(r => { r.costs = costs.filter(c => c.hotel_expense_id === r.id); });
     res.json(rows);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── Other costs of an event: staff hotel rooms, flights, printing, anything else ──
+const HOTEL_COST_COLS = 'id, hotel_expense_id, category, description, amount, currency, paid, invoice_name';
+const HOTEL_COST_CURRENCIES = ['USD', 'GBP', 'EUR', 'CHF', 'AED', 'CAD', 'AUD'];
+// What a cost may be set to, cleaned; an error message when something is wrong
+function hotelCostFields(body = {}) {
+  const out = {};
+  if ('category' in body) out.category = String(body.category || '').trim().slice(0, 60) || 'Other';
+  if ('description' in body) out.description = String(body.description || '').trim().slice(0, 300);
+  if ('amount' in body) {
+    const raw = body.amount === '' || body.amount == null ? null : Number(body.amount);
+    if (raw != null && (!Number.isFinite(raw) || raw < 0)) return { error: 'The amount must be a number' };
+    out.amount = raw;
+  }
+  if ('currency' in body) {
+    out.currency = String(body.currency || '').toUpperCase();
+    if (!HOTEL_COST_CURRENCIES.includes(out.currency)) return { error: 'Choose a currency from the list' };
+  }
+  if ('paid' in body) out.paid = body.paid === true || body.paid === 'true';
+  return { fields: out };
+}
+app.post('/api/hotel-expenses/:id/costs', requireAuth, requirePage('hotels'), async (req, res) => {
+  try {
+    const { fields, error } = hotelCostFields(req.body || {});
+    if (error) return res.status(400).json({ error });
+    const ev = await q('SELECT id, currency FROM hotel_expenses WHERE id=?', [req.params.id]);
+    if (!ev.rows.length) return res.status(404).json({ error: 'Event not found' });
+    const { rows } = await q(
+      `INSERT INTO hotel_event_costs (hotel_expense_id, category, description, amount, currency, paid, created_by)
+       VALUES (?,?,?,?,?,?,?) RETURNING ${HOTEL_COST_COLS}`,
+      [ev.rows[0].id, fields.category || 'Other', fields.description || '', fields.amount ?? null,
+       fields.currency || 'GBP', !!fields.paid, req.user?.id || null]);
+    res.json(rows[0]);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.patch('/api/hotel-costs/:id', requireAuth, requirePage('hotels'), async (req, res) => {
+  try {
+    const { fields, error } = hotelCostFields(req.body || {});
+    if (error) return res.status(400).json({ error });
+    const keys = Object.keys(fields);
+    if (!keys.length) return res.status(400).json({ error: 'Nothing to change' });
+    const { rows } = await q(`UPDATE hotel_event_costs SET ${keys.map(k => `${k}=?`).join(', ')} WHERE id=? RETURNING ${HOTEL_COST_COLS}`,
+      [...keys.map(k => fields[k]), req.params.id]);
+    if (!rows.length) return res.status(404).json({ error: 'Not found' });
+    res.json(rows[0]);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.delete('/api/hotel-costs/:id', requireAuth, requirePage('hotels'), async (req, res) => {
+  try {
+    await q('DELETE FROM hotel_event_costs WHERE id=?', [req.params.id]);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/hotel-costs/:id/invoice', requireAuth, requirePage('hotels'), async (req, res) => {
+  try {
+    const name = String((req.body || {}).invoice_name || '').replace(/[\r\n"\\/]/g, ' ').trim().slice(0, 200);
+    const data = (req.body || {}).invoice_data;
+    if (!name || !data || typeof data !== 'string') return res.status(400).json({ error: 'Choose a file to upload' });
+    if (!/\.(pdf|png|jpe?g)$/i.test(name)) return res.status(400).json({ error: 'The invoice must be a PDF, PNG or JPG' });
+    const { rows } = await q(`UPDATE hotel_event_costs SET invoice_name=?, invoice_data=? WHERE id=? RETURNING ${HOTEL_COST_COLS}`,
+      [name, data, req.params.id]);
+    if (!rows.length) return res.status(404).json({ error: 'Not found' });
+    res.json(rows[0]);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.get('/api/hotel-costs/:id/invoice', requireAuth, requirePage('hotels'), async (req, res) => {
+  try {
+    const { rows } = await q('SELECT invoice_name, invoice_data FROM hotel_event_costs WHERE id=?', [req.params.id]);
+    const r = rows[0];
+    if (!r || !r.invoice_data) return res.status(404).json({ error: 'No invoice stored' });
+    const ext = (r.invoice_name || '').split('.').pop().toLowerCase();
+    const mime = ext === 'pdf' ? 'application/pdf' : ext === 'png' ? 'image/png' : ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : 'application/octet-stream';
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Content-Disposition', `inline; filename="${String(r.invoice_name).replace(/[^\x20-\x7E]|["\\]/g, '_')}"`);
+    res.send(Buffer.from(r.invoice_data, 'base64'));
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.delete('/api/hotel-costs/:id/invoice', requireAuth, requirePage('hotels'), async (req, res) => {
+  try {
+    await q('UPDATE hotel_event_costs SET invoice_name=NULL, invoice_data=NULL WHERE id=?', [req.params.id]);
+    res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
