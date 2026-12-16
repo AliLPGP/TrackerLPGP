@@ -385,7 +385,7 @@
           <select id="hotelStatusFilter" onchange="renderHotelTable()" style="border:1.5px solid var(--border);border-radius:3px;padding:8px 12px;font-size:0.85rem;font-family:inherit;background:var(--bg-2);color:var(--text)">
             <option value="">Any status</option>
             <option value="pending">Pending</option>
-            <option value="partial">Partial</option>
+            <option value="partial">Part paid</option>
             <option value="paid">Paid</option>
           </select>
           <input type="search" id="hotelSearch" placeholder="Search events or hotels…" oninput="renderHotelTable()" style="border:1.5px solid var(--border);border-radius:3px;padding:8px 13px;font-size:0.85rem;font-family:inherit;outline:none;background:var(--bg-2);color:var(--text);min-width:180px" />
@@ -404,25 +404,22 @@
             <table id="hotelTable">
               <thead>
                 <tr>
-                  <th style="width:140px">Event</th>
-                  <th style="width:140px">Hotel</th>
-                  <th style="width:110px">Cost</th>
-                  <th style="width:62px">Cur</th>
-                  <th style="width:90px">AV amount</th>
-                  <th style="width:62px">AV bill</th>
-                  <th style="width:100px">Paid so far</th>
-                  <th style="width:78px">Status</th>
+                  <th style="width:170px">Event</th>
+                  <th style="width:170px">Hotel</th>
                   <th style="width:74px">Year</th>
+                  <th style="width:92px">Status</th>
+                  <th style="width:130px;text-align:right">Total</th>
+                  <th style="width:130px;text-align:right">Paid</th>
+                  <th style="width:130px;text-align:right">Still to pay</th>
                   <th style="width:128px">Event expenses</th>
-                  <th style="width:80px">Invoice</th>
-                  <th style="width:36px"></th>
                   <th style="width:32px"></th>
+                  <th style="width:36px"></th>
                 </tr>
               </thead>
               <tbody id="hotelTableBody"></tbody>
             </table>
           </div>
-          <div id="hotelEmpty" class="empty-state hidden"><div class="empty-title">No events here yet</div><div class="empty-hint">Add the first one to start tracking what the hotel costs and what has been paid.</div><button class="btn btn-primary btn-sm" onclick="openHotelModal()">+ Add event</button></div>
+          <div id="hotelEmpty" class="empty-state hidden"><div class="empty-title">No events here yet</div><div class="empty-hint">Add the first one, then add its hotel, AV and other expenses underneath it.</div><button class="btn btn-primary btn-sm" onclick="openHotelModal()">+ Add event</button></div>
         </div>
       </div>
 
@@ -1355,13 +1352,9 @@
             <input type="text" id="hotelHotelName" placeholder="Hotel name" />
           </div>
         </div>
-        <div class="form-row hm-3col" style="margin-bottom:0">
+        <div class="form-row hm-2col" style="margin-bottom:0">
           <div class="form-group">
-            <label>Cost</label>
-            <input type="text" id="hotelCost" placeholder="e.g. 18000 or 23,076" />
-          </div>
-          <div class="form-group">
-            <label>Currency (applies to all)</label>
+            <label>Usual currency</label>
             <select id="hotelRowCurrency">
               <option>USD</option><option>GBP</option><option>EUR</option><option>CHF</option><option>AED</option><option>CAD</option><option>AUD</option>
             </select>
@@ -1377,56 +1370,12 @@
             </select>
           </div>
         </div>
-        <div class="form-row hm-2col" style="margin-bottom:0">
-          <div class="form-group" style="margin-bottom:0">
-            <label>Status</label>
-            <select id="hotelStatus">
-              <option value="pending">Pending</option>
-              <option value="partial">Partial</option>
-              <option value="paid">Paid</option>
-            </select>
-          </div>
-        </div>
       </div>
     </div>
 
-    <!-- AV & Payments -->
+    <!-- What the event costs lives under its row in the table -->
     <div class="hm-section">
-      <div class="modal-section-label">AV and payments</div>
-
-      <!-- AV Cost row -->
-      <div class="hm-body" style="margin-bottom:10px">
-        <div class="hm-col-title">AV cost</div>
-        <div class="hm-pay-fields">
-          <div class="form-group hm-currency-amt">
-            <label>Amount</label>
-            <input type="number" id="hotelAvAmount" placeholder="0.00" step="0.01" min="0" />
-          </div>
-          <div class="form-group hm-billing-sel">
-            <label>Billing</label>
-            <select id="hotelAvBilling">
-              <option value="separate">Separate charge</option>
-              <option value="included">Included in venue fees</option>
-            </select>
-          </div>
-        </div>
-      </div>
-
-      <!-- Paid So Far row -->
-      <div class="hm-body">
-        <div class="hm-col-title">Paid so far</div>
-        <div class="hm-pay-fields">
-          <div class="form-group hm-currency-amt">
-            <label>Amount</label>
-            <input type="number" id="hotelPaidAmount" placeholder="0.00" step="0.01" min="0" />
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Other costs live under the event's row in the table -->
-    <div class="hm-section">
-      <div class="hm-body"><div class="hm-other-hint">Hotel, AV, staff hotel rooms, flights, printing and other expenses are added under the event in the table: press <b>Event expenses</b> on its row. Each one is added to the Expenses page for you.</div></div>
+      <div class="hm-body"><div class="hm-other-hint">The hotel cost, AV, staff hotel rooms, flights, printing and other expenses are added under the event in the table: press <b>Event expenses</b> on its row. Each one has its own amount, VAT, paid tick and invoice, and is copied to the Expenses page for you.</div></div>
     </div>
 
     <!-- Notes -->
@@ -1453,6 +1402,7 @@
   <div class="bottom-nav-item" data-page="calendar"><span class="bottom-nav-icon">📅</span><span class="bottom-nav-label">Calendar</span></div>
   <div class="bottom-nav-item admin-only hidden" data-page="salary" style="position:relative"><span class="bottom-nav-icon">💰</span><span class="bottom-nav-label">Salary</span><span id="salaryBottomBadge" class="nav-badge nav-badge-bottom hidden"></span></div>
   <div class="bottom-nav-item admin-only hidden" data-page="employees"><span class="bottom-nav-icon">👥</span><span class="bottom-nav-label">Staff</span></div>
+  <div class="bottom-nav-item" id="bottomMore" role="button" aria-label="More pages: Deals, Hotels, Expenses and the rest"><span class="bottom-nav-icon">☰</span><span class="bottom-nav-label">More</span></div>
   <div class="bottom-nav-item sales-only hidden" data-page="mydeals"><span class="bottom-nav-icon">💷</span><span class="bottom-nav-label">Deals</span></div>
   <div class="bottom-nav-item employee-only hidden" data-page="profile"><span class="bottom-nav-icon">👤</span><span class="bottom-nav-label">Profile</span></div>
   <div class="bottom-nav-item employee-only hidden" data-page="payslips"><span class="bottom-nav-icon">🧾</span><span class="bottom-nav-label">Payslips</span></div>
