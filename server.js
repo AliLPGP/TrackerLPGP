@@ -2657,14 +2657,17 @@ async function hotelColumnsMove() {
   for (const h of rows) {
     const cur = HOTEL_COST_CURRENCIES.includes(h.paid_currency) ? h.paid_currency : HOTEL_COST_CURRENCIES.includes(h.currency) ? h.currency : 'USD';
     const paidAmt = parseFloat(h.paid_amount) > 0 ? parseFloat(h.paid_amount) : null;
-    // AV is a real bill: its own expense, unless it is inside the hotel's bill
-    const av = parseFloat(h.av_amount) > 0 && h.av_billing !== 'included' ? parseFloat(h.av_amount) : null;
-    // "Paid so far" covered the hotel and the AV together. Where it is at least
-    // the AV bill, the AV counts as paid and the hotel is the rest; where it is
-    // less, what it went towards is not known, so it stays with the hotel and
-    // the AV is left unpaid to be checked.
-    const avPaid = !!av && (h.status === 'paid' || (paidAmt != null && paidAmt >= av));
-    const hotelPaid = paidAmt != null && avPaid && paidAmt >= av ? Math.round((paidAmt - av) * 100) / 100 : paidAmt;
+    // AV is a real bill and always its own expense. The event's AV setting says
+    // whether "paid so far" already included it:
+    //   included - the AV is paid and the hotel is paid so far minus the AV
+    //              (when paid so far is less than the AV, that cannot be right,
+    //              so it stays with the hotel and the AV is left to be checked)
+    //   separate - paid so far is all hotel; the AV is on top, and counts as
+    //              paid only where the whole event was marked paid
+    const av = parseFloat(h.av_amount) > 0 ? parseFloat(h.av_amount) : null;
+    const inside = !!av && h.av_billing === 'included' && paidAmt != null && paidAmt >= av;
+    const avPaid = !!av && (inside || h.status === 'paid');
+    const hotelPaid = inside ? Math.round((paidAmt - av) * 100) / 100 : paidAmt;
     if (hotelPaid > 0 || h.invoice_name) {
       await q(`INSERT INTO hotel_event_costs (hotel_expense_id, category, description, amount, currency, paid, invoice_name, invoice_data) VALUES (?,?,?,?,?,?,?,?)`,
         [h.id, 'Hotel', [h.hotel, hotelPaid > 0 ? 'paid so far' : ''].filter(Boolean).join(' · ').slice(0, 300), hotelPaid > 0 ? hotelPaid : null, cur, hotelPaid > 0, h.invoice_name, h.invoice_data]);

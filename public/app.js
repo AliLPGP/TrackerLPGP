@@ -6438,11 +6438,9 @@ function hotelRowFigures(r) {
   return { paid: hotelMoney(paid) + (split.length > 1 || (split.length && more) ? `<small class="ht-est-av">${esc(split.join(' · '))}${more ? ' · other' : ''}</small>` : ''),
            due: hotelMoney(costs.filter(c => !c.paid)) };
 }
-// The estimate cell: the hotel's estimate as typed; AV that is inside the hotel's
-// bill is noted under it (AV billed on its own is an expense row instead)
+// The estimate cell: the hotel's estimate, as typed
 function hotelEstimateHtml(r) {
-  const av = parseFloat(r.av_amount) > 0 && r.av_billing === 'included' ? `includes AV ${hotelCurrencySymbol(r.currency || 'USD')}${fmtHotelNum(r.av_amount)}` : '';
-  return (r.cost ? esc(String(r.cost)) : '<span class="ht-empty">—</span>') + (av ? `<small class="ht-est-av">${esc(av)}</small>` : '');
+  return r.cost ? esc(String(r.cost)) : '<span class="ht-empty">—</span>';
 }
 
 function renderHotelSummary() {
@@ -6543,12 +6541,6 @@ function renderHotelTable() {
     return `<tr class="${rowClass}" id="htr-${r.id}">
       ${cellOpen(r.event_name, 'font-weight:700')}
       ${cellOpen(r.hotel||'')}
-      <td class="ht-cell ht-cur-sel" data-id="${r.id}" data-field="event_year" data-val="${r.event_year || ''}">
-        <select class="ht-select" onchange="htMoveYear(${r.id},this.value)" onclick="event.stopPropagation()" title="Move this event to another year">
-          <option value=""${!r.event_year ? ' selected' : ''}>—</option>
-          ${HOTEL_YEARS.map(y=>`<option value="${y}"${parseInt(r.event_year)===y?' selected':''}>${y}</option>`).join('')}
-        </select>
-      </td>
       <td class="ht-cell ht-open ht-est" onclick="openHotelModal(${r.id})" title="An estimate, not a bill. Click to change it.">${hotelEstimateHtml(r)}</td>
       <td class="ht-cell ht-cur-sel" data-id="${r.id}" data-field="status">
         <select class="ht-select ht-status-sel" aria-label="Status" onchange="htSetStatus(${r.id},this.value)" onclick="event.stopPropagation()">
@@ -6566,7 +6558,7 @@ function renderHotelTable() {
       <td><button class="btn btn-danger btn-sm" onclick="deleteHotelExpense(${r.id})" title="Delete this event">×</button></td>
     </tr>
     <tr id="hotel-notes-row-${r.id}" class="hotel-notes-row" style="display:none">
-      <td colspan="10" style="padding:0">
+      <td colspan="9" style="padding:0">
         <div class="hotel-notes-panel">
           <textarea id="hotel-notes-ta-${r.id}" class="hotel-notes-ta" placeholder="Add notes for this event…" onblur="saveHotelNotes(${r.id})">${esc(r.notes || '')}</textarea>
           <div class="hotel-notes-hint">Changes save automatically when you click away</div>
@@ -6574,7 +6566,7 @@ function renderHotelTable() {
       </td>
     </tr>
     <tr id="hotel-costs-row-${r.id}" class="hotel-costs-row" style="display:${_hotelCostsOpen.has(r.id) ? 'table-row' : 'none'}">
-      <td colspan="10" style="padding:0"><div class="hotel-costs-panel" id="hotel-costs-panel-${r.id}">${hotelCostsPanelHtml(r)}</div></td>
+      <td colspan="9" style="padding:0"><div class="hotel-costs-panel" id="hotel-costs-panel-${r.id}">${hotelCostsPanelHtml(r)}</div></td>
     </tr>`;
   }).join('');
 }
