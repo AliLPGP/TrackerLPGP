@@ -2905,6 +2905,7 @@ app.patch('/api/hotel-expenses/:id', requireAuth, requirePage('hotels'), async (
     if (!fields.length) return res.status(400).json({ error: 'No valid fields' });
     const sets = fields.map(f => `${f}=?`).join(', ');
     const vals = fields.map(f => f === 'event_year' ? hotelYear(req.body[f])
+                                : (f === 'hotel' || f === 'cost') ? String(req.body[f] ?? '').trim().slice(0, 300)
                                 : req.body[f] === '' ? null : req.body[f]);
     const { rows } = await q(`UPDATE hotel_expenses SET ${sets} WHERE id=? RETURNING *`, [...vals, req.params.id]);
     if (!rows.length) return res.status(404).json({ error: 'Not found' });

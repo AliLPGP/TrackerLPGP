@@ -6435,7 +6435,10 @@ function hotelRowFigures(r) {
   const part = (label, type) => { const t = hotelCostTotals(paid.filter(c => c.category === type)); return t.length ? `${label} ${t.map(([cur, a]) => hotelCurrencySymbol(cur) + fmtHotelNum(a)).join(' + ')}` : ''; };
   const split = [part('Hotel', 'Hotel'), part('AV', 'AV')].filter(Boolean);
   const more = paid.some(c => c.category !== 'Hotel' && c.category !== 'AV' && parseFloat(c.amount) > 0);
-  return { paid: hotelMoney(paid) + (split.length > 1 || (split.length && more) ? `<small class="ht-est-av">${esc(split.join(' · '))}${more ? ' · other' : ''}</small>` : ''),
+  // AV marked as inside the hotel's bill, with no AV figure of its own to show
+  const avInside = r.av_billing === 'included' && !costs.some(c => c.category === 'AV');
+  return { paid: hotelMoney(paid) + (split.length > 1 || (split.length && more) ? `<small class="ht-est-av">${esc(split.join(' · '))}${more ? ' · other' : ''}</small>` : '')
+             + (avInside ? '<small class="ht-est-av" title="This event was marked AV included, and no separate AV amount was recorded. Add an AV expense under the event if you know it.">AV inside the hotel bill</small>' : ''),
            due: hotelMoney(costs.filter(c => !c.paid)) };
 }
 // The estimate cell: the hotel's estimate, as typed
@@ -6538,10 +6541,15 @@ function renderHotelTable() {
       return `<td class="ht-cell ht-open" onclick="openHotelModal(${r.id})" title="Click to edit this event" style="${style}">${display}</td>`;
     }
 
+    // Typed straight into the table, like a spreadsheet cell
+    function cellEdit(field, val, cls = '', title = 'Click to type') {
+      return `<td class="ht-cell ht-edit ${cls}" tabindex="0" data-id="${r.id}" data-field="${field}" data-val="${esc(String(val))}" onclick="htEditCell(this)" onkeydown="if(event.key==='Enter'&&event.target===this){event.preventDefault();htEditCell(this)}" title="${title}">${val ? esc(String(val)) : '<span class="ht-empty">—</span>'}</td>`;
+    }
+
     return `<tr class="${rowClass}" id="htr-${r.id}">
       ${cellOpen(r.event_name, 'font-weight:700')}
-      ${cellOpen(r.hotel||'')}
-      <td class="ht-cell ht-open ht-est" onclick="openHotelModal(${r.id})" title="An estimate, not a bill. Click to change it.">${hotelEstimateHtml(r)}</td>
+      ${cellEdit('hotel', r.hotel || '')}
+      ${cellEdit('cost', r.cost || '', 'ht-est', 'An estimate, not a bill. Click to type.')}
       <td class="ht-cell ht-cur-sel" data-id="${r.id}" data-field="status">
         <select class="ht-select ht-status-sel" aria-label="Status" onchange="htSetStatus(${r.id},this.value)" onclick="event.stopPropagation()">
           <option value="pending"${state === 'pending' ? ' selected' : ''}>Pending</option>
@@ -6808,6 +6816,37 @@ async function deleteHotelExpense(id) {
 }
 
 // ─── Hotel inline editing ─────────────────────────────────────────────────────
+
+// A table cell becomes a box to type in; Enter or clicking away saves, Escape
+// puts back what was there, Tab moves on to the next cell that can be typed in
+function htEditCell(td) {
+  if (td.querySelector('input')) return;
+  const id = parseInt(td.dataset.id), field = td.dataset.field, val = td.dataset.val || '';
+  const show = v => { td.innerHTML = v !== '' ? esc(v) : '<span class="ht-empty">—</span>'; };
+  const input = document.createElement('input');
+  input.type = 'text'; input.value = val; input.className = 'ht-input';
+  input.setAttribute('aria-label', field === 'cost' ? 'Estimate' : 'Hotel');
+  td.innerHTML = ''; td.appendChild(input);
+  input.focus(); input.select();
+  let done = false;
+  const finish = save => {
+    if (done) return; done = true;
+    const next = input.value.trim();
+    if (save && next !== val) { td.dataset.val = next; show(next); htPatchField(id, field, next); }
+    else show(val);
+  };
+  input.addEventListener('blur', () => finish(true));
+  input.addEventListener('click', e => e.stopPropagation());
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); td.focus(); }
+    else if (e.key === 'Escape') { e.preventDefault(); finish(false); td.focus(); }
+    else if (e.key === 'Tab') {
+      const cells = [...document.querySelectorAll('#hotelTableBody .ht-edit')];
+      const to = cells[cells.indexOf(td) + (e.shiftKey ? -1 : 1)];
+      if (to) { e.preventDefault(); finish(true); htEditCell(to); }
+    }
+  });
+}
 
 async function htPatchField(id, field, value) {
   try {
