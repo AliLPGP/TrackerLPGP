@@ -6435,11 +6435,29 @@ function hotelRowFigures(r) {
   const part = (label, type) => { const t = hotelCostTotals(paid.filter(c => c.category === type)); return t.length ? `${label} ${t.map(([cur, a]) => hotelCurrencySymbol(cur) + fmtHotelNum(a)).join(' + ')}` : ''; };
   const split = [part('Hotel', 'Hotel'), part('AV', 'AV')].filter(Boolean);
   const more = paid.some(c => c.category !== 'Hotel' && c.category !== 'AV' && parseFloat(c.amount) > 0);
-  // AV marked as inside the hotel's bill, with no AV figure of its own to show
-  const avInside = r.av_billing === 'included' && !costs.some(c => c.category === 'AV');
+  // The AV the event carried before, when it has no AV expense of its own yet
+  const avOld = hotelStoredAv(r);
+  const avInside = !avOld && r.av_billing === 'included' && !costs.some(c => c.category === 'AV');
   return { paid: hotelMoney(paid) + (split.length > 1 || (split.length && more) ? `<small class="ht-est-av">${esc(split.join(' · '))}${more ? ' · other' : ''}</small>` : '')
+             + (avOld ? `<small class="ht-est-av ht-av-old">${esc(avOld.label)}</small>` : '')
              + (avInside ? '<small class="ht-est-av" title="This event was marked AV included, and no separate AV amount was recorded. Add an AV expense under the event if you know it.">AV inside the hotel bill</small>' : ''),
            due: hotelMoney(costs.filter(c => !c.paid)) };
+}
+// The AV amount stored on an event from before expenses had rows, while the
+// event has no AV expense: { amount, included, label }, or null
+function hotelStoredAv(r) {
+  const amount = parseFloat(r.av_amount);
+  if (!(amount > 0) || (r.costs || []).some(c => c.category === 'AV')) return null;
+  const included = r.av_billing === 'included';
+  return { amount, included, label: `AV ${hotelCurrencySymbol(r.currency || 'USD')}${fmtHotelNum(amount)} ${included ? 'inside this' : 'not added yet'}` };
+}
+async function hotelAvRowAdd(eventId) {
+  const r = hotelData.find(h => h.id === eventId);
+  const out = await hotelCostCall(`/api/hotel-expenses/${eventId}/av-row`, 'POST');
+  if (!r || !out) return;
+  r.costs = out.costs;
+  hotelCostsRefresh(eventId);
+  showToast(out.taken_from_hotel ? 'AV added, and taken off the hotel row so the total paid is the same' : 'AV added as its own expense. Check its Paid tick.', 'success');
 }
 // The estimate cell: the hotel's estimate, as typed
 function hotelEstimateHtml(r) {
@@ -6630,6 +6648,8 @@ function hotelCostsPanelHtml(r) {
   const money = list => list.map(([cur, a]) => hotelCurrencySymbol(cur) + fmtHotelNum(a)).join(' + ');
   return `<div class="hc-head"><span class="hc-title">Event expenses for ${esc(r.event_name)}</span>
       ${totals.length ? `<span class="hc-total">Total <b>${esc(money(totals))}</b>${unpaid.length ? ` · still to pay <b>${esc(money(unpaid))}</b>` : ' · all paid'}</span>` : ''}</div>
+    ${hotelStoredAv(r) ? `<div class="hc-av-old"><span>This event had an AV cost of <b>${hotelCurrencySymbol(r.currency || 'USD')}${fmtHotelNum(hotelStoredAv(r).amount)}</b>, ${hotelStoredAv(r).included ? 'included in what was paid' : 'billed separately'}. It is not one of the expenses below yet.</span>
+      <button type="button" class="btn btn-primary btn-sm" onclick="hotelAvRowAdd(${r.id})">Add it as an AV expense</button></div>` : ''}
     ${rows ? `<div class="hc-list">${rows}</div>` : '<div class="hc-none">Nothing added yet. Choose what to add:</div>'}
     <div class="hc-add"><span>Add</span>${HOTEL_COST_TYPES.map(t => `<button type="button" class="btn btn-ghost btn-sm" onclick="hotelCostAdd(${r.id},'${t}')">+ ${t}</button>`).join('')}</div>
     <div class="hotel-notes-hint">Changes save as you make them, and each expense with an amount is copied to the Expenses page for you (pending until ticked Paid), where VAT receipts can be filtered. Add only real bills and payments here (AV, deposits, rooms, flights); the hotel estimate stays on the event. The amount includes any VAT. Invoices: PDF, PNG or JPG, up to 8 MB.</div>`;

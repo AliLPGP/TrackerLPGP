@@ -2064,6 +2064,8 @@ tbody tr:last-child td { border-bottom: none; }
 .hc-inv { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .hc-file { min-width: 0; max-width: 100%; }
 .hc-file span { display: inline-block; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.hc-av-old { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; padding: 8px 10px; border: 1px solid var(--warning, #b45309); border-radius: 4px; font-size: 13px; color: var(--text); }
+.ht-av-old { color: var(--warning, #b45309); }
 .hc-none { margin-bottom: 8px; font-size: 13px; color: var(--muted); }
 .hc-add { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .hc-add > span { font-size: 12px; color: var(--muted); }
