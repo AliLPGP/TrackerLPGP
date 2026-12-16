@@ -6430,7 +6430,13 @@ function hotelMoney(costs) {
 // The paid-so-far and invoices-to-pay cells of an event's row
 function hotelRowFigures(r) {
   const costs = r.costs || [];
-  return { paid: hotelMoney(costs.filter(c => c.paid)), due: hotelMoney(costs.filter(c => !c.paid)) };
+  const paid = costs.filter(c => c.paid);
+  // Under the total paid: how much of it was the hotel and how much the AV
+  const part = (label, type) => { const t = hotelCostTotals(paid.filter(c => c.category === type)); return t.length ? `${label} ${t.map(([cur, a]) => hotelCurrencySymbol(cur) + fmtHotelNum(a)).join(' + ')}` : ''; };
+  const split = [part('Hotel', 'Hotel'), part('AV', 'AV')].filter(Boolean);
+  const more = paid.some(c => c.category !== 'Hotel' && c.category !== 'AV' && parseFloat(c.amount) > 0);
+  return { paid: hotelMoney(paid) + (split.length > 1 || (split.length && more) ? `<small class="ht-est-av">${esc(split.join(' · '))}${more ? ' · other' : ''}</small>` : ''),
+           due: hotelMoney(costs.filter(c => !c.paid)) };
 }
 // The estimate cell: the hotel's estimate as typed; AV that is inside the hotel's
 // bill is noted under it (AV billed on its own is an expense row instead)

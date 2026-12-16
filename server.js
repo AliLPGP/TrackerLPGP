@@ -2657,16 +2657,21 @@ async function hotelColumnsMove() {
   for (const h of rows) {
     const cur = HOTEL_COST_CURRENCIES.includes(h.paid_currency) ? h.paid_currency : HOTEL_COST_CURRENCIES.includes(h.currency) ? h.currency : 'USD';
     const paidAmt = parseFloat(h.paid_amount) > 0 ? parseFloat(h.paid_amount) : null;
-    if (paidAmt || h.invoice_name) {
+    // AV is a real bill: its own expense, unless it is inside the hotel's bill
+    const av = parseFloat(h.av_amount) > 0 && h.av_billing !== 'included' ? parseFloat(h.av_amount) : null;
+    // "Paid so far" covered the hotel and the AV together. Where it is at least
+    // the AV bill, the AV counts as paid and the hotel is the rest; where it is
+    // less, what it went towards is not known, so it stays with the hotel and
+    // the AV is left unpaid to be checked.
+    const avPaid = !!av && (h.status === 'paid' || (paidAmt != null && paidAmt >= av));
+    const hotelPaid = paidAmt != null && avPaid && paidAmt >= av ? Math.round((paidAmt - av) * 100) / 100 : paidAmt;
+    if (hotelPaid > 0 || h.invoice_name) {
       await q(`INSERT INTO hotel_event_costs (hotel_expense_id, category, description, amount, currency, paid, invoice_name, invoice_data) VALUES (?,?,?,?,?,?,?,?)`,
-        [h.id, 'Hotel', [h.hotel, paidAmt ? 'paid so far' : ''].filter(Boolean).join(' · ').slice(0, 300), paidAmt, cur, !!paidAmt, h.invoice_name, h.invoice_data]);
+        [h.id, 'Hotel', [h.hotel, hotelPaid > 0 ? 'paid so far' : ''].filter(Boolean).join(' · ').slice(0, 300), hotelPaid > 0 ? hotelPaid : null, cur, hotelPaid > 0, h.invoice_name, h.invoice_data]);
     }
-    // AV is a real bill: its own expense, unless it is inside the hotel's bill.
-    // Ticked paid only where the whole event was marked paid.
-    const av = parseFloat(h.av_amount) > 0 ? parseFloat(h.av_amount) : null;
-    if (av && h.av_billing !== 'included') {
+    if (av) {
       await q(`INSERT INTO hotel_event_costs (hotel_expense_id, category, description, amount, currency, paid) VALUES (?,?,?,?,?,?)`,
-        [h.id, 'AV', '', av, HOTEL_COST_CURRENCIES.includes(h.av_currency) ? h.av_currency : cur, h.status === 'paid']);
+        [h.id, 'AV', '', av, cur, avPaid]);
     }
     await q('UPDATE hotel_expenses SET costs_moved=TRUE WHERE id=?', [h.id]);
     await hotelEventDerive(h.id);
