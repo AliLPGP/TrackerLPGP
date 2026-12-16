@@ -2794,10 +2794,11 @@ const OB_FILES = {
 };
 
 async function openOnboardingFiles() {
-  const [res, mailRes] = await Promise.all([fetch('/api/onboarding/templates').catch(() => null), fetch('/api/email/status').catch(() => null)]);
+  const [res, mailRes, listRes] = await Promise.all([fetch('/api/onboarding/templates').catch(() => null), fetch('/api/email/status').catch(() => null), fetch('/api/onboarding/checklist').catch(() => null)]);
   if (!res || !res.ok) { showToast('Could not load the onboarding files', 'error'); return; }
   const meta = await res.json();
   const mail = mailRes && mailRes.ok ? await mailRes.json() : { configured: false };
+  _obList = listRes && listRes.ok ? await listRes.json() : null;
   let m = document.getElementById('obFilesModal');
   if (!m) {
     m = document.createElement('div');
@@ -2823,9 +2824,10 @@ async function openOnboardingFiles() {
       <div class="obf-note" id="obfNote-${key}"></div>
     </div>`;
   };
-  m.innerHTML = `<div class="modal" style="max-width:600px">
+  m.innerHTML = `<div class="modal" style="width:760px">
     <div class="modal-header"><h2>Onboarding files</h2><button class="modal-close" onclick="closeModal('obFilesModal')">✕</button></div>
     <p style="font-size:0.82rem;color:var(--muted);margin:0 0 14px">These are shown to staff in the onboarding screen. They read each one in full, then sign, and the signed PDF is stored on their employee file. PDFs up to 3 MB.</p>
+    <div class="obf-slot" id="obCheckSlot">${obChecklistHtml()}</div>
     ${slot('nda')}
     <div class="obf-slot"><div class="obf-head"><div><h3>New starter form</h3><small>Payroll staff added from now on</small></div><span class="ep-status ep-status--on">Built in</span></div>
       <p class="obf-empty">New payroll staff answer HMRC's starter checklist questions and give their bank details in onboarding. A PDF for your accountant is saved under Documents on file.</p></div>
@@ -2839,6 +2841,29 @@ async function openOnboardingFiles() {
     <div class="obf-foot">A new version applies to everyone who signs from now on. Copies people already signed stay on their files unchanged; to have someone sign the new version, open their profile and choose "Make them onboard again".</div>
   </div>`;
   openModal('obFilesModal');
+}
+
+// Who has signed or handed in what: one row per current member of staff
+let _obList = null, _obOnlyMissing = false;
+const OB_CHECK_COLS = [['contract', 'Contract'], ['nda', 'NDA'], ['starter', 'Starter form'], ['id', 'ID'], ['details', 'Details']];
+function obChecklistHtml() {
+  if (!_obList) return '<div class="obf-head"><div><h3>Who has done what</h3></div></div><p class="obf-empty">The checklist could not be loaded.</p>';
+  const missing = p => OB_CHECK_COLS.some(([k]) => p.steps[k] === false);
+  const todo = _obList.filter(missing).length;
+  const list = _obOnlyMissing ? _obList.filter(missing) : _obList;
+  const cell = (p, k) => {
+    const v = p.steps[k];
+    if (v === null || v === undefined) return `<td class="obc-na" title="${k === 'contract' ? 'No contract has been sent to them' : 'Does not apply to them'}">–</td>`;
+    const d = p.dates[k] ? fmtDateShort(String(p.dates[k]).slice(0, 10)) : '';
+    return v ? `<td class="obc-yes" title="${d ? 'Done ' + d : 'Done'}">✓${d ? `<small>${d}</small>` : ''}</td>` : '<td class="obc-no" title="Not done yet">✗</td>';
+  };
+  return `<div class="obf-head"><div><h3>Who has done what</h3><small>${_obList.length} current staff · ${todo ? todo + ' with something missing' : 'nothing missing'}</small></div>
+      <label class="obc-filter"><input type="checkbox" ${_obOnlyMissing ? 'checked' : ''} onchange="_obOnlyMissing = this.checked; document.getElementById('obCheckSlot').innerHTML = obChecklistHtml()"> Only show missing</label></div>
+    ${list.length ? `<div class="obc-wrap"><table class="obc-table"><thead><tr><th>Name</th>${OB_CHECK_COLS.map(([, t]) => `<th>${t}</th>`).join('')}</tr></thead><tbody>
+      ${list.map(p => `<tr><td class="obc-name"><a href="#" onclick="closeModal('obFilesModal'); openEmployeeProfile(${p.id}); return false">${esc(p.name)}</a></td>${OB_CHECK_COLS.map(([k]) => cell(p, k)).join('')}</tr>`).join('')}
+    </tbody></table></div>
+    <p class="obc-key">✓ done, with the date · ✗ not done yet · – not asked of them (no contract sent, or no starter form needed). Click a name to open their file.</p>`
+    : '<p class="obf-empty">Everyone has signed and handed in everything.</p>'}`;
 }
 
 // Proves the mailbox works: a test message to the office address
@@ -6431,17 +6456,15 @@ function hotelMoney(costs) {
 function hotelRowFigures(r) {
   const costs = r.costs || [];
   const paid = costs.filter(c => c.paid);
-  // Under the total paid: how much of it was the hotel and how much the AV
-  const part = (label, type) => { const t = hotelCostTotals(paid.filter(c => c.category === type)); return t.length ? `${label} ${t.map(([cur, a]) => hotelCurrencySymbol(cur) + fmtHotelNum(a)).join(' + ')}` : ''; };
-  const split = [part('Hotel', 'Hotel'), part('AV', 'AV')].filter(Boolean);
-  const more = paid.some(c => c.category !== 'Hotel' && c.category !== 'AV' && parseFloat(c.amount) > 0);
   // The AV the event carried before, when it has no AV expense of its own yet
   const avOld = hotelStoredAv(r);
   const avInside = !avOld && r.av_billing === 'included' && !costs.some(c => c.category === 'AV');
-  return { paid: hotelMoney(paid) + (split.length > 1 || (split.length && more) ? `<small class="ht-est-av">${esc(split.join(' · '))}${more ? ' · other' : ''}</small>` : '')
+  return { paid: hotelMoney(paid)
              + (avOld ? `<small class="ht-est-av ht-av-old">${esc(avOld.label)}</small>` : '')
              + (avInside ? '<small class="ht-est-av" title="This event was marked AV included, and no separate AV amount was recorded. Add an AV expense under the event if you know it.">AV inside the hotel bill</small>' : ''),
            av: hotelMoney(costs.filter(c => c.category === 'AV')),
+           // the invoice files on its expenses: each opens in a new tab
+           inv: costs.filter(c => c.invoice_name).map(c => `<a href="/api/hotel-costs/${c.id}/invoice" target="_blank" rel="noopener" class="ht-inv-link" title="${esc(c.category + ': ' + c.invoice_name)}" aria-label="Open the ${esc(c.category)} invoice, ${esc(c.invoice_name)}">📄<span>${esc(c.category)}</span></a>`).join('') || '<span class="ht-empty">—</span>',
            due: hotelMoney(costs.filter(c => !c.paid)) };
 }
 // The AV amount stored on an event from before expenses had rows, while the
@@ -6580,13 +6603,14 @@ function renderHotelTable() {
       <td class="ht-fig ht-fig-num" id="ht-paid-${r.id}" style="font-weight:600">${f.paid}</td>
       <td class="ht-fig ht-fig-num" id="ht-due-${r.id}">${f.due}</td>
       <td style="padding:4px 8px"><button type="button" class="ht-costs-btn${(r.costs || []).length ? ' has' : ''}${_hotelCostsOpen.has(r.id) ? ' open' : ''}" id="ht-costs-btn-${r.id}" onclick="toggleHotelCosts(${r.id})" aria-expanded="${_hotelCostsOpen.has(r.id)}" title="Hotel, AV, staff hotel rooms, flights, printing and other expenses of this event">${hotelCostsBtnLabel(r)}</button></td>
-      <td style="padding:4px 6px;text-align:center">
+      <td class="ht-invs" id="ht-inv-${r.id}">${f.inv}</td>
+      <td class="ht-act" style="padding:4px 6px;text-align:center">
         <button class="ht-notes-btn${r.notes ? ' ht-notes-btn--has' : ''}" onclick="toggleHotelNotes(${r.id})" title="${r.notes ? 'View/edit notes' : 'Add notes'}">📝</button>
       </td>
-      <td><button class="btn btn-danger btn-sm" onclick="deleteHotelExpense(${r.id})" title="Delete this event">×</button></td>
+      <td class="ht-act"><button class="btn btn-danger btn-sm" onclick="deleteHotelExpense(${r.id})" title="Delete this event" aria-label="Delete this event">×</button></td>
     </tr>
     <tr id="hotel-notes-row-${r.id}" class="hotel-notes-row" style="display:none">
-      <td colspan="10" style="padding:0">
+      <td colspan="11" style="padding:0">
         <div class="hotel-notes-panel">
           <textarea id="hotel-notes-ta-${r.id}" class="hotel-notes-ta" placeholder="Add notes for this event…" onblur="saveHotelNotes(${r.id})">${esc(r.notes || '')}</textarea>
           <div class="hotel-notes-hint">Changes save automatically when you click away</div>
@@ -6594,7 +6618,7 @@ function renderHotelTable() {
       </td>
     </tr>
     <tr id="hotel-costs-row-${r.id}" class="hotel-costs-row" style="display:${_hotelCostsOpen.has(r.id) ? 'table-row' : 'none'}">
-      <td colspan="10" style="padding:0"><div class="hotel-costs-panel" id="hotel-costs-panel-${r.id}">${hotelCostsPanelHtml(r)}</div></td>
+      <td colspan="11" style="padding:0"><div class="hotel-costs-panel" id="hotel-costs-panel-${r.id}">${hotelCostsPanelHtml(r)}</div></td>
     </tr>`;
   }).join('');
 }
@@ -6639,7 +6663,7 @@ function hotelCostsPanelHtml(r) {
         <option value="non_vat"${c.vat_status === 'vat' ? '' : ' selected'}>No VAT</option>
         <option value="vat"${c.vat_status === 'vat' ? ' selected' : ''}>VAT</option>
       </select>
-      <input type="number" class="hc-vatamt" aria-label="VAT amount included" title="How much of the amount is VAT" placeholder="VAT amount" step="0.01" min="0" value="${c.vat_amount != null ? esc(String(parseFloat(c.vat_amount))) : ''}"${c.vat_status === 'vat' ? '' : ' disabled'} onchange="hotelCostSet(${r.id},${c.id},'vat_amount',this.value)">
+      <span class="hc-vatwrap${c.vat_status === 'vat' && (c.vat_source || 'auto') !== 'manual' ? ' has-tag' : ''}"><input type="number" class="hc-vatamt" aria-label="VAT amount included${c.vat_status === 'vat' && (c.vat_source || 'auto') === 'auto' ? ' (estimated at 20%)' : ''}" title="${c.vat_status !== 'vat' ? 'How much of the amount is VAT' : (c.vat_source || 'auto') === 'auto' ? 'Estimated at 20% because this bill is in pounds. Upload the PDF invoice to read the real figure, or type it.' : c.vat_source === 'invoice' ? 'Read from the uploaded invoice. Type over it if it is wrong.' : 'How much of the amount is VAT'}" placeholder="VAT amount" step="0.01" min="0" value="${c.vat_amount != null ? esc(String(parseFloat(c.vat_amount))) : ''}"${c.vat_status === 'vat' ? '' : ' disabled'} onchange="hotelCostSet(${r.id},${c.id},'vat_amount',this.value)">${c.vat_status === 'vat' && (c.vat_source || 'auto') === 'auto' ? '<small class="hc-vattag is-est">estimated</small>' : c.vat_status === 'vat' && c.vat_source === 'invoice' ? '<small class="hc-vattag">from invoice</small>' : ''}</span>
       <label class="hc-paid"><input type="checkbox"${c.paid ? ' checked' : ''} onchange="hotelCostSet(${r.id},${c.id},'paid',this.checked)"> Paid</label>
       <span class="hc-inv">${invoice}</span>
       <button type="button" class="btn btn-danger btn-sm hc-del" onclick="hotelCostDelete(${r.id},${c.id})" title="Delete this cost" aria-label="Delete this cost">×</button>
@@ -6654,7 +6678,7 @@ function hotelCostsPanelHtml(r) {
       <button type="button" class="btn btn-primary btn-sm" onclick="hotelAvRowAdd(${r.id})">Add it as an AV expense</button></div>` : ''}
     ${rows ? `<div class="hc-list">${rows}</div>` : '<div class="hc-none">Nothing added yet. Choose what to add:</div>'}
     <div class="hc-add"><span>Add</span>${HOTEL_COST_TYPES.map(t => `<button type="button" class="btn btn-ghost btn-sm" onclick="hotelCostAdd(${r.id},'${t}')">+ ${t}</button>`).join('')}</div>
-    <div class="hotel-notes-hint">Changes save as you make them, and each expense with an amount is copied to the Expenses page for you (pending until ticked Paid), where VAT receipts can be filtered. Add only real bills and payments here (AV, deposits, rooms, flights); the hotel estimate stays on the event. The amount includes any VAT. Invoices: PDF, PNG or JPG, up to 8 MB.</div>`;
+    <div class="hotel-notes-hint">Changes save as you make them, and each expense with an amount is copied to the Expenses page for you (pending until ticked Paid), where VAT receipts can be filtered. A bill in pounds is marked VAT with 20% estimated until its PDF invoice is uploaded or you type the figure. Add only real bills and payments here (AV, deposits, rooms, flights); the hotel estimate stays on the event. The amount includes any VAT. Invoices: PDF, PNG or JPG, up to 8 MB.</div>`;
 }
 function toggleHotelCosts(id) {
   const row = document.getElementById('hotel-costs-row-' + id);
@@ -6676,7 +6700,7 @@ function hotelCostsRefresh(eventId, focusCost) {
   if (btn) { btn.innerHTML = hotelCostsBtnLabel(r); btn.classList.toggle('has', (r.costs || []).length > 0); }
   // The event's own row: paid so far and invoices to pay follow its expenses
   const f = hotelRowFigures(r);
-  ['av', 'paid', 'due'].forEach(k => { const el = document.getElementById(`ht-${k}-${eventId}`); if (el) el.innerHTML = f[k]; });
+  ['av', 'paid', 'due', 'inv'].forEach(k => { const el = document.getElementById(`ht-${k}-${eventId}`); if (el) el.innerHTML = f[k]; });
   renderHotelSummary();
   if (focusCost) panel?.querySelector(`.hc-row[data-cost="${focusCost}"] .hc-desc`)?.focus();
 }
@@ -6737,7 +6761,11 @@ function hotelCostInvoiceUpload(eventId, costId, input) {
   reader.onload = async e => {
     const cost = await hotelCostCall(`/api/hotel-costs/${costId}/invoice`, 'POST', { invoice_name: file.name, invoice_data: String(e.target.result).split(',')[1] });
     const r = hotelData.find(h => h.id === eventId);
-    if (r && cost) { r.costs = (r.costs || []).map(c => c.id === costId ? cost : c); showToast('Invoice saved', 'success'); }
+    if (r && cost) {
+      r.costs = (r.costs || []).map(c => c.id === costId ? cost : c);
+      showToast(cost.vat_read ? `Invoice saved. VAT of ${hotelCurrencySymbol(cost.currency)}${fmtHotelNum(cost.vat_read)} read from it.`
+        : cost.vat_looked ? 'Invoice saved. The VAT could not be read from it, so the VAT figure stays as it is.' : 'Invoice saved', 'success');
+    }
     hotelCostsRefresh(eventId);
   };
   reader.onerror = () => { showToast('That file could not be read', 'error'); hotelCostsRefresh(eventId); };

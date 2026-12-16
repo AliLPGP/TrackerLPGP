@@ -2056,10 +2056,19 @@ tbody tr:last-child td { border-bottom: none; }
 .hc-row .hc-amt { text-align: right; font-variant-numeric: tabular-nums; }
 .hc-row .hc-vatamt { text-align: right; font-variant-numeric: tabular-nums; }
 .hc-row .hc-vatamt:disabled { opacity: 0.35; }
+.hc-vatwrap { position: relative; display: block; min-width: 0; }
+.hc-vatwrap.has-tag .hc-vatamt { height: 38px; padding-bottom: 14px; }
+.hc-vattag { position: absolute; right: 8px; bottom: 3px; font-size: 9.5px; line-height: 1; color: var(--muted); pointer-events: none; }
+.hc-vattag.is-est { color: var(--warning, #b45309); }
 #hotelTable td.ht-est { white-space: normal; max-width: 220px; overflow-wrap: anywhere; }
 .ht-est-av { display: block; margin-top: 2px; font-size: 11.5px; color: var(--muted); }
 #hotelTable td.ht-fig { padding: 8px 10px; font-size: 13px; white-space: nowrap; }
 #hotelTable td.ht-fig-num { text-align: right; font-variant-numeric: tabular-nums; }
+#hotelTable td.ht-fig .ht-est-av { white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }
+#hotelTable td.ht-act { overflow: visible; text-overflow: clip; padding: 4px 6px; text-align: center; }
+#hotelTable td.ht-invs { white-space: normal; text-overflow: clip; padding: 4px 8px; }
+.ht-inv-link { display: inline-flex; align-items: center; gap: 3px; margin: 1px 4px 1px 0; padding: 2px 6px; border: 1px solid var(--border); border-radius: 3px; font-size: 11.5px; color: var(--text); text-decoration: none; white-space: nowrap; }
+.ht-inv-link:hover { border-color: var(--accent); color: var(--accent); }
 .hc-paid { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--text); white-space: nowrap; cursor: pointer; }
 .hc-inv { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .hc-file { min-width: 0; max-width: 100%; }
@@ -10924,3 +10933,19 @@ body.is-staff .topbar-date { display: none; }
 .acct-suggest:hover { border-color: var(--accent-line); }
 .acct-join-row { display: flex; gap: 8px; }
 .acct-join-row input { flex: 1 1 auto; min-width: 0; }
+
+/* Onboarding checklist: who has signed what */
+.obc-wrap { overflow-x: auto; max-height: 340px; overflow-y: auto; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); }
+.obc-table { width: 100%; border-collapse: collapse; font: 400 13px/1.3 var(--font-sans); }
+.obc-table th { position: sticky; top: 0; background: var(--surface-3); color: var(--muted); font: 600 11.5px/1.3 var(--font-sans); padding: 7px 8px; text-align: center; white-space: nowrap; }
+.obc-table th:first-child { text-align: left; }
+.obc-table td { padding: 7px 8px; border-top: 1px solid var(--border); text-align: center; white-space: nowrap; }
+.obc-table td small { display: block; font: 400 10.5px/1.2 var(--font-sans); color: var(--muted); }
+.obc-name { text-align: left !important; }
+.obc-name a { color: var(--text); font-weight: 600; text-decoration: none; }
+.obc-name a:hover { text-decoration: underline; }
+.obc-table td.obc-yes { color: var(--positive); font-weight: 700; }
+.obc-table td.obc-no { color: var(--negative); font-weight: 700; }
+.obc-table td.obc-na { color: var(--muted); }
+.obc-filter { display: flex; align-items: center; gap: 6px; font: 400 12.5px/1.3 var(--font-sans); color: var(--muted); white-space: nowrap; cursor: pointer; }
+.obc-key { margin: 8px 0 0; font: 400 12px/1.4 var(--font-sans); color: var(--muted); }
