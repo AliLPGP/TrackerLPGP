@@ -6604,7 +6604,6 @@ function renderHotelTable() {
           <option value="paid"${state === 'paid' ? ' selected' : ''}>Paid</option>
         </select>
       </td>
-      <td class="ht-fig ht-fig-num" id="ht-av-${r.id}" title="The AV expenses under this event">${f.av}</td>
       <td class="ht-fig ht-fig-num" id="ht-paid-${r.id}" style="font-weight:600">${f.paid}</td>
       <td class="ht-fig ht-fig-num" id="ht-due-${r.id}">${f.due}</td>
       <td style="padding:4px 8px"><button type="button" class="ht-costs-btn${(r.costs || []).length ? ' has' : ''}${_hotelCostsOpen.has(r.id) ? ' open' : ''}" id="ht-costs-btn-${r.id}" onclick="toggleHotelCosts(${r.id})" aria-expanded="${_hotelCostsOpen.has(r.id)}" title="Hotel, AV, staff hotel rooms, flights, printing and other expenses of this event">${hotelCostsBtnLabel(r)}</button></td>
@@ -6615,7 +6614,7 @@ function renderHotelTable() {
       <td class="ht-act"><button class="btn btn-danger btn-sm" onclick="deleteHotelExpense(${r.id})" title="Delete this event" aria-label="Delete this event">×</button></td>
     </tr>
     <tr id="hotel-notes-row-${r.id}" class="hotel-notes-row" style="display:none">
-      <td colspan="11" style="padding:0">
+      <td colspan="10" style="padding:0">
         <div class="hotel-notes-panel">
           <textarea id="hotel-notes-ta-${r.id}" class="hotel-notes-ta" placeholder="Add notes for this event…" onblur="saveHotelNotes(${r.id})">${esc(r.notes || '')}</textarea>
           <div class="hotel-notes-hint">Changes save automatically when you click away</div>
@@ -6623,7 +6622,7 @@ function renderHotelTable() {
       </td>
     </tr>
     <tr id="hotel-costs-row-${r.id}" class="hotel-costs-row" style="display:${_hotelCostsOpen.has(r.id) ? 'table-row' : 'none'}">
-      <td colspan="11" style="padding:0"><div class="hotel-costs-panel" id="hotel-costs-panel-${r.id}">${hotelCostsPanelHtml(r)}</div></td>
+      <td colspan="10" style="padding:0"><div class="hotel-costs-panel" id="hotel-costs-panel-${r.id}">${hotelCostsPanelHtml(r)}</div></td>
     </tr>`;
   }).join('');
 }
@@ -6705,7 +6704,7 @@ function hotelCostsRefresh(eventId, focusCost) {
   if (btn) { btn.innerHTML = hotelCostsBtnLabel(r); btn.classList.toggle('has', (r.costs || []).length > 0); }
   // The event's own row: paid so far and invoices to pay follow its expenses
   const f = hotelRowFigures(r);
-  ['av', 'paid', 'due', 'inv'].forEach(k => { const el = document.getElementById(`ht-${k}-${eventId}`); if (el) el.innerHTML = f[k]; });
+  ['paid', 'due', 'inv'].forEach(k => { const el = document.getElementById(`ht-${k}-${eventId}`); if (el) el.innerHTML = f[k]; });
   renderHotelSummary();
   if (focusCost) panel?.querySelector(`.hc-row[data-cost="${focusCost}"] .hc-desc`)?.focus();
 }
