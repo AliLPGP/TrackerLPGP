@@ -2794,10 +2794,11 @@ const OB_FILES = {
 };
 
 async function openOnboardingFiles() {
-  const [res, mailRes] = await Promise.all([fetch('/api/onboarding/templates').catch(() => null), fetch('/api/email/status').catch(() => null)]);
+  const [res, mailRes, listRes] = await Promise.all([fetch('/api/onboarding/templates').catch(() => null), fetch('/api/email/status').catch(() => null), fetch('/api/onboarding/checklist').catch(() => null)]);
   if (!res || !res.ok) { showToast('Could not load the onboarding files', 'error'); return; }
   const meta = await res.json();
   const mail = mailRes && mailRes.ok ? await mailRes.json() : { configured: false };
+  _obList = listRes && listRes.ok ? await listRes.json() : null;
   let m = document.getElementById('obFilesModal');
   if (!m) {
     m = document.createElement('div');
@@ -2823,9 +2824,10 @@ async function openOnboardingFiles() {
       <div class="obf-note" id="obfNote-${key}"></div>
     </div>`;
   };
-  m.innerHTML = `<div class="modal" style="max-width:600px">
+  m.innerHTML = `<div class="modal" style="width:760px">
     <div class="modal-header"><h2>Onboarding files</h2><button class="modal-close" onclick="closeModal('obFilesModal')">✕</button></div>
     <p style="font-size:0.82rem;color:var(--muted);margin:0 0 14px">These are shown to staff in the onboarding screen. They read each one in full, then sign, and the signed PDF is stored on their employee file. PDFs up to 3 MB.</p>
+    <div class="obf-slot" id="obCheckSlot">${obChecklistHtml()}</div>
     ${slot('nda')}
     <div class="obf-slot"><div class="obf-head"><div><h3>New starter form</h3><small>Payroll staff added from now on</small></div><span class="ep-status ep-status--on">Built in</span></div>
       <p class="obf-empty">New payroll staff answer HMRC's starter checklist questions and give their bank details in onboarding. A PDF for your accountant is saved under Documents on file.</p></div>
@@ -2839,6 +2841,29 @@ async function openOnboardingFiles() {
     <div class="obf-foot">A new version applies to everyone who signs from now on. Copies people already signed stay on their files unchanged; to have someone sign the new version, open their profile and choose "Make them onboard again".</div>
   </div>`;
   openModal('obFilesModal');
+}
+
+// Who has signed or handed in what: one row per current member of staff
+let _obList = null, _obOnlyMissing = false;
+const OB_CHECK_COLS = [['contract', 'Contract'], ['nda', 'NDA'], ['starter', 'Starter form'], ['id', 'ID'], ['details', 'Details']];
+function obChecklistHtml() {
+  if (!_obList) return '<div class="obf-head"><div><h3>Who has done what</h3></div></div><p class="obf-empty">The checklist could not be loaded.</p>';
+  const missing = p => OB_CHECK_COLS.some(([k]) => p.steps[k] === false);
+  const todo = _obList.filter(missing).length;
+  const list = _obOnlyMissing ? _obList.filter(missing) : _obList;
+  const cell = (p, k) => {
+    const v = p.steps[k];
+    if (v === null || v === undefined) return `<td class="obc-na" title="${k === 'contract' ? 'No contract has been sent to them' : 'Does not apply to them'}">–</td>`;
+    const d = p.dates[k] ? fmtDateShort(String(p.dates[k]).slice(0, 10)) : '';
+    return v ? `<td class="obc-yes" title="${d ? 'Done ' + d : 'Done'}">✓${d ? `<small>${d}</small>` : ''}</td>` : '<td class="obc-no" title="Not done yet">✗</td>';
+  };
+  return `<div class="obf-head"><div><h3>Who has done what</h3><small>${_obList.length} current staff · ${todo ? todo + ' with something missing' : 'nothing missing'}</small></div>
+      <label class="obc-filter"><input type="checkbox" ${_obOnlyMissing ? 'checked' : ''} onchange="_obOnlyMissing = this.checked; document.getElementById('obCheckSlot').innerHTML = obChecklistHtml()"> Only show missing</label></div>
+    ${list.length ? `<div class="obc-wrap"><table class="obc-table"><thead><tr><th>Name</th>${OB_CHECK_COLS.map(([, t]) => `<th>${t}</th>`).join('')}</tr></thead><tbody>
+      ${list.map(p => `<tr><td class="obc-name"><a href="#" onclick="closeModal('obFilesModal'); openEmployeeProfile(${p.id}); return false">${esc(p.name)}</a></td>${OB_CHECK_COLS.map(([k]) => cell(p, k)).join('')}</tr>`).join('')}
+    </tbody></table></div>
+    <p class="obc-key">✓ done, with the date · ✗ not done yet · – not asked of them (no contract sent, or no starter form needed). Click a name to open their file.</p>`
+    : '<p class="obf-empty">Everyone has signed and handed in everything.</p>'}`;
 }
 
 // Proves the mailbox works: a test message to the office address

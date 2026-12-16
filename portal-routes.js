@@ -1160,6 +1160,31 @@ function createPortalRouter({ q, requireAuth, requireAdmin, requireAdminOrManage
     } catch (e) { fail(res, e); }
   });
 
+  // Admin: one line per current member of staff, with what they have signed or handed in.
+  // Dates only: no ID file, address or pay goes out with this.
+  router.get('/onboarding/checklist', requireAuth, requireAdmin, async (req, res) => {
+    try {
+      const { rows } = await q(
+        `SELECT e.id, e.name, e.phone, e.employment_type, e.starter_form_required,
+                o.employee_id AS ob_id, o.date_of_birth::TEXT AS dob_text, o.address, o.id_doc_name, o.id_uploaded_at,
+                o.nda_signed_at, o.starter_done_at, o.completed_at, o.required,
+                c.id AS contract_id, c.signed_at AS contract_signed_at
+         FROM employees e
+         LEFT JOIN employee_onboarding o ON o.employee_id = e.id
+         LEFT JOIN LATERAL (SELECT id, signed_at FROM employee_contracts WHERE employee_id = e.id ORDER BY id DESC LIMIT 1) c ON true
+         WHERE e.active = 1
+         ORDER BY LOWER(e.name)`);
+      res.json(rows.map(r => {
+        const st = onboardingState(r.ob_id ? r : null, r, undefined, r.contract_id ? { signed_at: r.contract_signed_at } : null);
+        return {
+          id: r.id, name: r.name, employment_type: r.employment_type,
+          steps: st.steps, completed: st.completed,
+          dates: { contract: r.contract_signed_at || null, nda: r.nda_signed_at || null, starter: r.starter_done_at || null, id: r.id_uploaded_at || null },
+        };
+      }));
+    } catch (e) { fail(res, e); }
+  });
+
   // Admin: how far along someone is, and what they gave us
   router.get('/employees/:id/onboarding', requireAuth, requireAdmin, async (req, res) => {
     try {
