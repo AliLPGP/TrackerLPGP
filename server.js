@@ -2765,6 +2765,32 @@ app.post('/api/hotel-expenses/:id/costs', requireAuth, requirePage('hotels'), as
     res.json(rows[0]);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
+// The AV figure the event carried before expenses had rows, turned into an AV
+// expense. "Included" AV was part of what had been paid, so it comes out of the
+// largest paid Hotel row that can cover it and the total paid stays the same;
+// "separate" AV is added on top.
+app.post('/api/hotel-expenses/:id/av-row', requireAuth, requirePage('hotels'), async (req, res) => {
+  try {
+    const h = (await q('SELECT id, status, currency, av_amount, av_billing FROM hotel_expenses WHERE id=?', [req.params.id])).rows[0];
+    if (!h) return res.status(404).json({ error: 'Not found' });
+    const av = parseFloat(h.av_amount) > 0 ? parseFloat(h.av_amount) : null;
+    if (!av) return res.status(400).json({ error: 'No AV amount is stored for this event' });
+    if ((await q(`SELECT 1 FROM hotel_event_costs WHERE hotel_expense_id=? AND category='AV' LIMIT 1`, [h.id])).rows.length) {
+      return res.status(409).json({ error: 'This event already has an AV expense' });
+    }
+    const included = h.av_billing === 'included';
+    const hotel = included ? (await q(`SELECT id, currency FROM hotel_event_costs WHERE hotel_expense_id=? AND category='Hotel' AND paid AND amount >= ?
+        ORDER BY amount DESC, id LIMIT 1`, [h.id, av])).rows[0] : null;
+    if (hotel) await q('UPDATE hotel_event_costs SET amount = amount - ? WHERE id=?', [av, hotel.id]);
+    const cur = hotel ? hotel.currency : HOTEL_COST_CURRENCIES.includes(h.currency) ? h.currency : 'USD';
+    const made = await q(`INSERT INTO hotel_event_costs (hotel_expense_id, category, description, amount, currency, paid, created_by) VALUES (?,?,?,?,?,?,?) RETURNING id`,
+      [h.id, 'AV', '', av, cur, included ? !!hotel : h.status === 'paid', req.user?.id || null]);
+    if (hotel) await hotelCostSync(hotel.id);
+    await hotelCostSync(made.rows[0].id);
+    const costs = (await q(`SELECT ${HOTEL_COST_COLS} FROM hotel_event_costs WHERE hotel_expense_id=? ORDER BY id`, [h.id])).rows;
+    res.json({ costs, taken_from_hotel: !!hotel });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 app.patch('/api/hotel-costs/:id', requireAuth, requirePage('hotels'), async (req, res) => {
   try {
     const { fields, error } = hotelCostFields(req.body || {});
@@ -2905,6 +2931,7 @@ app.patch('/api/hotel-expenses/:id', requireAuth, requirePage('hotels'), async (
     if (!fields.length) return res.status(400).json({ error: 'No valid fields' });
     const sets = fields.map(f => `${f}=?`).join(', ');
     const vals = fields.map(f => f === 'event_year' ? hotelYear(req.body[f])
+                                : (f === 'hotel' || f === 'cost') ? String(req.body[f] ?? '').trim().slice(0, 300)
                                 : req.body[f] === '' ? null : req.body[f]);
     const { rows } = await q(`UPDATE hotel_expenses SET ${sets} WHERE id=? RETURNING *`, [...vals, req.params.id]);
     if (!rows.length) return res.status(404).json({ error: 'Not found' });
