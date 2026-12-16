@@ -2676,8 +2676,29 @@ async function hotelColumnsMove() {
       await q(`INSERT INTO hotel_event_costs (hotel_expense_id, category, description, amount, currency, paid) VALUES (?,?,?,?,?,?)`,
         [h.id, 'AV', '', av, cur, avPaid]);
     }
-    await q('UPDATE hotel_expenses SET costs_moved=TRUE WHERE id=?', [h.id]);
+    await q('UPDATE hotel_expenses SET costs_moved=TRUE, av_split_done=TRUE WHERE id=?', [h.id]);
     await hotelEventDerive(h.id);
+  }
+  // Events moved by an earlier version kept AV that was "included" out of the
+  // rows. Once per event: the stored AV amount becomes a paid AV row and the
+  // "paid so far" Hotel row is reduced by it, so the total paid is unchanged.
+  // Where there is no such Hotel row to take it from, the AV row is added
+  // unticked, to be checked.
+  const late = (await q('SELECT id, status, currency, av_amount, av_billing FROM hotel_expenses WHERE costs_moved AND av_split_done IS NOT TRUE ORDER BY id')).rows;
+  for (const h of late) {
+    const av = parseFloat(h.av_amount) > 0 ? parseFloat(h.av_amount) : null;
+    const has = av && (await q(`SELECT 1 FROM hotel_event_costs WHERE hotel_expense_id=? AND category='AV' LIMIT 1`, [h.id])).rows.length;
+    if (av && h.av_billing === 'included' && !has) {
+      const hotel = (await q(`SELECT id, amount, currency FROM hotel_event_costs WHERE hotel_expense_id=? AND category='Hotel' AND paid
+          AND description LIKE '%paid so far' AND amount >= ? ORDER BY id LIMIT 1`, [h.id, av])).rows[0];
+      if (hotel) await q('UPDATE hotel_event_costs SET amount = amount - ? WHERE id=?', [av, hotel.id]);
+      const cur = hotel ? hotel.currency : HOTEL_COST_CURRENCIES.includes(h.currency) ? h.currency : 'USD';
+      const made = await q(`INSERT INTO hotel_event_costs (hotel_expense_id, category, description, amount, currency, paid) VALUES (?,?,?,?,?,?) RETURNING id`,
+        [h.id, 'AV', '', av, cur, !!hotel]);
+      if (hotel) await hotelCostSync(hotel.id);
+      await hotelCostSync(made.rows[0].id);
+    }
+    await q('UPDATE hotel_expenses SET av_split_done=TRUE WHERE id=?', [h.id]);
   }
   hotelColumnsMoved = true;
 }
