@@ -2661,15 +2661,13 @@ async function hotelColumnsMove() {
   for (const h of rows) {
     const cur = HOTEL_COST_CURRENCIES.includes(h.paid_currency) ? h.paid_currency : HOTEL_COST_CURRENCIES.includes(h.currency) ? h.currency : 'USD';
     const paidAmt = parseFloat(h.paid_amount) > 0 ? parseFloat(h.paid_amount) : null;
-    // AV is a real bill and always its own expense. The event's AV setting says
-    // whether "paid so far" already included it:
-    //   included - the AV is paid and the hotel is paid so far minus the AV
-    //              (when paid so far is less than the AV, that cannot be right,
-    //              so it stays with the hotel and the AV is left to be checked)
-    //   separate - paid so far is all hotel; the AV is on top, and counts as
-    //              paid only where the whole event was marked paid
+    // AV is a real bill and always its own expense. "Paid so far" is everything
+    // paid for the event, hotel and AV together, so the hotel is paid so far minus
+    // the AV and the AV counts as paid. When paid so far is less than the AV that
+    // cannot be right: it stays with the hotel, and the AV is paid only where the
+    // whole event was marked paid.
     const av = parseFloat(h.av_amount) > 0 ? parseFloat(h.av_amount) : null;
-    const inside = !!av && h.av_billing === 'included' && paidAmt != null && paidAmt >= av;
+    const inside = !!av && paidAmt != null && paidAmt >= av;
     const avPaid = !!av && (inside || h.status === 'paid');
     const hotelPaid = inside ? Math.round((paidAmt - av) * 100) / 100 : paidAmt;
     if (hotelPaid > 0 || h.invoice_name) {
@@ -2680,7 +2678,7 @@ async function hotelColumnsMove() {
       await q(`INSERT INTO hotel_event_costs (hotel_expense_id, category, description, amount, currency, paid) VALUES (?,?,?,?,?,?)`,
         [h.id, 'AV', '', av, cur, avPaid]);
     }
-    await q('UPDATE hotel_expenses SET costs_moved=TRUE, av_split_done=TRUE WHERE id=?', [h.id]);
+    await q('UPDATE hotel_expenses SET costs_moved=TRUE, av_split_done=TRUE, av_sep_done=TRUE WHERE id=?', [h.id]);
     await hotelEventDerive(h.id);
   }
   // Events moved by an earlier version kept AV that was "included" out of the
@@ -2703,6 +2701,25 @@ async function hotelColumnsMove() {
       await hotelCostSync(made.rows[0].id);
     }
     await q('UPDATE hotel_expenses SET av_split_done=TRUE WHERE id=?', [h.id]);
+  }
+  // Events moved while AV "separate" was read as on top of paid so far: the Hotel
+  // row took all of paid so far. Once per event: that row is reduced by the AV and
+  // the AV row is ticked paid, so the hotel reads paid so far minus the AV.
+  const sep = (await q(`SELECT id, av_amount, av_billing FROM hotel_expenses WHERE costs_moved AND av_sep_done IS NOT TRUE ORDER BY id`)).rows;
+  for (const h of sep) {
+    const av = parseFloat(h.av_amount) > 0 ? parseFloat(h.av_amount) : null;
+    if (av && h.av_billing !== 'included') {
+      const avRow = (await q(`SELECT id FROM hotel_event_costs WHERE hotel_expense_id=? AND category='AV' AND amount = ? ORDER BY id LIMIT 1`, [h.id, av])).rows[0];
+      const hotel = avRow && (await q(`SELECT id FROM hotel_event_costs WHERE hotel_expense_id=? AND category='Hotel' AND paid
+          AND description LIKE '%paid so far' AND amount >= ? ORDER BY id LIMIT 1`, [h.id, av])).rows[0];
+      if (hotel) {
+        await q('UPDATE hotel_event_costs SET amount = amount - ? WHERE id=?', [av, hotel.id]);
+        await q('UPDATE hotel_event_costs SET paid = TRUE WHERE id=?', [avRow.id]);
+        await hotelCostSync(hotel.id);
+        await hotelCostSync(avRow.id);
+      }
+    }
+    await q('UPDATE hotel_expenses SET av_sep_done=TRUE WHERE id=?', [h.id]);
   }
   hotelColumnsMoved = true;
 }
@@ -2786,6 +2803,40 @@ app.post('/api/hotel-expenses/:id/costs', requireAuth, requirePage('hotels'), as
 // expense. "Included" AV was part of what had been paid, so it comes out of the
 // largest paid Hotel row that can cover it and the total paid stays the same;
 // "separate" AV is added on top.
+// "Paid so far" typed on the event's row: the amount and its currency. It is the
+// sum of the paid expenses, so the hotel payment takes up the change (typed total
+// minus the other paid expenses), and the paid expenses take the chosen currency.
+app.put('/api/hotel-expenses/:id/paid', requireAuth, requirePage('hotels'), async (req, res) => {
+  try {
+    const h = (await q('SELECT id, hotel FROM hotel_expenses WHERE id=?', [req.params.id])).rows[0];
+    if (!h) return res.status(404).json({ error: 'Not found' });
+    const b = req.body || {};
+    const raw = String(b.amount == null ? '' : b.amount).replace(/[,\s]/g, '');
+    const amount = raw === '' ? 0 : Number(raw);
+    if (!Number.isFinite(amount) || amount < 0 || amount > 1e9) return res.status(400).json({ error: 'Type the amount paid as a number' });
+    if (!HOTEL_COST_CURRENCIES.includes(b.currency)) return res.status(400).json({ error: 'Pick a currency' });
+    const paid = (await q(`SELECT id, category, description, amount, currency FROM hotel_event_costs WHERE hotel_expense_id=? AND paid AND amount > 0 ORDER BY id`, [h.id])).rows;
+    if (new Set(paid.map(c => c.currency)).size > 1) return res.status(400).json({ error: 'This event was paid in more than one currency. Change the amounts in its expenses.' });
+    const hotel = paid.find(c => c.category === 'Hotel' && /paid so far$/.test(c.description || '')) || paid.find(c => c.category === 'Hotel');
+    const others = paid.filter(c => c !== hotel).reduce((t, c) => t + parseFloat(c.amount), 0);
+    const left = Math.round((amount - others) * 100) / 100;
+    if (left < 0) return res.status(400).json({ error: `The other paid expenses already come to ${others.toFixed(2)}. Change or untick those in the event's expenses first.` });
+    const touched = [];
+    for (const c of paid) if (c !== hotel && c.currency !== b.currency) { await q('UPDATE hotel_event_costs SET currency=? WHERE id=?', [b.currency, c.id]); touched.push(c.id); }
+    if (hotel) {
+      if (left > 0) await q('UPDATE hotel_event_costs SET amount=?, currency=? WHERE id=?', [left, b.currency, hotel.id]);
+      else await q('UPDATE hotel_event_costs SET amount=NULL, paid=FALSE, currency=? WHERE id=?', [b.currency, hotel.id]);
+      touched.push(hotel.id);
+    } else if (left > 0) {
+      touched.push((await q(`INSERT INTO hotel_event_costs (hotel_expense_id, category, description, amount, currency, paid, created_by) VALUES (?,?,?,?,?,TRUE,?) RETURNING id`,
+        [h.id, 'Hotel', [h.hotel, 'paid so far'].filter(Boolean).join(' · ').slice(0, 300), left, b.currency, req.user?.id || null])).rows[0].id);
+    }
+    for (const id of touched) await hotelCostSync(id);
+    if (!touched.length) await hotelEventDerive(h.id);
+    const costs = (await q(`SELECT ${HOTEL_COST_COLS} FROM hotel_event_costs WHERE hotel_expense_id=? ORDER BY id`, [h.id])).rows;
+    res.json({ costs });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 app.post('/api/hotel-expenses/:id/av-row', requireAuth, requirePage('hotels'), async (req, res) => {
   try {
     const h = (await q('SELECT id, status, currency, av_amount, av_billing FROM hotel_expenses WHERE id=?', [req.params.id])).rows[0];
@@ -2795,13 +2846,13 @@ app.post('/api/hotel-expenses/:id/av-row', requireAuth, requirePage('hotels'), a
     if ((await q(`SELECT 1 FROM hotel_event_costs WHERE hotel_expense_id=? AND category='AV' LIMIT 1`, [h.id])).rows.length) {
       return res.status(409).json({ error: 'This event already has an AV expense' });
     }
-    const included = h.av_billing === 'included';
-    const hotel = included ? (await q(`SELECT id, currency FROM hotel_event_costs WHERE hotel_expense_id=? AND category='Hotel' AND paid AND amount >= ?
-        ORDER BY amount DESC, id LIMIT 1`, [h.id, av])).rows[0] : null;
+    // Paid so far covers the hotel and the AV: the AV comes off the hotel payment
+    const hotel = (await q(`SELECT id, currency FROM hotel_event_costs WHERE hotel_expense_id=? AND category='Hotel' AND paid AND amount >= ?
+        ORDER BY amount DESC, id LIMIT 1`, [h.id, av])).rows[0];
     if (hotel) await q('UPDATE hotel_event_costs SET amount = amount - ? WHERE id=?', [av, hotel.id]);
     const cur = hotel ? hotel.currency : HOTEL_COST_CURRENCIES.includes(h.currency) ? h.currency : 'USD';
     const made = await q(`INSERT INTO hotel_event_costs (hotel_expense_id, category, description, amount, currency, paid, created_by) VALUES (?,?,?,?,?,?,?) RETURNING id`,
-      [h.id, 'AV', '', av, cur, included ? !!hotel : h.status === 'paid', req.user?.id || null]);
+      [h.id, 'AV', '', av, cur, !!hotel || h.status === 'paid', req.user?.id || null]);
     if (hotel) await hotelCostSync(hotel.id);
     await hotelCostSync(made.rows[0].id);
     const costs = (await q(`SELECT ${HOTEL_COST_COLS} FROM hotel_event_costs WHERE hotel_expense_id=? ORDER BY id`, [h.id])).rows;
