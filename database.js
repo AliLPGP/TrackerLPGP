@@ -314,6 +314,11 @@ async function runMigrations() {
   // VAT on an expense (the amount includes it), so the Expenses page can filter VAT receipts
   await sql(`ALTER TABLE hotel_event_costs ADD COLUMN IF NOT EXISTS vat_status TEXT NOT NULL DEFAULT 'non_vat'`);
   await sql(`ALTER TABLE hotel_event_costs ADD COLUMN IF NOT EXISTS vat_amount NUMERIC(12,2)`);
+  // Where an expense's VAT came from: 'auto' (the pound rule: 20% estimated),
+  // 'invoice' (read off the uploaded invoice) or 'manual' (set by hand)
+  await sql(`ALTER TABLE hotel_event_costs ADD COLUMN IF NOT EXISTS vat_source TEXT`);
+  await sql(`UPDATE hotel_event_costs SET vat_source = CASE WHEN vat_status = 'vat' THEN 'manual' ELSE 'auto' END WHERE vat_source IS NULL`);
+  await sql(`ALTER TABLE hotel_event_costs ALTER COLUMN vat_source SET DEFAULT 'auto'`);
   // Set once an event's own hotel, AV and paid figures have become expense rows
   await sql(`ALTER TABLE hotel_expenses ADD COLUMN IF NOT EXISTS costs_moved BOOLEAN NOT NULL DEFAULT FALSE`);
   // Set once an event's "included" AV has been checked for its own expense row

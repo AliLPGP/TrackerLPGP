@@ -2056,6 +2056,10 @@ tbody tr:last-child td { border-bottom: none; }
 .hc-row .hc-amt { text-align: right; font-variant-numeric: tabular-nums; }
 .hc-row .hc-vatamt { text-align: right; font-variant-numeric: tabular-nums; }
 .hc-row .hc-vatamt:disabled { opacity: 0.35; }
+.hc-vatwrap { position: relative; display: block; min-width: 0; }
+.hc-vatwrap.has-tag .hc-vatamt { height: 38px; padding-bottom: 14px; }
+.hc-vattag { position: absolute; right: 8px; bottom: 3px; font-size: 9.5px; line-height: 1; color: var(--muted); pointer-events: none; }
+.hc-vattag.is-est { color: var(--warning, #b45309); }
 #hotelTable td.ht-est { white-space: normal; max-width: 220px; overflow-wrap: anywhere; }
 .ht-est-av { display: block; margin-top: 2px; font-size: 11.5px; color: var(--muted); }
 #hotelTable td.ht-fig { padding: 8px 10px; font-size: 13px; white-space: nowrap; }

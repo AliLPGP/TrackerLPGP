@@ -6638,7 +6638,7 @@ function hotelCostsPanelHtml(r) {
         <option value="non_vat"${c.vat_status === 'vat' ? '' : ' selected'}>No VAT</option>
         <option value="vat"${c.vat_status === 'vat' ? ' selected' : ''}>VAT</option>
       </select>
-      <input type="number" class="hc-vatamt" aria-label="VAT amount included" title="How much of the amount is VAT" placeholder="VAT amount" step="0.01" min="0" value="${c.vat_amount != null ? esc(String(parseFloat(c.vat_amount))) : ''}"${c.vat_status === 'vat' ? '' : ' disabled'} onchange="hotelCostSet(${r.id},${c.id},'vat_amount',this.value)">
+      <span class="hc-vatwrap${c.vat_status === 'vat' && (c.vat_source || 'auto') !== 'manual' ? ' has-tag' : ''}"><input type="number" class="hc-vatamt" aria-label="VAT amount included${c.vat_status === 'vat' && (c.vat_source || 'auto') === 'auto' ? ' (estimated at 20%)' : ''}" title="${c.vat_status !== 'vat' ? 'How much of the amount is VAT' : (c.vat_source || 'auto') === 'auto' ? 'Estimated at 20% because this bill is in pounds. Upload the PDF invoice to read the real figure, or type it.' : c.vat_source === 'invoice' ? 'Read from the uploaded invoice. Type over it if it is wrong.' : 'How much of the amount is VAT'}" placeholder="VAT amount" step="0.01" min="0" value="${c.vat_amount != null ? esc(String(parseFloat(c.vat_amount))) : ''}"${c.vat_status === 'vat' ? '' : ' disabled'} onchange="hotelCostSet(${r.id},${c.id},'vat_amount',this.value)">${c.vat_status === 'vat' && (c.vat_source || 'auto') === 'auto' ? '<small class="hc-vattag is-est">estimated</small>' : c.vat_status === 'vat' && c.vat_source === 'invoice' ? '<small class="hc-vattag">from invoice</small>' : ''}</span>
       <label class="hc-paid"><input type="checkbox"${c.paid ? ' checked' : ''} onchange="hotelCostSet(${r.id},${c.id},'paid',this.checked)"> Paid</label>
       <span class="hc-inv">${invoice}</span>
       <button type="button" class="btn btn-danger btn-sm hc-del" onclick="hotelCostDelete(${r.id},${c.id})" title="Delete this cost" aria-label="Delete this cost">×</button>
@@ -6653,7 +6653,7 @@ function hotelCostsPanelHtml(r) {
       <button type="button" class="btn btn-primary btn-sm" onclick="hotelAvRowAdd(${r.id})">Add it as an AV expense</button></div>` : ''}
     ${rows ? `<div class="hc-list">${rows}</div>` : '<div class="hc-none">Nothing added yet. Choose what to add:</div>'}
     <div class="hc-add"><span>Add</span>${HOTEL_COST_TYPES.map(t => `<button type="button" class="btn btn-ghost btn-sm" onclick="hotelCostAdd(${r.id},'${t}')">+ ${t}</button>`).join('')}</div>
-    <div class="hotel-notes-hint">Changes save as you make them, and each expense with an amount is copied to the Expenses page for you (pending until ticked Paid), where VAT receipts can be filtered. Add only real bills and payments here (AV, deposits, rooms, flights); the hotel estimate stays on the event. The amount includes any VAT. Invoices: PDF, PNG or JPG, up to 8 MB.</div>`;
+    <div class="hotel-notes-hint">Changes save as you make them, and each expense with an amount is copied to the Expenses page for you (pending until ticked Paid), where VAT receipts can be filtered. A bill in pounds is marked VAT with 20% estimated until its PDF invoice is uploaded or you type the figure. Add only real bills and payments here (AV, deposits, rooms, flights); the hotel estimate stays on the event. The amount includes any VAT. Invoices: PDF, PNG or JPG, up to 8 MB.</div>`;
 }
 function toggleHotelCosts(id) {
   const row = document.getElementById('hotel-costs-row-' + id);
@@ -6736,7 +6736,11 @@ function hotelCostInvoiceUpload(eventId, costId, input) {
   reader.onload = async e => {
     const cost = await hotelCostCall(`/api/hotel-costs/${costId}/invoice`, 'POST', { invoice_name: file.name, invoice_data: String(e.target.result).split(',')[1] });
     const r = hotelData.find(h => h.id === eventId);
-    if (r && cost) { r.costs = (r.costs || []).map(c => c.id === costId ? cost : c); showToast('Invoice saved', 'success'); }
+    if (r && cost) {
+      r.costs = (r.costs || []).map(c => c.id === costId ? cost : c);
+      showToast(cost.vat_read ? `Invoice saved. VAT of ${hotelCurrencySymbol(cost.currency)}${fmtHotelNum(cost.vat_read)} read from it.`
+        : cost.vat_looked ? 'Invoice saved. The VAT could not be read from it, so the VAT figure stays as it is.' : 'Invoice saved', 'success');
+    }
     hotelCostsRefresh(eventId);
   };
   reader.onerror = () => { showToast('That file could not be read', 'error'); hotelCostsRefresh(eventId); };

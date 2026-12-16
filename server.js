@@ -2593,6 +2593,7 @@ function hotelYear(v) {
   return Number.isFinite(n) ? n : null;
 }
 
+const hotelCostRow = async id => (await q(`SELECT ${HOTEL_COST_COLS} FROM hotel_event_costs WHERE id=?`, [id])).rows[0];
 const hotelStatus = v => ['pending', 'partial', 'paid'].includes(v) ? v : 'pending';
 app.get('/api/hotel-expenses', requireAuth, requirePage('hotels'), async (req, res) => {
   try {
@@ -2609,7 +2610,8 @@ app.get('/api/hotel-expenses', requireAuth, requirePage('hotels'), async (req, r
 });
 
 // ── Other costs of an event: staff hotel rooms, flights, printing, anything else ──
-const HOTEL_COST_COLS = 'id, hotel_expense_id, category, description, amount, currency, paid, invoice_name, vat_status, vat_amount';
+const HOTEL_COST_COLS = 'id, hotel_expense_id, category, description, amount, currency, paid, invoice_name, vat_status, vat_amount, vat_source';
+const { readInvoiceVat } = require('./invoice-vat');
 // Rough pound rates, as the Hotels page uses, to add up an event's payments made in several currencies
 const HOTEL_GBP_RATE = { GBP: 1, USD: 0.787, EUR: 0.855, CHF: 0.885, AED: 0.2141, CAD: 0.58, AUD: 0.52 };
 const HOTEL_COST_CURRENCIES = ['USD', 'GBP', 'EUR', 'CHF', 'AED', 'CAD', 'AUD'];
@@ -2629,6 +2631,8 @@ function hotelCostFields(body = {}) {
   }
   if ('paid' in body) out.paid = body.paid === true || body.paid === 'true';
   if ('vat_status' in body) out.vat_status = body.vat_status === 'vat' ? 'vat' : 'non_vat';
+  // VAT set by hand is left alone by the pound rule and the invoice reader
+  if ('vat_status' in body || 'vat_amount' in body) out.vat_source = 'manual';
   if ('vat_amount' in body) {
     const raw = body.vat_amount === '' || body.vat_amount == null ? null : Number(body.vat_amount);
     if (raw != null && (!Number.isFinite(raw) || raw < 0)) return { error: 'The VAT amount must be a number' };
@@ -2713,8 +2717,19 @@ async function hotelCostsResync(eventId) {
 // An expense with no amount has no entry there.
 async function hotelCostSync(costId) {
   const { rows } = await q(`SELECT c.id, c.hotel_expense_id, c.category, c.description, c.amount, c.currency, c.paid, c.invoice_name, c.invoice_data,
-      c.vat_status, c.vat_amount, h.event_name, h.event_year FROM hotel_event_costs c JOIN hotel_expenses h ON h.id = c.hotel_expense_id WHERE c.id=?`, [costId]);
+      c.vat_status, c.vat_amount, c.vat_source, h.event_name, h.event_year FROM hotel_event_costs c JOIN hotel_expenses h ON h.id = c.hotel_expense_id WHERE c.id=?`, [costId]);
   const c = rows[0];
+  // The pound rule, while the VAT has not been set by hand or read off an invoice:
+  // a bill in pounds is a UK one with VAT in it, estimated at 20% (a sixth of the
+  // amount); any other currency has no UK VAT.
+  if (c && (c.vat_source || 'auto') === 'auto') {
+    const amt = parseFloat(c.amount) || 0;
+    const want = c.currency === 'GBP' && amt > 0 ? ['vat', Math.round(amt / 6 * 100) / 100] : ['non_vat', null];
+    if (c.vat_status !== want[0] || (c.vat_amount == null ? null : parseFloat(c.vat_amount)) !== want[1]) {
+      await q('UPDATE hotel_event_costs SET vat_status=?, vat_amount=? WHERE id=?', [want[0], want[1], c.id]);
+      c.vat_status = want[0]; c.vat_amount = want[1];
+    }
+  }
   if (c) await hotelEventDerive(c.hotel_expense_id);
   const isVat = !!c && c.vat_status === 'vat';
   const vatAmount = isVat && c.vat_amount != null ? parseFloat(c.vat_amount) : null;
@@ -2744,8 +2759,10 @@ async function hotelCostSync(costId) {
 let hotelCostsBackfilled = false;
 async function hotelCostsBackfill() {
   if (hotelCostsBackfilled) return;
+  // not on the Expenses page yet, or a pound expense the pound rule has not marked yet
   const { rows } = await q(`SELECT c.id FROM hotel_event_costs c WHERE c.amount > 0
-      AND NOT EXISTS (SELECT 1 FROM company_expenses e WHERE e.hotel_cost_id = c.id)`);
+      AND (NOT EXISTS (SELECT 1 FROM company_expenses e WHERE e.hotel_cost_id = c.id)
+        OR (COALESCE(c.vat_source, 'auto') = 'auto' AND c.currency = 'GBP' AND c.vat_status <> 'vat')) ORDER BY c.id`);
   for (const r of rows) await hotelCostSync(r.id);
   hotelCostsBackfilled = true;
 }
@@ -2757,12 +2774,12 @@ app.post('/api/hotel-expenses/:id/costs', requireAuth, requirePage('hotels'), as
     const ev = await q('SELECT id, currency FROM hotel_expenses WHERE id=?', [req.params.id]);
     if (!ev.rows.length) return res.status(404).json({ error: 'Event not found' });
     const { rows } = await q(
-      `INSERT INTO hotel_event_costs (hotel_expense_id, category, description, amount, currency, paid, vat_status, vat_amount, created_by)
-       VALUES (?,?,?,?,?,?,?,?,?) RETURNING ${HOTEL_COST_COLS}`,
+      `INSERT INTO hotel_event_costs (hotel_expense_id, category, description, amount, currency, paid, vat_status, vat_amount, vat_source, created_by)
+       VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING ${HOTEL_COST_COLS}`,
       [ev.rows[0].id, fields.category || 'Other', fields.description || '', fields.amount ?? null,
-       fields.currency || 'GBP', !!fields.paid, fields.vat_status || 'non_vat', fields.vat_amount ?? null, req.user?.id || null]);
+       fields.currency || 'GBP', !!fields.paid, fields.vat_status || 'non_vat', fields.vat_amount ?? null, fields.vat_source || 'auto', req.user?.id || null]);
     await hotelCostSync(rows[0].id);
-    res.json(rows[0]);
+    res.json(await hotelCostRow(rows[0].id));
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 // The AV figure the event carried before expenses had rows, turned into an AV
@@ -2801,7 +2818,7 @@ app.patch('/api/hotel-costs/:id', requireAuth, requirePage('hotels'), async (req
       [...keys.map(k => fields[k]), req.params.id]);
     if (!rows.length) return res.status(404).json({ error: 'Not found' });
     await hotelCostSync(rows[0].id);
-    res.json(rows[0]);
+    res.json(await hotelCostRow(rows[0].id));
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 app.delete('/api/hotel-costs/:id', requireAuth, requirePage('hotels'), async (req, res) => {
@@ -2821,8 +2838,15 @@ app.post('/api/hotel-costs/:id/invoice', requireAuth, requirePage('hotels'), asy
     const { rows } = await q(`UPDATE hotel_event_costs SET invoice_name=?, invoice_data=? WHERE id=? RETURNING ${HOTEL_COST_COLS}`,
       [name, data, req.params.id]);
     if (!rows.length) return res.status(404).json({ error: 'Not found' });
+    // A pound invoice in PDF: the VAT printed on it replaces the estimate, unless the VAT was set by hand
+    let vatRead = null;
+    const readable = /\.pdf$/i.test(name) && rows[0].currency === 'GBP';
+    if (readable && rows[0].vat_source !== 'manual') {
+      vatRead = readInvoiceVat(Buffer.from(data, 'base64'), parseFloat(rows[0].amount) || null);
+      if (vatRead) await q(`UPDATE hotel_event_costs SET vat_status='vat', vat_amount=?, vat_source='invoice' WHERE id=?`, [vatRead, rows[0].id]);
+    }
     await hotelCostSync(rows[0].id);
-    res.json(rows[0]);
+    res.json({ ...(await hotelCostRow(rows[0].id)), vat_read: vatRead, vat_looked: readable && rows[0].vat_source !== 'manual' });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 app.get('/api/hotel-costs/:id/invoice', requireAuth, requirePage('hotels'), async (req, res) => {
@@ -2982,7 +3006,8 @@ app.put('/api/expenses/:id', requireAuth, requirePage('expenses'), async (req, r
     );
     if (!rows.length) return res.status(404).json({ error: 'Not found' });
     // An event expense edited here: its row on the Hotels page takes the same amount, currency, VAT and paid tick
-    const back = await q(`UPDATE hotel_event_costs c SET paid=?, amount=e.amount, currency=e.currency, vat_status=e.vat_status, vat_amount=e.vat_amount
+    const back = await q(`UPDATE hotel_event_costs c SET paid=?, amount=e.amount, currency=e.currency, vat_status=e.vat_status, vat_amount=e.vat_amount,
+          vat_source = CASE WHEN c.vat_status IS DISTINCT FROM e.vat_status OR c.vat_amount IS DISTINCT FROM e.vat_amount THEN 'manual' ELSE c.vat_source END
         FROM company_expenses e WHERE e.id=? AND c.id = e.hotel_cost_id RETURNING c.id`, [!isPending, req.params.id]);
     if (back.rows.length) await hotelCostSync(back.rows[0].id);
     res.json(rows[0]);
