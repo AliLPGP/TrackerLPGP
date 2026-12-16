@@ -2648,8 +2648,8 @@ async function hotelEventDerive(eventId) {
   await q('UPDATE hotel_expenses SET paid_amount=?, paid_currency=? WHERE id=?', [paid ? Math.round(paid * 100) / 100 : null, cur, eventId]);
 }
 // What had been paid so far on an event becomes a paid Hotel expense under it
-// (with the event's invoice file), once per event. Estimates stay on the event:
-// they are not bills, so they never become expenses.
+// (with the event's invoice file) and its AV bill becomes an AV expense, once
+// per event. The hotel estimate stays on the event: it is not a bill.
 let hotelColumnsMoved = false;
 async function hotelColumnsMove() {
   if (hotelColumnsMoved) return;
@@ -2660,6 +2660,13 @@ async function hotelColumnsMove() {
     if (paidAmt || h.invoice_name) {
       await q(`INSERT INTO hotel_event_costs (hotel_expense_id, category, description, amount, currency, paid, invoice_name, invoice_data) VALUES (?,?,?,?,?,?,?,?)`,
         [h.id, 'Hotel', [h.hotel, paidAmt ? 'paid so far' : ''].filter(Boolean).join(' · ').slice(0, 300), paidAmt, cur, !!paidAmt, h.invoice_name, h.invoice_data]);
+    }
+    // AV is a real bill: its own expense, unless it is inside the hotel's bill.
+    // Ticked paid only where the whole event was marked paid.
+    const av = parseFloat(h.av_amount) > 0 ? parseFloat(h.av_amount) : null;
+    if (av && h.av_billing !== 'included') {
+      await q(`INSERT INTO hotel_event_costs (hotel_expense_id, category, description, amount, currency, paid) VALUES (?,?,?,?,?,?)`,
+        [h.id, 'AV', '', av, HOTEL_COST_CURRENCIES.includes(h.av_currency) ? h.av_currency : cur, h.status === 'paid']);
     }
     await q('UPDATE hotel_expenses SET costs_moved=TRUE WHERE id=?', [h.id]);
     await hotelEventDerive(h.id);
@@ -2786,12 +2793,12 @@ app.delete('/api/hotel-costs/:id/invoice', requireAuth, requirePage('hotels'), a
 app.post('/api/hotel-expenses', requireAuth, requirePage('hotels'), async (req, res) => {
   try {
     // An event holds its name, hotel, year, estimates and status; what was actually billed and paid is its expense rows
-    const { event_name, hotel, cost, av_amount, av_billing, currency, status, notes, event_year } = req.body;
+    const { event_name, hotel, cost, currency, status, notes, event_year } = req.body;
     if (!String(event_name || '').trim()) return res.status(400).json({ error: 'Event name is required' });
     const { rows } = await q(
-      `INSERT INTO hotel_expenses (event_name, hotel, cost, av_amount, av_billing, currency, status, notes, event_year, costs_moved, created_by)
-       VALUES (?,?,?,?,?,?,?,?,?,TRUE,?) RETURNING *`,
-      [String(event_name).trim(), hotel||'', cost||'', av_amount||null, av_billing||'separate', currency||'USD',
+      `INSERT INTO hotel_expenses (event_name, hotel, cost, currency, status, notes, event_year, costs_moved, created_by)
+       VALUES (?,?,?,?,?,?,?,TRUE,?) RETURNING *`,
+      [String(event_name).trim(), hotel||'', cost||'', currency||'USD',
        hotelStatus(status), notes||'', hotelYear(event_year) || new Date().getFullYear(), req.user?.id||null]
     );
     delete rows[0].invoice_data;
@@ -2801,11 +2808,11 @@ app.post('/api/hotel-expenses', requireAuth, requirePage('hotels'), async (req, 
 
 app.put('/api/hotel-expenses/:id', requireAuth, requirePage('hotels'), async (req, res) => {
   try {
-    const { event_name, hotel, cost, av_amount, av_billing, currency, status, notes, event_year } = req.body;
+    const { event_name, hotel, cost, currency, status, notes, event_year } = req.body;
     if (!String(event_name || '').trim()) return res.status(400).json({ error: 'Event name is required' });
     const { rows } = await q(
-      `UPDATE hotel_expenses SET event_name=?, hotel=?, cost=?, av_amount=?, av_billing=?, currency=?, status=?, notes=?, event_year=? WHERE id=? RETURNING *`,
-      [String(event_name).trim(), hotel||'', cost||'', av_amount||null, av_billing||'separate', currency||'USD',
+      `UPDATE hotel_expenses SET event_name=?, hotel=?, cost=?, currency=?, status=?, notes=?, event_year=? WHERE id=? RETURNING *`,
+      [String(event_name).trim(), hotel||'', cost||'', currency||'USD',
        hotelStatus(status), notes||'', hotelYear(event_year), req.params.id]
     );
     if (!rows.length) return res.status(404).json({ error: 'Not found' });
@@ -2864,7 +2871,7 @@ app.delete('/api/hotel-expenses/:id', requireAuth, requirePage('hotels'), async 
 // PATCH: update individual fields of a hotel expense row
 app.patch('/api/hotel-expenses/:id', requireAuth, requirePage('hotels'), async (req, res) => {
   try {
-    const allowed = ['event_name','hotel','cost','av_amount','av_billing','currency','status','notes','event_year'];
+    const allowed = ['event_name','hotel','cost','currency','status','notes','event_year'];
     const fields = Object.keys(req.body).filter(k => allowed.includes(k));
     if (!fields.length) return res.status(400).json({ error: 'No valid fields' });
     const sets = fields.map(f => `${f}=?`).join(', ');

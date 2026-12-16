@@ -6432,9 +6432,10 @@ function hotelRowFigures(r) {
   const costs = r.costs || [];
   return { paid: hotelMoney(costs.filter(c => c.paid)), due: hotelMoney(costs.filter(c => !c.paid)) };
 }
-// The estimate cell: the hotel's estimate as typed, and the AV estimate under it
+// The estimate cell: the hotel's estimate as typed; AV that is inside the hotel's
+// bill is noted under it (AV billed on its own is an expense row instead)
 function hotelEstimateHtml(r) {
-  const av = parseFloat(r.av_amount) > 0 ? `AV ${hotelCurrencySymbol(r.currency || 'USD')}${fmtHotelNum(r.av_amount)}${r.av_billing === 'included' ? ' incl.' : ''}` : '';
+  const av = parseFloat(r.av_amount) > 0 && r.av_billing === 'included' ? `includes AV ${hotelCurrencySymbol(r.currency || 'USD')}${fmtHotelNum(r.av_amount)}` : '';
   return (r.cost ? esc(String(r.cost)) : '<span class="ht-empty">—</span>') + (av ? `<small class="ht-est-av">${esc(av)}</small>` : '');
 }
 
@@ -6625,7 +6626,7 @@ function hotelCostsPanelHtml(r) {
       ${totals.length ? `<span class="hc-total">Total <b>${esc(money(totals))}</b>${unpaid.length ? ` · still to pay <b>${esc(money(unpaid))}</b>` : ' · all paid'}</span>` : ''}</div>
     ${rows ? `<div class="hc-list">${rows}</div>` : '<div class="hc-none">Nothing added yet. Choose what to add:</div>'}
     <div class="hc-add"><span>Add</span>${HOTEL_COST_TYPES.map(t => `<button type="button" class="btn btn-ghost btn-sm" onclick="hotelCostAdd(${r.id},'${t}')">+ ${t}</button>`).join('')}</div>
-    <div class="hotel-notes-hint">Changes save as you make them, and each expense with an amount is copied to the Expenses page for you (pending until ticked Paid), where VAT receipts can be filtered. Add only real bills and payments here; the estimate stays on the event. The amount includes any VAT. Invoices: PDF, PNG or JPG, up to 8 MB.</div>`;
+    <div class="hotel-notes-hint">Changes save as you make them, and each expense with an amount is copied to the Expenses page for you (pending until ticked Paid), where VAT receipts can be filtered. Add only real bills and payments here (AV, deposits, rooms, flights); the hotel estimate stays on the event. The amount includes any VAT. Invoices: PDF, PNG or JPG, up to 8 MB.</div>`;
 }
 function toggleHotelCosts(id) {
   const row = document.getElementById('hotel-costs-row-' + id);
@@ -6766,8 +6767,6 @@ function openHotelModal(id) {
   document.getElementById('hotelRowCurrency').value = r ? (r.currency || r.paid_currency || 'USD') : 'USD';
   document.getElementById('hotelCost').value        = r ? (r.cost || '') : '';
   document.getElementById('hotelStatus').value      = r ? hotelEventStatus(r) : 'pending';
-  document.getElementById('hotelAvAmount').value    = r && r.av_amount != null ? r.av_amount : '';
-  document.getElementById('hotelAvBilling').value   = r ? (r.av_billing || 'separate') : 'separate';
   document.getElementById('hotelNotes').value       = r ? (r.notes || '') : '';
   document.getElementById('hotelEventYear').value   = r
     ? (r.event_year ? String(r.event_year) : '')
@@ -6787,8 +6786,6 @@ async function saveHotelExpense() {
     currency:      document.getElementById('hotelRowCurrency').value,
     cost:          document.getElementById('hotelCost').value.trim(),
     status:        document.getElementById('hotelStatus').value,
-    av_amount:     document.getElementById('hotelAvAmount').value || null,
-    av_billing:    document.getElementById('hotelAvBilling').value,
     notes:          document.getElementById('hotelNotes').value.trim(),
     event_year:     document.getElementById('hotelEventYear').value || null
   };
