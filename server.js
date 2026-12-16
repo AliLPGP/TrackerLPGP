@@ -139,6 +139,8 @@ async function runLateMigrations() {
     `ALTER TABLE company_expenses ADD COLUMN IF NOT EXISTS vat_amount NUMERIC(12,2)`,
     `ALTER TABLE company_expenses ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'paid'`,
     `ALTER TABLE company_expenses ADD COLUMN IF NOT EXISTS due_date DATE`,
+    // An expense that mirrors an event expense from the Hotels page (kept in step with it)
+    `ALTER TABLE company_expenses ADD COLUMN IF NOT EXISTS hotel_cost_id INT`,
     // The Event kit page was taken out in December 2026. Its table is still kept (here and
     // in the lines for it below), so nothing that was stored in it is lost.
     `CREATE TABLE IF NOT EXISTS event_kits (
@@ -2596,7 +2598,8 @@ app.get('/api/hotel-expenses', requireAuth, requirePage('hotels'), async (req, r
     const { rows } = await q('SELECT * FROM hotel_expenses ORDER BY sort_order, id');
     // Blob is streamed on demand via /api/hotel-expenses/:id/invoice
     rows.forEach(r => { delete r.invoice_data; });
-    // Each event's other costs (the invoice files themselves are fetched one at a time)
+    await hotelCostsBackfill();
+    // Each event's expenses (the invoice files themselves are fetched one at a time)
     const costs = (await q(`SELECT ${HOTEL_COST_COLS} FROM hotel_event_costs ORDER BY id`)).rows;
     rows.forEach(r => { r.costs = costs.filter(c => c.hotel_expense_id === r.id); });
     res.json(rows);
@@ -2623,6 +2626,51 @@ function hotelCostFields(body = {}) {
   if ('paid' in body) out.paid = body.paid === true || body.paid === 'true';
   return { fields: out };
 }
+// An event renamed or moved to another year: its expenses' entries say so too
+async function hotelCostsResync(eventId) {
+  const { rows } = await q('SELECT id FROM hotel_event_costs WHERE hotel_expense_id=?', [eventId]);
+  for (const r of rows) await hotelCostSync(r.id);
+}
+// Every event expense with an amount has a matching entry on the Expenses
+// page, kept in step with it: "Event Costs", described by the event and what
+// it was for, pending until it is ticked Paid, with the same invoice file.
+// An expense with no amount has no entry there.
+async function hotelCostSync(costId) {
+  const { rows } = await q(`SELECT c.id, c.category, c.description, c.amount, c.currency, c.paid, c.invoice_name, c.invoice_data,
+      h.event_name, h.event_year FROM hotel_event_costs c JOIN hotel_expenses h ON h.id = c.hotel_expense_id WHERE c.id=?`, [costId]);
+  const c = rows[0];
+  const amount = c ? parseFloat(c.amount) || 0 : 0;
+  if (!c || amount <= 0) { await q('DELETE FROM company_expenses WHERE hotel_cost_id=?', [costId]); return; }
+  const what = [c.category, c.description].filter(Boolean).join(': ');
+  const description = `${c.event_name}${c.event_year ? ' ' + c.event_year : ''} · ${what}`.slice(0, 400);
+  const today = new Date().toISOString().slice(0, 10);
+  const cur = await q('SELECT id, status FROM company_expenses WHERE hotel_cost_id=? ORDER BY id LIMIT 1', [costId]);
+  if (!cur.rows.length) {
+    await q(`INSERT INTO company_expenses (category, description, vat_status, amount, currency, expense_date, notes, status, due_date, receipt_name, receipt_data, hotel_cost_id)
+             VALUES ('event', ?, 'non_vat', ?, ?, ?, 'Added from the Hotels page', ?, ?, ?, ?, ?)`,
+      [description, amount, c.currency || 'GBP', today, c.paid ? 'paid' : 'pending', c.paid ? null : today, c.invoice_name, c.invoice_data, costId]);
+    return;
+  }
+  const e = cur.rows[0];
+  // Ticked Paid: dated today, as the Expenses page does. Unticked: pending again.
+  const nowPaid = c.paid && e.status !== 'paid', nowPending = !c.paid && e.status === 'paid';
+  await q(`UPDATE company_expenses SET description=?, amount=?, currency=?, receipt_name=?, receipt_data=?,
+             status=?, expense_date=CASE WHEN ? THEN ?::date ELSE expense_date END,
+             due_date=CASE WHEN ? THEN NULL WHEN ? THEN ?::date ELSE due_date END
+           WHERE id=?`,
+    [description, amount, c.currency || 'GBP', c.invoice_name, c.invoice_data,
+     c.paid ? 'paid' : 'pending', nowPaid, today, c.paid, nowPending, today, e.id]);
+}
+// Expenses added before the two pages were joined get their entry the first time the page loads
+let hotelCostsBackfilled = false;
+async function hotelCostsBackfill() {
+  if (hotelCostsBackfilled) return;
+  const { rows } = await q(`SELECT c.id FROM hotel_event_costs c WHERE c.amount > 0
+      AND NOT EXISTS (SELECT 1 FROM company_expenses e WHERE e.hotel_cost_id = c.id)`);
+  for (const r of rows) await hotelCostSync(r.id);
+  hotelCostsBackfilled = true;
+}
+
 app.post('/api/hotel-expenses/:id/costs', requireAuth, requirePage('hotels'), async (req, res) => {
   try {
     const { fields, error } = hotelCostFields(req.body || {});
@@ -2634,6 +2682,7 @@ app.post('/api/hotel-expenses/:id/costs', requireAuth, requirePage('hotels'), as
        VALUES (?,?,?,?,?,?,?) RETURNING ${HOTEL_COST_COLS}`,
       [ev.rows[0].id, fields.category || 'Other', fields.description || '', fields.amount ?? null,
        fields.currency || 'GBP', !!fields.paid, req.user?.id || null]);
+    await hotelCostSync(rows[0].id);
     res.json(rows[0]);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -2646,11 +2695,13 @@ app.patch('/api/hotel-costs/:id', requireAuth, requirePage('hotels'), async (req
     const { rows } = await q(`UPDATE hotel_event_costs SET ${keys.map(k => `${k}=?`).join(', ')} WHERE id=? RETURNING ${HOTEL_COST_COLS}`,
       [...keys.map(k => fields[k]), req.params.id]);
     if (!rows.length) return res.status(404).json({ error: 'Not found' });
+    await hotelCostSync(rows[0].id);
     res.json(rows[0]);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 app.delete('/api/hotel-costs/:id', requireAuth, requirePage('hotels'), async (req, res) => {
   try {
+    await q('DELETE FROM company_expenses WHERE hotel_cost_id=?', [req.params.id]);
     await q('DELETE FROM hotel_event_costs WHERE id=?', [req.params.id]);
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -2664,6 +2715,7 @@ app.post('/api/hotel-costs/:id/invoice', requireAuth, requirePage('hotels'), asy
     const { rows } = await q(`UPDATE hotel_event_costs SET invoice_name=?, invoice_data=? WHERE id=? RETURNING ${HOTEL_COST_COLS}`,
       [name, data, req.params.id]);
     if (!rows.length) return res.status(404).json({ error: 'Not found' });
+    await hotelCostSync(rows[0].id);
     res.json(rows[0]);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -2682,6 +2734,7 @@ app.get('/api/hotel-costs/:id/invoice', requireAuth, requirePage('hotels'), asyn
 app.delete('/api/hotel-costs/:id/invoice', requireAuth, requirePage('hotels'), async (req, res) => {
   try {
     await q('UPDATE hotel_event_costs SET invoice_name=NULL, invoice_data=NULL WHERE id=?', [req.params.id]);
+    await hotelCostSync(req.params.id);
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -2715,6 +2768,7 @@ app.put('/api/hotel-expenses/:id', requireAuth, requirePage('hotels'), async (re
        status||'pending', notes||'', hotelYear(event_year), req.params.id]
     );
     if (!rows.length) return res.status(404).json({ error: 'Not found' });
+    await hotelCostsResync(rows[0].id);
     res.json(rows[0]);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -2758,6 +2812,8 @@ app.delete('/api/hotel-expenses/:id/invoice', requireAuth, requirePage('hotels')
 
 app.delete('/api/hotel-expenses/:id', requireAuth, requirePage('hotels'), async (req, res) => {
   try {
+    // Its expenses go with it, and their entries on the Expenses page
+    await q('DELETE FROM company_expenses WHERE hotel_cost_id IN (SELECT id FROM hotel_event_costs WHERE hotel_expense_id=?)', [req.params.id]);
     await q('DELETE FROM hotel_expenses WHERE id = ?', [req.params.id]);
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -2774,7 +2830,8 @@ app.patch('/api/hotel-expenses/:id', requireAuth, requirePage('hotels'), async (
                                 : req.body[f] === '' ? null : req.body[f]);
     const { rows } = await q(`UPDATE hotel_expenses SET ${sets} WHERE id=? RETURNING *`, [...vals, req.params.id]);
     if (!rows.length) return res.status(404).json({ error: 'Not found' });
-    // Refresh in-memory for summary recalc (client will re-fetch)
+    if (fields.includes('event_name') || fields.includes('event_year')) await hotelCostsResync(rows[0].id);
+    delete rows[0].invoice_data;
     res.json(rows[0]);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -2783,7 +2840,7 @@ app.patch('/api/hotel-expenses/:id', requireAuth, requirePage('hotels'), async (
 
 app.get('/api/expenses', requireAuth, requirePage('expenses'), async (req, res) => {
   try {
-    const { rows } = await q('SELECT id, category, description, vat_status, amount, vat_amount, currency, expense_date, notes, status, due_date, receipt_name, (receipt_data IS NOT NULL) AS has_receipt, created_at FROM company_expenses ORDER BY expense_date DESC, id DESC');
+    const { rows } = await q('SELECT id, category, description, vat_status, amount, vat_amount, currency, expense_date, notes, status, due_date, receipt_name, (receipt_data IS NOT NULL) AS has_receipt, created_at, hotel_cost_id FROM company_expenses ORDER BY expense_date DESC, id DESC');
     res.json(rows);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -2819,6 +2876,7 @@ app.put('/api/expenses/:id', requireAuth, requirePage('expenses'), async (req, r
        expense_date, notes||'', isPending?'pending':'paid', isPending ? (due_date||expense_date) : null, req.params.id]
     );
     if (!rows.length) return res.status(404).json({ error: 'Not found' });
+    await q(`UPDATE hotel_event_costs c SET paid=? FROM company_expenses e WHERE e.id=? AND c.id = e.hotel_cost_id`, [!isPending, req.params.id]);
     res.json(rows[0]);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -2830,16 +2888,21 @@ app.patch('/api/expenses/:id/paid', requireAuth, requirePage('expenses'), async 
     const paidDate = req.body?.paid_date || new Date().toISOString().slice(0, 10);
     const { rows } = await q(
       `UPDATE company_expenses SET status='paid', expense_date=? WHERE id=? AND status='pending'
-       RETURNING id, expense_date, status`,
+       RETURNING id, expense_date, status, hotel_cost_id`,
       [paidDate, req.params.id]
     );
     if (!rows.length) return res.status(404).json({ error: 'Not found or already paid' });
+    // An event expense paid here is ticked Paid on the Hotels page too
+    if (rows[0].hotel_cost_id) await q('UPDATE hotel_event_costs SET paid=TRUE WHERE id=?', [rows[0].hotel_cost_id]);
     res.json(rows[0]);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 app.delete('/api/expenses/:id', requireAuth, requirePage('expenses'), async (req, res) => {
   try {
+    // An event expense belongs to its event: it is deleted on the Hotels page
+    const linked = await q(`SELECT 1 FROM company_expenses e JOIN hotel_event_costs c ON c.id = e.hotel_cost_id WHERE e.id=?`, [req.params.id]);
+    if (linked.rows.length) return res.status(409).json({ error: 'This expense comes from an event on the Hotels page. Delete it there, under the event.' });
     await q('DELETE FROM company_expenses WHERE id = ?', [req.params.id]);
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
