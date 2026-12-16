@@ -2038,6 +2038,37 @@ tbody tr:last-child td { border-bottom: none; }
 }
 .hotel-notes-ta:focus { border-color: var(--primary); }
 .hotel-notes-hint { font-size: 0.7rem; color: var(--muted); margin-top: 4px; }
+/* Other costs of an event, in a panel under its row */
+.ht-costs-btn { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 4px 8px; border: 1px dashed var(--border); border-radius: 3px; background: transparent; color: var(--muted); font: 500 12px/1.2 var(--font-sans); white-space: nowrap; cursor: pointer; }
+.ht-costs-btn:hover, .ht-costs-btn.open { border-color: var(--primary); color: var(--primary); background: var(--primary-light); }
+.ht-costs-btn.has { border-style: solid; color: var(--text); }
+.ht-costs-btn b { min-width: 16px; padding: 1px 4px; border-radius: 3px; background: var(--primary); color: #fff; font-size: 11px; text-align: center; }
+.hotel-costs-row td { padding: 0 !important; white-space: normal !important; overflow: visible !important; }
+.hotel-costs-panel { padding: 12px 16px 14px; background: var(--bg-2); border-top: 1px solid var(--border); border-left: 3px solid var(--primary); }
+.hc-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; margin-bottom: 10px; }
+.hc-title { font: 700 13px/1.3 var(--font-sans); color: var(--text); }
+.hc-total { font-size: 12.5px; color: var(--muted); }
+.hc-total b { color: var(--text); }
+.hc-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.hc-row { display: grid; grid-template-columns: 170px minmax(140px, 1fr) 76px 110px auto minmax(150px, 220px) auto; gap: 8px; align-items: center; padding: 6px 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--card-bg, var(--bg)); }
+.hc-row.is-paid { border-left: 3px solid var(--green, #16a34a); }
+.hc-row select, .hc-row input[type="text"], .hc-row input[type="number"] { width: 100%; min-width: 0; height: 32px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 3px; background: var(--bg); color: var(--text); font: 400 13px/1.2 var(--font-sans); }
+.hc-row .hc-amt { text-align: right; font-variant-numeric: tabular-nums; }
+.hc-paid { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--text); white-space: nowrap; cursor: pointer; }
+.hc-inv { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.hc-file { min-width: 0; max-width: 100%; }
+.hc-file span { display: inline-block; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.hc-none { margin-bottom: 8px; font-size: 13px; color: var(--muted); }
+.hc-add { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.hc-add > span { font-size: 12px; color: var(--muted); }
+.hm-other-hint { font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+@media (max-width: 900px) {
+  /* The table scrolls sideways on a small screen; the panel stays in view at the screen's width */
+  .hotel-costs-panel { position: sticky; left: 0; box-sizing: border-box; width: calc(100vw - 22px); max-width: 100%; padding: 12px 10px 14px; }
+  .hc-row { grid-template-columns: 1fr 1fr; }
+  .hc-row .hc-desc, .hc-row .hc-inv { grid-column: 1 / -1; }
+  .hc-row .hc-del { justify-self: end; }
+}
 
 /* ══════════════════════════════════════════
    SALARY PAGE (legacy card)

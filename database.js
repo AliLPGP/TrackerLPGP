@@ -293,6 +293,32 @@ async function runMigrations() {
   await sql(`ALTER TABLE hotel_expenses ADD COLUMN IF NOT EXISTS event_year INT`);
   await sql(`ALTER TABLE hotel_expenses ADD COLUMN IF NOT EXISTS total_cost_num NUMERIC(12,2)`);
 
+  // Other costs of an event, listed under its hotel row: staff hotel rooms,
+  // flights, printing and anything else, each with its own invoice file
+  await sql(`
+    CREATE TABLE IF NOT EXISTS hotel_event_costs (
+      id SERIAL PRIMARY KEY,
+      hotel_expense_id INT NOT NULL REFERENCES hotel_expenses(id) ON DELETE CASCADE,
+      category TEXT NOT NULL DEFAULT 'Other',
+      description TEXT NOT NULL DEFAULT '',
+      amount NUMERIC(12,2),
+      currency TEXT NOT NULL DEFAULT 'GBP',
+      paid BOOLEAN NOT NULL DEFAULT FALSE,
+      invoice_name TEXT DEFAULT NULL,
+      invoice_data TEXT DEFAULT NULL,
+      created_by INT REFERENCES admins(id) ON DELETE SET NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await sql(`CREATE INDEX IF NOT EXISTS hotel_event_costs_event_idx ON hotel_event_costs (hotel_expense_id)`);
+  // The three single figures the event window used to hold move into that
+  // list (once: the old column is emptied as its figure is copied)
+  for (const [col, category] of [['staff_hotel', 'Staff hotel rooms'], ['flights', 'Flights'], ['printing', 'Printing materials']]) {
+    await sql(`INSERT INTO hotel_event_costs (hotel_expense_id, category, amount, currency)
+               SELECT id, '${category}', ${col}, COALESCE(NULLIF(currency, ''), 'USD') FROM hotel_expenses WHERE ${col} IS NOT NULL AND ${col} > 0`);
+    await sql(`UPDATE hotel_expenses SET ${col} = NULL WHERE ${col} IS NOT NULL`);
+  }
+
   // One-time: move 2025 invoice_dates to 2026 (deals were for 2026 events, signed in 2025)
   await sql(`UPDATE deals SET invoice_date = invoice_date + INTERVAL '1 year' WHERE EXTRACT(YEAR FROM invoice_date) = 2025 AND invoice_date IS NOT NULL`);
 

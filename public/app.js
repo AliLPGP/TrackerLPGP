@@ -6444,6 +6444,12 @@ function renderHotelSummary() {
     gbpAv   += sums.av   * rate;
   });
   const yr = _hotelYearFilter !== 'all' ? ` · ${_hotelYearFilter}` : '';
+  // The events' other costs (staff rooms, flights, printing…), in pounds
+  const otherCosts = yearData.flatMap(r => r.costs || []);
+  const otherGbp = c => (parseFloat(c.amount) || 0) * (HOTEL_TO_GBP[c.currency] || HOTEL_TO_GBP.USD);
+  const otherCount = otherCosts.length;
+  const gbpOther = otherCosts.reduce((s, c) => s + otherGbp(c), 0);
+  const gbpOtherUnpaid = otherCosts.filter(c => !c.paid).reduce((s, c) => s + otherGbp(c), 0);
   const partial = yearData.filter(r => r.status === 'partial').length;
   const notStarted = unpaid - partial;
 
@@ -6458,6 +6464,7 @@ function renderHotelSummary() {
   const cards = `<div class="deal-stat-cards hotel-stat-cards">
     ${card(`AV cost${yr}`, '£' + fmtN(gbpAv), 'Billed separately')}
     ${card('Paid so far', '£' + fmtN(gbpPaid), `${total - unpaid} of ${total} fully paid`)}
+    ${card('Event expenses', '£' + fmtN(gbpOther), otherCount ? `${otherCount} expense${otherCount === 1 ? '' : 's'}${gbpOtherUnpaid > 0 ? ` · £${fmtN(gbpOtherUnpaid)} still to pay` : ' · all paid'}` : 'Hotel, AV, rooms, flights, printing')}
     ${card('Left to pay', unpaid > 0 ? `${unpaid} event${unpaid === 1 ? '' : 's'}` : 'None',
            unpaid > 0 ? `${notStarted} not paid · ${partial} part paid` : 'All settled',
            unpaid > 0 ? 'ds--remaining' : 'ds--remaining is-clear')}
@@ -6584,6 +6591,7 @@ function renderHotelTable() {
           ${HOTEL_YEARS.map(y=>`<option value="${y}"${parseInt(r.event_year)===y?' selected':''}>${y}</option>`).join('')}
         </select>
       </td>
+      <td style="padding:4px 8px"><button type="button" class="ht-costs-btn${(r.costs || []).length ? ' has' : ''}${_hotelCostsOpen.has(r.id) ? ' open' : ''}" id="ht-costs-btn-${r.id}" onclick="toggleHotelCosts(${r.id})" aria-expanded="${_hotelCostsOpen.has(r.id)}" title="Hotel, AV, staff hotel rooms, flights, printing and other expenses of this event">${hotelCostsBtnLabel(r)}</button></td>
       <td style="padding:4px 8px">${invoiceCell}</td>
       <td><button class="btn btn-danger btn-sm" onclick="deleteHotelExpense(${r.id})">×</button></td>
       <td style="padding:4px 6px;text-align:center">
@@ -6591,14 +6599,153 @@ function renderHotelTable() {
       </td>
     </tr>
     <tr id="hotel-notes-row-${r.id}" class="hotel-notes-row" style="display:none">
-      <td colspan="12" style="padding:0">
+      <td colspan="13" style="padding:0">
         <div class="hotel-notes-panel">
           <textarea id="hotel-notes-ta-${r.id}" class="hotel-notes-ta" placeholder="Add notes for this event…" onblur="saveHotelNotes(${r.id})">${esc(r.notes || '')}</textarea>
           <div class="hotel-notes-hint">Changes save automatically when you click away</div>
         </div>
       </td>
+    </tr>
+    <tr id="hotel-costs-row-${r.id}" class="hotel-costs-row" style="display:${_hotelCostsOpen.has(r.id) ? 'table-row' : 'none'}">
+      <td colspan="13" style="padding:0"><div class="hotel-costs-panel" id="hotel-costs-panel-${r.id}">${hotelCostsPanelHtml(r)}</div></td>
     </tr>`;
   }).join('');
+}
+
+// ── Other costs of an event: staff hotel rooms, flights, printing, anything else ──
+// Listed under the event's row, each with its amount, whether it is paid and
+// its invoice file. Every change saves as it is made.
+const HOTEL_COST_TYPES = ['Hotel', 'AV', 'Staff hotel rooms', 'Flights', 'Printing materials', 'Other'];
+const HOTEL_COST_CURRENCIES = ['USD', 'GBP', 'EUR', 'CHF', 'AED', 'CAD', 'AUD'];
+const _hotelCostsOpen = new Set();
+
+// Totals of a list of costs, one per currency: [['GBP', 1200], ['USD', 300]]
+function hotelCostTotals(costs) {
+  const by = {};
+  (costs || []).forEach(c => { const a = parseFloat(c.amount) || 0; if (a) by[c.currency || 'GBP'] = (by[c.currency || 'GBP'] || 0) + a; });
+  return Object.entries(by);
+}
+function hotelCostsBtnLabel(r) {
+  const costs = r.costs || [];
+  if (!costs.length) return '+ Add expenses';
+  const totals = hotelCostTotals(costs).map(([cur, a]) => hotelCurrencySymbol(cur) + fmtHotelNum(a)).join(' + ');
+  return `<b>${costs.length}</b> ${totals ? esc(totals) : 'no amounts yet'}`;
+}
+function hotelCostsPanelHtml(r) {
+  const costs = r.costs || [];
+  const rows = costs.map(c => {
+    const types = HOTEL_COST_TYPES.includes(c.category) ? HOTEL_COST_TYPES : [c.category, ...HOTEL_COST_TYPES];
+    const invoice = c.invoice_name
+      ? `<a href="/api/hotel-costs/${c.id}/invoice" target="_blank" rel="noopener" class="btn btn-ghost btn-sm hc-file" title="${esc(c.invoice_name)}">📄 <span>${esc(c.invoice_name)}</span></a>
+         <button type="button" class="btn btn-ghost btn-sm" onclick="hotelCostInvoiceRemove(${r.id},${c.id})" title="Remove this invoice file" aria-label="Remove invoice">×</button>`
+      : `<label class="ht-upload-btn" title="Upload the invoice for this cost (PDF, PNG or JPG)">📎 Upload invoice
+           <input type="file" accept=".pdf,.png,.jpg,.jpeg" style="display:none" onchange="hotelCostInvoiceUpload(${r.id},${c.id},this)"></label>`;
+    return `<div class="hc-row${c.paid ? ' is-paid' : ''}" data-cost="${c.id}">
+      <select class="hc-type" aria-label="Type of expense" onchange="hotelCostSet(${r.id},${c.id},'category',this.value)">
+        ${types.map(t => `<option${t === c.category ? ' selected' : ''}>${esc(t)}</option>`).join('')}
+      </select>
+      <input type="text" class="hc-desc" aria-label="Details" placeholder="Details, e.g. 3 rooms for 2 nights" value="${esc(c.description || '')}" maxlength="300" onchange="hotelCostSet(${r.id},${c.id},'description',this.value)">
+      <select class="hc-cur" aria-label="Currency" onchange="hotelCostSet(${r.id},${c.id},'currency',this.value)">
+        ${HOTEL_COST_CURRENCIES.map(x => `<option${x === (c.currency || 'GBP') ? ' selected' : ''}>${x}</option>`).join('')}
+      </select>
+      <input type="number" class="hc-amt" aria-label="Amount" placeholder="0.00" step="0.01" min="0" value="${c.amount != null ? esc(String(parseFloat(c.amount))) : ''}" onchange="hotelCostSet(${r.id},${c.id},'amount',this.value)">
+      <label class="hc-paid"><input type="checkbox"${c.paid ? ' checked' : ''} onchange="hotelCostSet(${r.id},${c.id},'paid',this.checked)"> Paid</label>
+      <span class="hc-inv">${invoice}</span>
+      <button type="button" class="btn btn-danger btn-sm hc-del" onclick="hotelCostDelete(${r.id},${c.id})" title="Delete this cost" aria-label="Delete this cost">×</button>
+    </div>`;
+  }).join('');
+  const totals = hotelCostTotals(costs);
+  const unpaid = hotelCostTotals(costs.filter(c => !c.paid));
+  const money = list => list.map(([cur, a]) => hotelCurrencySymbol(cur) + fmtHotelNum(a)).join(' + ');
+  return `<div class="hc-head"><span class="hc-title">Event expenses for ${esc(r.event_name)}</span>
+      ${totals.length ? `<span class="hc-total">Total <b>${esc(money(totals))}</b>${unpaid.length ? ` · still to pay <b>${esc(money(unpaid))}</b>` : ' · all paid'}</span>` : ''}</div>
+    ${rows ? `<div class="hc-list">${rows}</div>` : '<div class="hc-none">Nothing added yet. Choose what to add:</div>'}
+    <div class="hc-add"><span>Add</span>${HOTEL_COST_TYPES.map(t => `<button type="button" class="btn btn-ghost btn-sm" onclick="hotelCostAdd(${r.id},'${t}')">+ ${t}</button>`).join('')}</div>
+    <div class="hotel-notes-hint">Changes save as you make them, and each expense with an amount is added to the Expenses page for you (pending until ticked Paid). Invoices: PDF, PNG or JPG, up to 8 MB.</div>`;
+}
+function toggleHotelCosts(id) {
+  const row = document.getElementById('hotel-costs-row-' + id);
+  if (!row) return;
+  const open = !_hotelCostsOpen.has(id);
+  if (open) _hotelCostsOpen.add(id); else _hotelCostsOpen.delete(id);
+  row.style.display = open ? 'table-row' : 'none';
+  const btn = document.getElementById('ht-costs-btn-' + id);
+  if (btn) { btn.classList.toggle('open', open); btn.setAttribute('aria-expanded', String(open)); }
+}
+// After a change: the event's panel, its button and the page totals, without
+// redrawing the table (so the row being worked on stays put)
+function hotelCostsRefresh(eventId, focusCost) {
+  const r = hotelData.find(h => h.id === eventId);
+  if (!r) return;
+  const panel = document.getElementById('hotel-costs-panel-' + eventId);
+  if (panel) panel.innerHTML = hotelCostsPanelHtml(r);
+  const btn = document.getElementById('ht-costs-btn-' + eventId);
+  if (btn) { btn.innerHTML = hotelCostsBtnLabel(r); btn.classList.toggle('has', (r.costs || []).length > 0); }
+  renderHotelSummary();
+  if (focusCost) panel?.querySelector(`.hc-row[data-cost="${focusCost}"] .hc-desc`)?.focus();
+}
+async function hotelCostCall(url, method, body) {
+  try {
+    const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) { showToast(out.error || 'That did not save. Try again.', 'error'); return null; }
+    return out;
+  } catch { showToast('That did not save. Check your connection and try again.', 'error'); return null; }
+}
+async function hotelCostAdd(eventId, category) {
+  const r = hotelData.find(h => h.id === eventId);
+  if (!r) return;
+  const cost = await hotelCostCall(`/api/hotel-expenses/${eventId}/costs`, 'POST', { category, currency: r.currency || r.paid_currency || 'GBP' });
+  if (!cost) return;
+  (r.costs = r.costs || []).push(cost);
+  hotelCostsRefresh(eventId, cost.id);
+}
+async function hotelCostSet(eventId, costId, field, value) {
+  const r = hotelData.find(h => h.id === eventId);
+  const cost = await hotelCostCall(`/api/hotel-costs/${costId}`, 'PATCH', { [field]: value });
+  if (r && cost) r.costs = (r.costs || []).map(c => c.id === costId ? cost : c);
+  // Redrawn either way: a change that did not save goes back to what is stored
+  // Whichever box the cursor has moved on to keeps it through the redraw
+  const el = document.activeElement, inRow = el?.closest?.('.hc-row');
+  const next = inRow && /^hc-[a-z]+$/.test(el.classList[0] || '') ? [inRow.dataset.cost, el.classList[0]] : null;
+  hotelCostsRefresh(eventId);
+  if (next) document.querySelector(`#hotel-costs-panel-${eventId} .hc-row[data-cost="${next[0]}"] .${next[1]}`)?.focus();
+}
+async function hotelCostDelete(eventId, costId) {
+  const r = hotelData.find(h => h.id === eventId);
+  const c = r && (r.costs || []).find(x => x.id === costId);
+  if (!c) return;
+  const what = [c.category, c.description].filter(Boolean).join(': ');
+  if (!confirm(`Delete "${what}"${c.invoice_name ? ' and its invoice file' : ''}?`)) return;
+  if (!(await hotelCostCall(`/api/hotel-costs/${costId}`, 'DELETE'))) return;
+  r.costs = r.costs.filter(x => x.id !== costId);
+  hotelCostsRefresh(eventId);
+  showToast('Cost deleted', 'success');
+}
+function hotelCostInvoiceUpload(eventId, costId, input) {
+  const file = input.files[0];
+  if (!file) return;
+  if (!/\.(pdf|png|jpe?g)$/i.test(file.name)) { showToast('The invoice must be a PDF, PNG or JPG', 'error'); input.value = ''; return; }
+  if (file.size > 8 * 1024 * 1024) { showToast('The file must be under 8 MB', 'error'); input.value = ''; return; }
+  const label = input.closest('label');
+  if (label) label.firstChild.textContent = 'Uploading… ';
+  const reader = new FileReader();
+  reader.onload = async e => {
+    const cost = await hotelCostCall(`/api/hotel-costs/${costId}/invoice`, 'POST', { invoice_name: file.name, invoice_data: String(e.target.result).split(',')[1] });
+    const r = hotelData.find(h => h.id === eventId);
+    if (r && cost) { r.costs = (r.costs || []).map(c => c.id === costId ? cost : c); showToast('Invoice saved', 'success'); }
+    hotelCostsRefresh(eventId);
+  };
+  reader.onerror = () => { showToast('That file could not be read', 'error'); hotelCostsRefresh(eventId); };
+  reader.readAsDataURL(file);
+}
+async function hotelCostInvoiceRemove(eventId, costId) {
+  if (!confirm('Remove this invoice file? The cost itself stays.')) return;
+  if (!(await hotelCostCall(`/api/hotel-costs/${costId}/invoice`, 'DELETE'))) return;
+  const r = hotelData.find(h => h.id === eventId);
+  if (r) r.costs = (r.costs || []).map(c => c.id === costId ? { ...c, invoice_name: null } : c);
+  hotelCostsRefresh(eventId);
+  showToast('Invoice removed', 'success');
 }
 
 function toggleHotelDetail(id) {
@@ -6647,9 +6794,6 @@ function openHotelModal(id) {
   document.getElementById('hotelAvAmount').value    = r && r.av_amount != null ? r.av_amount : '';
   document.getElementById('hotelAvBilling').value   = r ? (r.av_billing || 'separate') : 'separate';
   document.getElementById('hotelPaidAmount').value  = r && r.paid_amount != null ? r.paid_amount : '';
-  document.getElementById('hotelStaffHotel').value  = r && r.staff_hotel != null ? r.staff_hotel : '';
-  document.getElementById('hotelFlights').value     = r && r.flights    != null ? r.flights    : '';
-  document.getElementById('hotelPrinting').value    = r && r.printing   != null ? r.printing   : '';
   document.getElementById('hotelNotes').value       = r ? (r.notes || '') : '';
   document.getElementById('hotelEventYear').value   = r
     ? (r.event_year ? String(r.event_year) : '')
@@ -6672,9 +6816,6 @@ async function saveHotelExpense() {
     av_amount:     document.getElementById('hotelAvAmount').value || null,
     av_billing:    document.getElementById('hotelAvBilling').value,
     paid_amount:   document.getElementById('hotelPaidAmount').value || null,
-    staff_hotel:    document.getElementById('hotelStaffHotel').value || null,
-    flights:        document.getElementById('hotelFlights').value || null,
-    printing:       document.getElementById('hotelPrinting').value || null,
     notes:          document.getElementById('hotelNotes').value.trim(),
     event_year:     document.getElementById('hotelEventYear').value || null
   };
@@ -6735,7 +6876,7 @@ async function htPatchField(id, field, value) {
     // Update local data
     const updated = await res.json();
     const idx = hotelData.findIndex(r => r.id === id);
-    if (idx !== -1) hotelData[idx] = updated;
+    if (idx !== -1) hotelData[idx] = { ...updated, costs: hotelData[idx].costs || [] };
     renderHotelSummary();
     if (field === 'cost' || field === 'paid_amount' || field === 'currency' || field === 'event_year') {
       renderHotelTable();
@@ -7103,6 +7244,7 @@ function renderExpPending() {
         <div style="font:600 13px/1.3 var(--font-sans);color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.description)}</div>
         <div style="display:flex;gap:8px;align-items:center;margin-top:4px;flex-wrap:wrap">
           <span class="badge badge-grey" style="font-size:0.62rem">${esc(EXP_CATEGORY_LABEL[r.category] || r.category)}</span>
+          ${r.hotel_cost_id ? '<span class="badge badge-blue" style="font-size:0.62rem" title="Added from an event on the Hotels page; it follows what is entered there">From Hotels</span>' : ''}
           ${r.vat_status === 'vat' ? '<span class="badge badge-blue" style="font-size:0.62rem">VAT</span>' : ''}
           ${dueChip}
         </div>
@@ -7209,7 +7351,7 @@ function renderExpTable() {
     <tr>
       <td>${r.expense_date ? r.expense_date.slice(0,10) : '—'}</td>
       <td><span class="badge badge-grey">${esc(EXP_CATEGORY_LABEL[r.category] || r.category)}</span></td>
-      <td>${esc(r.description)}</td>
+      <td>${esc(r.description)}${r.hotel_cost_id ? ' <span class="badge badge-blue" style="font-size:0.62rem" title="Added from an event on the Hotels page; it follows what is entered there">From Hotels</span>' : ''}</td>
       <td>${r.vat_status === 'vat'
         ? '<span class="badge badge-blue">VAT</span>' + (r.vat_amount != null && parseFloat(r.vat_amount) > 0 ? `<div style="font:600 10px/1 var(--font-mono);color:var(--muted);margin-top:3px">${expCurSymbol(r.currency)}${parseFloat(r.vat_amount).toLocaleString('en-GB',{minimumFractionDigits:2,maximumFractionDigits:2})} VAT</div>` : '')
         : '<span class="badge badge-yellow">Non-VAT</span>'}</td>
@@ -7332,7 +7474,7 @@ async function saveExpense() {
 async function deleteExpense(id) {
   if (!confirm('Delete this expense?')) return;
   const res = await fetch(`/api/expenses/${id}`, { method: 'DELETE' });
-  if (!res.ok) { showToast('Delete failed', 'error'); return; }
+  if (!res.ok) { const e = await res.json().catch(() => ({})); showToast(e.error || 'Delete failed', 'error'); return; }
   showToast('Deleted', 'success');
   loadExpenses();
 }
