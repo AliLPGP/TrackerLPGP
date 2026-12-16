@@ -6478,7 +6478,7 @@ function hotelStoredAv(r) {
   const amount = parseFloat(r.av_amount);
   if (!(amount > 0) || (r.costs || []).some(c => c.category === 'AV')) return null;
   const included = r.av_billing === 'included';
-  return { amount, included, label: `AV ${hotelCurrencySymbol(r.currency || 'USD')}${fmtHotelNum(amount)} ${included ? 'inside this' : 'not added yet'}` };
+  return { amount, included, label: `AV ${hotelCurrencySymbol(r.currency || 'USD')}${fmtHotelNum(amount)} inside this` };
 }
 async function hotelAvRowAdd(eventId) {
   const r = hotelData.find(h => h.id === eventId);
@@ -6604,17 +6604,16 @@ function renderHotelTable() {
           <option value="paid"${state === 'paid' ? ' selected' : ''}>Paid</option>
         </select>
       </td>
-      <td class="ht-fig ht-fig-num" id="ht-paid-${r.id}" style="font-weight:600">${f.paid}</td>
+      <td class="ht-fig ht-fig-num ht-paid-edit" id="ht-paid-${r.id}" style="font-weight:600" tabindex="0" title="Click to change the amount paid or its currency" onclick="htEditPaid(${r.id})" onkeydown="if(event.target===this&&(event.key==='Enter'||event.key==='F2')){event.preventDefault();htEditPaid(${r.id})}">${f.paid}</td>
       <td class="ht-fig ht-fig-num" id="ht-due-${r.id}">${f.due}</td>
       <td style="padding:4px 8px"><button type="button" class="ht-costs-btn${(r.costs || []).length ? ' has' : ''}${_hotelCostsOpen.has(r.id) ? ' open' : ''}" id="ht-costs-btn-${r.id}" onclick="toggleHotelCosts(${r.id})" aria-expanded="${_hotelCostsOpen.has(r.id)}" title="Hotel, AV, staff hotel rooms, flights, printing and other expenses of this event">${hotelCostsBtnLabel(r)}</button></td>
-      <td class="ht-invs" id="ht-inv-${r.id}">${f.inv}</td>
       <td class="ht-act" style="padding:4px 6px;text-align:center">
         <button class="ht-notes-btn${r.notes ? ' ht-notes-btn--has' : ''}" onclick="toggleHotelNotes(${r.id})" title="${r.notes ? 'View/edit notes' : 'Add notes'}">📝</button>
       </td>
       <td class="ht-act"><button class="btn btn-danger btn-sm" onclick="deleteHotelExpense(${r.id})" title="Delete this event" aria-label="Delete this event">×</button></td>
     </tr>
     <tr id="hotel-notes-row-${r.id}" class="hotel-notes-row" style="display:none">
-      <td colspan="10" style="padding:0">
+      <td colspan="9" style="padding:0">
         <div class="hotel-notes-panel">
           <textarea id="hotel-notes-ta-${r.id}" class="hotel-notes-ta" placeholder="Add notes for this event…" onblur="saveHotelNotes(${r.id})">${esc(r.notes || '')}</textarea>
           <div class="hotel-notes-hint">Changes save automatically when you click away</div>
@@ -6622,7 +6621,7 @@ function renderHotelTable() {
       </td>
     </tr>
     <tr id="hotel-costs-row-${r.id}" class="hotel-costs-row" style="display:${_hotelCostsOpen.has(r.id) ? 'table-row' : 'none'}">
-      <td colspan="10" style="padding:0"><div class="hotel-costs-panel" id="hotel-costs-panel-${r.id}">${hotelCostsPanelHtml(r)}</div></td>
+      <td colspan="9" style="padding:0"><div class="hotel-costs-panel" id="hotel-costs-panel-${r.id}">${hotelCostsPanelHtml(r)}</div></td>
     </tr>`;
   }).join('');
 }
@@ -6704,7 +6703,7 @@ function hotelCostsRefresh(eventId, focusCost) {
   if (btn) { btn.innerHTML = hotelCostsBtnLabel(r); btn.classList.toggle('has', (r.costs || []).length > 0); }
   // The event's own row: paid so far and invoices to pay follow its expenses
   const f = hotelRowFigures(r);
-  ['paid', 'due', 'inv'].forEach(k => { const el = document.getElementById(`ht-${k}-${eventId}`); if (el) el.innerHTML = f[k]; });
+  ['paid', 'due'].forEach(k => { const el = document.getElementById(`ht-${k}-${eventId}`); if (el) el.innerHTML = f[k]; });
   renderHotelSummary();
   if (focusCost) panel?.querySelector(`.hc-row[data-cost="${focusCost}"] .hc-desc`)?.focus();
 }
@@ -6899,6 +6898,40 @@ function htEditCell(td) {
       const to = cells[cells.indexOf(td) + (e.shiftKey ? -1 : 1)];
       if (to) { e.preventDefault(); finish(true); htEditCell(to); }
     }
+  });
+}
+
+// Paid so far, typed on the row: the amount and its currency. The hotel payment
+// in the event's expenses takes up the change.
+function htEditPaid(id) {
+  const td = document.getElementById('ht-paid-' + id), r = hotelData.find(h => h.id === id);
+  if (!td || !r || td.querySelector('input')) return;
+  const totals = hotelCostTotals((r.costs || []).filter(c => c.paid));
+  if (totals.length > 1) {
+    showToast('This event was paid in more than one currency. Change the amounts in its expenses.', 'info', 5000);
+    if (!_hotelCostsOpen.has(id)) toggleHotelCosts(id);
+    return;
+  }
+  const cur = totals.length ? totals[0][0] : (r.currency || 'USD'), amt = totals.length ? totals[0][1] : 0;
+  td.innerHTML = `<span class="ht-paid-form"><select class="ht-select" aria-label="Currency of the amount paid">${HOTEL_COST_CURRENCIES.map(c => `<option value="${c}"${c === cur ? ' selected' : ''}>${hotelCurrencySymbol(c)} ${c}</option>`).join('')}</select><input type="text" inputmode="decimal" class="ht-input" aria-label="Paid so far" value="${amt ? amt.toFixed(2) : ''}"></span>`;
+  const form = td.firstChild, input = td.querySelector('input'), sel = td.querySelector('select');
+  form.addEventListener('click', e => e.stopPropagation());
+  input.focus(); input.select();
+  let done = false;
+  const finish = async save => {
+    if (done) return; done = true;
+    const next = parseFloat(input.value.replace(/[,\s]/g, '')) || 0;
+    if (save && (Math.abs(next - amt) > 0.004 || sel.value !== cur)) {
+      const out = await hotelCostCall(`/api/hotel-expenses/${id}/paid`, 'PUT', { amount: next, currency: sel.value });
+      if (out) { r.costs = out.costs; showToast('Paid so far saved', 'success', 2000); }
+    }
+    td.innerHTML = hotelRowFigures(r).paid;
+    hotelCostsRefresh(id);
+  };
+  form.addEventListener('focusout', e => { if (!form.contains(e.relatedTarget)) finish(true); });
+  form.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); td.focus(); }
+    else if (e.key === 'Escape') { e.preventDefault(); finish(false); td.focus(); }
   });
 }
 
