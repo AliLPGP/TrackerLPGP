@@ -316,6 +316,8 @@ async function runMigrations() {
   await sql(`ALTER TABLE hotel_event_costs ADD COLUMN IF NOT EXISTS vat_amount NUMERIC(12,2)`);
   // Set once an event's own hotel, AV and paid figures have become expense rows
   await sql(`ALTER TABLE hotel_expenses ADD COLUMN IF NOT EXISTS costs_moved BOOLEAN NOT NULL DEFAULT FALSE`);
+  // Set once an event's "included" AV has been checked for its own expense row
+  await sql(`ALTER TABLE hotel_expenses ADD COLUMN IF NOT EXISTS av_split_done BOOLEAN NOT NULL DEFAULT FALSE`);
   // The three single figures the event window used to hold move into that
   // list (once: the old column is emptied as its figure is copied)
   for (const [col, category] of [['staff_hotel', 'Staff hotel rooms'], ['flights', 'Flights'], ['printing', 'Printing materials']]) {
