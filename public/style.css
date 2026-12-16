@@ -2050,10 +2050,16 @@ tbody tr:last-child td { border-bottom: none; }
 .hc-total { font-size: 12.5px; color: var(--muted); }
 .hc-total b { color: var(--text); }
 .hc-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
-.hc-row { display: grid; grid-template-columns: 170px minmax(140px, 1fr) 76px 110px auto minmax(150px, 220px) auto; gap: 8px; align-items: center; padding: 6px 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--card-bg, var(--bg)); }
+.hc-row { display: grid; grid-template-columns: 160px minmax(140px, 1fr) 76px 110px 88px 104px auto minmax(140px, 200px) auto; gap: 8px; align-items: center; padding: 6px 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--card-bg, var(--bg)); }
 .hc-row.is-paid { border-left: 3px solid var(--green, #16a34a); }
 .hc-row select, .hc-row input[type="text"], .hc-row input[type="number"] { width: 100%; min-width: 0; height: 32px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 3px; background: var(--bg); color: var(--text); font: 400 13px/1.2 var(--font-sans); }
 .hc-row .hc-amt { text-align: right; font-variant-numeric: tabular-nums; }
+.hc-row .hc-vatamt { text-align: right; font-variant-numeric: tabular-nums; }
+.hc-row .hc-vatamt:disabled { opacity: 0.35; }
+#hotelTable td.ht-est { white-space: normal; max-width: 220px; overflow-wrap: anywhere; }
+.ht-est-av { display: block; margin-top: 2px; font-size: 11.5px; color: var(--muted); }
+#hotelTable td.ht-fig { padding: 8px 10px; font-size: 13px; white-space: nowrap; }
+#hotelTable td.ht-fig-num { text-align: right; font-variant-numeric: tabular-nums; }
 .hc-paid { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--text); white-space: nowrap; cursor: pointer; }
 .hc-inv { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .hc-file { min-width: 0; max-width: 100%; }
