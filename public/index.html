@@ -407,10 +407,10 @@
                   <th style="width:170px">Event</th>
                   <th style="width:170px">Hotel</th>
                   <th style="width:74px">Year</th>
-                  <th style="width:92px">Status</th>
-                  <th style="width:130px;text-align:right">Total</th>
-                  <th style="width:130px;text-align:right">Paid</th>
-                  <th style="width:130px;text-align:right">Still to pay</th>
+                  <th style="width:170px">Estimate</th>
+                  <th style="width:96px">Status</th>
+                  <th style="width:130px;text-align:right">Paid so far</th>
+                  <th style="width:130px;text-align:right">Invoices to pay</th>
                   <th style="width:128px">Event expenses</th>
                   <th style="width:32px"></th>
                   <th style="width:36px"></th>
@@ -419,7 +419,7 @@
               <tbody id="hotelTableBody"></tbody>
             </table>
           </div>
-          <div id="hotelEmpty" class="empty-state hidden"><div class="empty-title">No events here yet</div><div class="empty-hint">Add the first one, then add its hotel, AV and other expenses underneath it.</div><button class="btn btn-primary btn-sm" onclick="openHotelModal()">+ Add event</button></div>
+          <div id="hotelEmpty" class="empty-state hidden"><div class="empty-title">No events here yet</div><div class="empty-hint">Add the first one with its estimate, then add what has been billed or paid underneath it.</div><button class="btn btn-primary btn-sm" onclick="openHotelModal()">+ Add event</button></div>
         </div>
       </div>
 
@@ -1373,9 +1373,39 @@
       </div>
     </div>
 
-    <!-- What the event costs lives under its row in the table -->
+    <!-- Estimates: what the hotel and AV are expected to cost. Not bills. -->
     <div class="hm-section">
-      <div class="hm-body"><div class="hm-other-hint">The hotel cost, AV, staff hotel rooms, flights, printing and other expenses are added under the event in the table: press <b>Event expenses</b> on its row. Each one has its own amount, VAT, paid tick and invoice, and is copied to the Expenses page for you.</div></div>
+      <div class="modal-section-label">Estimates</div>
+      <div class="hm-body">
+        <div class="form-row hm-2col">
+          <div class="form-group">
+            <label>Hotel estimate</label>
+            <input type="text" id="hotelCost" placeholder="e.g. $18k ++ or 23,076" />
+          </div>
+          <div class="form-group">
+            <label>Status</label>
+            <select id="hotelStatus">
+              <option value="pending">Pending</option>
+              <option value="partial">Part paid</option>
+              <option value="paid">Paid</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row hm-2col" style="margin-bottom:0">
+          <div class="form-group">
+            <label>AV estimate</label>
+            <input type="number" id="hotelAvAmount" placeholder="0.00" step="0.01" min="0" />
+          </div>
+          <div class="form-group">
+            <label>AV billing</label>
+            <select id="hotelAvBilling">
+              <option value="separate">Separate charge</option>
+              <option value="included">Included in venue fees</option>
+            </select>
+          </div>
+        </div>
+        <div class="hm-other-hint" style="margin-top:10px">Estimates are only a guide and never go to the Expenses page. What has actually been billed or paid (hotel deposits, AV, staff rooms, flights, printing) is added under the event in the table: press <b>Event expenses</b> on its row.</div>
+      </div>
     </div>
 
     <!-- Notes -->
