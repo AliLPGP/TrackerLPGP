@@ -1230,6 +1230,36 @@ function renderEmpSalaryList(base) {
     </tr>`).join('');
 }
 
+// The staff on screen (after the filters), as an Excel sheet. Pay columns are
+// there only when this login is sent pay figures at all.
+let _empShown = [];
+async function exportEmployees(btn) {
+  const list = _empShown.filter(e => !_empFilter.dept || (e.department || 'No department') === _empFilter.dept)
+    .sort((a, b) => gbpSalary(b) - gbpSalary(a) || a.name.localeCompare(b.name));
+  if (!list.length) { showToast('Nobody matches these filters, so there is nothing to export', 'error'); return; }
+  if (btn) btn.disabled = true;
+  let XLSX;
+  try { XLSX = await loadSheetJS(); } catch { showToast('Could not make the Excel file. Check your connection and try again.', 'error'); if (btn) btn.disabled = false; return; }
+  const withPay = list.some(e => e.annual_salary != null);
+  const day = v => v ? String(v).slice(0, 10) : '';
+  const num = v => Math.round((parseFloat(v) || 0) * 100) / 100;
+  const place = { office: 'In the office', remote: 'Remote', hybrid: 'Hybrid' };
+  const head = ['Name', 'Job title', 'Department', 'Type', 'Status', 'Started', 'Left', 'Email', 'Phone', 'Place of work', 'Country',
+    ...(withPay ? ['Currency', 'Salary (per year)', 'Salary in GBP (per year)', 'Monthly in GBP'] : [])];
+  const rows = list.map(e => [e.name, e.job_title || '', e.department || '', e.employment_type === 'self_employed' ? 'Self-employed' : 'Payroll',
+    e.active ? 'Active' : 'Left', day(e.start_date), day(e.termination_date), e.email || '', e.phone || '', place[e.work_arrangement] || '', e.country || '',
+    ...(withPay ? [e.currency || 'GBP', num(e.annual_salary), num(gbpSalary(e)), num(gbpSalary(e) / 12)] : [])]);
+  if (withPay) rows.push([], [`Total, ${list.length} ${list.length === 1 ? 'person' : 'people'}`, '', '', '', '', '', '', '', '', '', '', '', '',
+    num(list.reduce((t, e) => t + gbpSalary(e), 0)), num(list.reduce((t, e) => t + gbpSalary(e), 0) / 12)]);
+  const ws = XLSX.utils.aoa_to_sheet([head, ...rows]);
+  ws['!cols'] = head.map((h, i) => ({ wch: Math.min(40, Math.max(h.length, ...rows.map(r => String(r[i] ?? '').length)) + 2) }));
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Staff');
+  XLSX.writeFile(wb, `Staff ${new Date().toLocaleDateString('en-CA')}.xlsx`);
+  if (btn) btn.disabled = false;
+  showToast(`Exported ${list.length} ${list.length === 1 ? 'person' : 'people'} to Excel`, 'success');
+}
+
 function setEmpFilter(key, value) {
   _empFilter[key] = value;
   renderEmpTable();
@@ -1245,6 +1275,7 @@ function renderEmpTable() {
   const byType = e => !_empFilter.type || e.employment_type === _empFilter.type;
   const bySearch = e => !search || [e.name, e.job_title, e.department, e.email].some(v => (v || '').toLowerCase().includes(search));
   const base = (allEmployeesData || []).filter(e => byStatus(e) && byType(e) && bySearch(e));
+  _empShown = base;
 
   // Department chips count what the other filters leave.
   const counts = {};
