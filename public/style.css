@@ -10979,3 +10979,6 @@ body.is-staff .topbar-date { display: none; }
 .ht-paid-form { display: flex; gap: 4px; align-items: center; justify-content: flex-end; }
 .ht-paid-form .ht-select { flex: 0 0 auto; width: 74px; }
 .ht-paid-form .ht-input { flex: 1 1 auto; min-width: 70px; width: 90px; text-align: right; box-sizing: border-box; }
+
+/* The month picked from the year view's squares */
+.pay-month.is-picked { box-shadow: inset 3px 0 0 var(--accent); background: var(--surface-3); }

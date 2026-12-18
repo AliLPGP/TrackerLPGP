@@ -4701,7 +4701,7 @@ function payYearHtml(year) {
       : part ? `${name}: ${payMoney(payIsPayroll(r) ? m.logged : m.applied ?? m.logged, cur)} paid, ${payMoney(m.short, cur)} ${payIsPayroll(r) ? 'short' : 'still to pay'}`
       : m.covered ? `${name}: nothing to pay, ${m.advance > 0.005 ? `covered from ${payMonthNames(m.from, 'earlier months')}` : m.made_up > 0.005 ? `made up in ${payMonthNames(m.made_up_in, 'later months')}` : 'covered by a deduction'}` : m.paid ? `${name}: ${payMoney(m.logged, cur)} paid`
       : `${name}: ${payMoney(m.left, cur)} to pay${m.status === 'later' ? ', set aside to pay later' : late ? ', no payment logged' : ''}`;
-    return `<button class="sc-mo is-${state} pay-dot" title="${esc(tip)}" aria-label="${esc(tip)}" onclick="event.stopPropagation();_pay.view='month';paySetMonth(${year}, ${i + 1})">${name[0]}</button>`;
+    return `<button class="sc-mo is-${state} pay-dot" title="${esc(tip)}" aria-label="${esc(tip)}" onclick="event.stopPropagation();payOpenPersonMonth(${Number(r.employee_id)}, ${year}, ${i + 1})">${name[0]}</button>`;
   }).join('');
   const list = Object.values(groups).sort((a, b) => (a.order - b.order) || a.key.localeCompare(b.key)).map(g => {
     const gone = g.key === PAY_GROUP_LEFT.key, cur = payCur(g.items[0]), n = g.items.length, people = n === 1 ? 'person' : 'people';
@@ -5386,6 +5386,13 @@ function openPayPerson(id, year, keepOpen) {
   if (_pay.data[_pay.person.year]) renderPayPerson();
   else payFetchYear(_pay.person.year).then(renderPayPerson, () => { document.querySelector('#payPersonModal .modal').innerHTML = `<div class="modal-header"><h2>${_pay.person.year}</h2><button class="modal-close" onclick="closeModal('payPersonModal')">✕</button></div><div class="ep-empty" style="padding:24px">Could not load that year. <button class="co-link" onclick="openPayPerson(${_pay.person.id}, ${_pay.person.year})">Try again</button></div>`; });
 }
+// A month square in the year view: that person's pay, opened on that month
+function payOpenPersonMonth(id, year, month) {
+  _pay.open = { ['m' + month]: true };
+  openPayPerson(id, year, true);
+  const show = () => { const el = document.querySelector(`#payPersonModal .pay-month[data-month="${month}"]`); if (el) { el.classList.add('is-picked'); el.scrollIntoView({ block: 'center' }); el.querySelector('[data-key]')?.focus({ preventScroll: true }); return true; } };
+  if (!show()) { let n = 0; const t = setInterval(() => { if (show() || ++n > 40 || !document.querySelector('#payPersonModal.open')) clearInterval(t); }, 150); }
+}
 function payPersonYear(by) { _pay.person.year += by; openPayPerson(_pay.person.id, _pay.person.year); }
 function payToggle(key) {
   _pay.open[key] = !_pay.open[key];
@@ -5479,7 +5486,7 @@ function renderPayPerson() {
       : payroll && m.status !== 'none' ? `<div class="pay-line"><span class="pay-dim">No payslip on file</span><span><label class="dm-link">Add it<input type="file" accept=".pdf,application/pdf" hidden onchange="payTakeFiles(this.files, { id: ${id}, year: ${year}, month: ${m.month} });this.value=''"></label></span></div>` : '';
     const more = m.paid && !m.covered && !part ? `<div class="pay-line"><span></span><span><button class="dm-link" onclick="openPayModal({ id: ${id}, year: ${year}, month: ${m.month} })">Add another payment</button></span></div>` : '';
     const detail = lines + slip + more, open = !!_pay.open['m' + m.month];
-    return `<div class="pay-month is-${m.status}${late ? ' is-late' : ''}${open ? ' open' : ''}">
+    return `<div class="pay-month is-${m.status}${late ? ' is-late' : ''}${open ? ' open' : ''}" data-month="${m.month}">
         <div class="pay-month-top${detail ? ' can-open' : ''}"${detail ? ` data-key="m${m.month}" onclick="payToggle('m${m.month}')" role="button" tabindex="0" aria-expanded="${open}" onkeydown="payRowKey(event, 'm${m.month}')"` : ''}>
           <b>${MONTHS[m.month]}${m.payslip ? '<i class="pay-has-slip">payslip</i>' : ''}</b>${mini}<strong class="pay-fig">${fig}</strong>${chip}<span class="pay-btns">${act}</span><span class="pay-chev">${detail ? '›' : ''}</span>
         </div>
