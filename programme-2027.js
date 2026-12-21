@@ -21,7 +21,7 @@
  * a key (see /api/programme/2027), renaming, re-dating or re-running the load
  * finds the same row again rather than guessing from its name -- so a deal
  * allocated to "OPS Miami" in September stays allocated after that row becomes
- * "3rd Annual Operating Partners Miami" in October.
+ * "2nd Annual Operating Partners Miami" in October.
  *
  * Dates: an exact day is stored as given. A month with the day still TBC is
  * stored as the 1st of that month with `tbc: 'day'`, and the UI says so
@@ -66,7 +66,7 @@ function normaliseSeries(id) {
 // one of them takes the new name once, by itself (applyConfirmedDates in programme-routes.js).
 const EVENTS = [
   // Gio & Karam -- 6
-  { key: 'ops-miami',           name: '3rd Annual Operating Partners Miami',                                  producer: 'Gio & Karam',   series: 'operating-partners',  location: 'Miami, USA',          date: '2027-02-25', tbc: '', was: ['2nd Annual Operating Partners Miami'] },
+  { key: 'ops-miami',           name: '2nd Annual Operating Partners Miami',                                  producer: 'Gio & Karam',   series: 'operating-partners',  location: 'Miami, USA',          date: '2027-02-25', tbc: '', was: ['3rd Annual Operating Partners Miami'] },
   { key: 'dt-new-york',         name: '2nd Annual AI, Data & Technology in Private Markets New York',         producer: 'Gio & Karam',   series: 'data-tech',           location: 'New York, USA',       date: '2027-05-20', tbc: '', was: ['3rd Annual AI, Data & Technology in Private Markets New York'] },
   { key: 'ops-west-coast',      name: '3rd Annual Operating Partners West Coast - Los Angeles',               producer: 'Gio & Karam',   series: 'operating-partners',  location: 'Los Angeles, USA',    date: '2027-09-23', tbc: '' },
   { key: 'dt-london',           name: '2nd Annual AI, Data & Technology in Private Markets London',           producer: 'Gio & Karam',   series: 'data-tech',           location: 'London, UK',          date: '2027-10-07', tbc: '', was: ['3rd Annual AI, Data & Technology in Private Markets London'] },
