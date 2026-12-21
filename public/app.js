@@ -2033,14 +2033,35 @@ function renderDashOverview(o) {
 
   // ── Hotels still to pay, and contracts ending
   // Each says which year's event it is for, the nearest year first
-  const hotelsOpen = (o.hotelData || []).filter(h => h.status !== 'paid')
-    .map((h, i) => ({ h, i, yr: parseInt(h.event_year, 10) || 0 }))
-    .sort((a, b) => (a.yr || 9999) - (b.yr || 9999) || a.i - b.i);
+  // With the hotel's cost known: what was paid of it, what is left, and a bar. Without it:
+  // what has been paid so far and the status chosen by hand.
+  const hotelsOpen = (o.hotelData || []).map((h, i) => {
+    const costs = h.costs || [], bill = hotelBill(h), sym = hotelCurrencySymbol(bill.currency), gbp = (a, cur) => a * (HOTEL_TO_GBP[cur] || HOTEL_TO_GBP.USD);
+    const paidTotals = hotelCostTotals(costs.filter(c => c.paid)), unpaid = costs.filter(c => !c.paid && parseFloat(c.amount) > 0);
+    const say = totals => totals.map(([cur, a]) => hotelCurrencySymbol(cur) + fmtHotelNum(a)).join(' + ');
+    const hotelPaid = costs.filter(c => c.paid && c.category === 'Hotel' && c.currency === bill.currency).reduce((a, c) => a + (parseFloat(c.amount) || 0), 0);
+    const hotelAll = costs.filter(c => c.category === 'Hotel' && c.currency === bill.currency).reduce((a, c) => a + (parseFloat(c.amount) || 0), 0);
+    const billLeft = bill.amount === null ? 0 : Math.max(0, Math.round((bill.amount - hotelAll) * 100) / 100);
+    const due = unpaid.map(c => ({ currency: c.currency, amount: c.amount })).concat(billLeft > 0.005 ? [{ currency: bill.currency, amount: billLeft }] : []);
+    const dueTotals = hotelCostTotals(due);
+    const known = bill.amount !== null && bill.amount > 0;
+    return { h, i, yr: parseInt(h.event_year, 10) || 0, known, bill, sym, hotelPaid, paidSay: say(paidTotals), dueSay: say(dueTotals),
+      pct: known ? Math.max(0, Math.min(100, Math.round(hotelPaid / bill.amount * 100))) : 0,
+      dueGbp: due.reduce((a, c) => a + gbp(parseFloat(c.amount) || 0, c.currency || 'GBP'), 0),
+      open: h.status !== 'paid' || dueTotals.length > 0 };
+  }).filter(x => x.open).sort((a, b) => (a.yr || 9999) - (b.yr || 9999) || a.i - b.i);
+  const hotelsDueGbp = hotelsOpen.reduce((a, x) => a + x.dueGbp, 0), hotelsUnknown = hotelsOpen.filter(x => !x.known && !x.dueSay).length;
   const hotelsCard = dashCard('Hotels to pay', { page: 'hotels', label: 'Hotels' }, hotelsOpen.length ? `
+    ${hotelsDueGbp > 0.5 ? `<div class="db-ht-total"><strong>£${hotelsDueGbp.toLocaleString('en-GB', { maximumFractionDigits: 0 })}</strong><span>still to pay, in pounds${hotelsUnknown ? ` · ${hotelsUnknown} more with no hotel cost yet` : ''}</span></div>` : ''}
     <ul class="db-list">
-      ${hotelsOpen.slice(0, 5).map(({ h, yr }) => `<li class="db-row">
-        <span class="db-list-name"><span class="db-name-line"><span class="db-name-text">${esc(h.event_name || '')}</span>${yr ? `<span class="db-yr" title="For the ${yr} event">${yr}</span>` : ''}</span><small>${esc(h.hotel || '')}</small></span>
-        <span class="db-tag ${h.status === 'partial' ? 'is-warn' : ''}">${h.status === 'partial' ? 'Part paid' : 'Pending'}</span>
+      ${hotelsOpen.slice(0, 5).map(({ h, yr, known, bill, sym, hotelPaid, paidSay, dueSay, pct }) => `<li class="db-row db-ht-row">
+        <span class="db-list-name"><span class="db-name-line"><span class="db-name-text">${esc(h.event_name || '')}</span>${yr ? `<span class="db-yr" title="For the ${yr} event">${yr}</span>` : ''}</span><small>${esc(h.hotel || '')}</small>
+          ${known ? `<span class="db-ht-bar" role="img" aria-label="${pct}% of the hotel cost paid"><i style="width:${pct}%"></i></span>
+            <small class="db-ht-sub">Paid ${esc(sym + fmtHotelNum(hotelPaid))} of ${esc(sym + fmtHotelNum(bill.amount))} hotel cost · ${pct}%</small>`
+          : `<small class="db-ht-sub">${paidSay ? `Paid ${esc(paidSay)} so far` : 'Nothing paid yet'} · no hotel cost entered</small>`}
+        </span>
+        <span class="db-ht-fig">${dueSay ? `<b>${esc(dueSay)}</b><small>left to pay</small>` : known ? `<b>Nothing</b><small>left to pay</small>` : ''}
+          <span class="db-tag ${h.status === 'pending' || !h.status ? '' : 'is-warn'}"${h.status === 'paid' ? ' title="Its status says Paid, but its figures show something left to pay"' : ''}>${h.status === 'paid' ? 'Marked paid' : h.status === 'partial' ? 'Part paid' : 'Pending'}</span></span>
       </li>`).join('')}
     </ul>${hotelsOpen.length > 5 ? `<div class="db-coll-more">and ${hotelsOpen.length - 5} more on the Hotels page</div>` : ''}` : dashEmpty('All hotel bills are settled.'));
 
@@ -2231,6 +2252,7 @@ async function openEmployeeProfile(empId, opts = {}) {
       ${asPage ? '' : '<button class="modal-close ep-close" onclick="closeEmployeeProfile()" aria-label="Close">✕</button>'}
     </header>`;
   const actions = canManage ? `<div class="ep-actions">
+      ${isAdmin && asPage ? `<button class="btn btn-sm btn-primary" onclick="epLogPayment(${emp.id})">Log payment</button>` : ''}
       ${isAdmin ? `<button class="btn btn-sm" onclick="epEdit(${emp.id})">Edit details</button>` : ''}
       ${isAdmin ? `<button class="btn btn-sm" onclick="closeEmployeeProfile();openAddPinModal(${emp.id}, ${esc(JSON.stringify(emp.name))})">${emp.portal_pin ? 'Change PIN' : 'Add portal PIN'}</button>` : ''}
       ${isAdmin ? (emp.active
@@ -2320,7 +2342,7 @@ async function openEmployeeProfile(empId, opts = {}) {
       <div id="epPayslips" class="ep-list"><div class="ep-loading">Loading…</div></div>
     </section>` : '';
   const secPayments = isAdmin ? `<section class="ep-sec">
-      <h3>${asPage ? 'Payment history' : 'Recent payments'}</h3>
+      <div class="ep-sec-head"><h3>${asPage ? 'Payment history' : 'Recent payments'}</h3>${asPage ? `<button class="btn btn-sm" onclick="epLogPayment(${emp.id})">Log payment</button>` : ''}</div>
       <div id="epPayments" class="ep-list"><div class="ep-loading">Loading…</div></div>
     </section>` : '';
   const secEvents = canManage ? `<section class="ep-sec">
@@ -2364,7 +2386,7 @@ async function openEmployeeProfile(empId, opts = {}) {
   const records = recRes && recRes.ok ? await recRes.json() : [];
   const owed = owedRes && owedRes.ok ? await owedRes.json() : null;
   if (_profileEmpId !== empId) return;
-  const paysYear = pays.filter(p => Number(p.payment_year) === year);
+  const paysYear = pays.filter(p => Number(p.payment_year) === year && !p.uncounted);   // (a payment left out of the sums is listed below, not counted here)
   const paidYear = paysYear.reduce((a, p) => a + (parseFloat(p.amount) || 0), 0);
   const last = pays[0];
   const tile = (label, value, sub) => `<div class="ep-tile"><span>${label}</span><strong>${value}</strong>${sub ? `<small>${sub}</small>` : ''}</div>`;
@@ -2385,13 +2407,22 @@ async function openEmployeeProfile(empId, opts = {}) {
   }
   const payEl = document.getElementById('epPayments');
   if (payEl) payEl.innerHTML = pays.length
-    ? pays.slice(0, asPage ? 24 : 6).map(p => `<div class="ep-row"><span>${MONTHS[Number(p.payment_month)]} ${p.payment_year}${p.notes ? `<small>${esc(p.notes)}</small>` : ''}</span><strong>${fmtMoney(p.amount, p.currency || emp.currency)}</strong></div>`).join('')
+    ? pays.slice(0, asPage ? 24 : 6).map(p => `<div class="ep-row"><span>${MONTHS[Number(p.payment_month)]} ${p.payment_year}${p.uncounted ? ' <span class="ep-chip">Not counted</span>' : ''}${p.notes ? `<small>${esc(p.notes)}</small>` : ''}</span><strong>${fmtMoney(p.amount, p.currency || emp.currency)}</strong></div>`).join('')
     : '<div class="ep-empty">No payments recorded.</div>';
   if (isAdmin) { loadEmpWarnings(empId); loadEmpContract(empId); loadEmpDocs(empId); loadEmpOnboarding(empId); if (emp.employment_type === 'payroll') loadEmpPayslips(empId); }
   if (canManage) {
     loadEmpPortfolioRoles(empId, 'epPortfolio');
     loadEmpEvents(empId, 'epEvents');
   }
+}
+
+// Log a payment from a person's own page: the Salary page's dialog, with their figures
+// fetched first when the Salary page has not been opened yet.
+async function epLogPayment(empId) {
+  const year = payNow().year;
+  if (!_pay.data[year]) { try { await payFetchYear(year); } catch { showToast('Could not load their pay figures', 'error'); return; } }
+  if (!payPerson(empId, year)) { showToast('They are not on the Salary page for ' + year + ', so there is nothing to log a payment against', 'error'); return; }
+  openPayModal({ id: empId, year });
 }
 
 // "Left to pay" on a person's own page (admin only). `row` is their row of the Salary page
@@ -2700,8 +2731,21 @@ async function loadEmpOnboarding(empId) {
     const detail = (label, value, wide) => `<div class="ep-detail"${wide ? ' style="grid-column:1/-1"' : ''}><span>${label}</span><strong style="white-space:pre-line">${value || '<em>—</em>'}</strong></div>`;
     // Collapsed by default: what they entered at onboarding, plus their ID. Signed documents
     // are listed once, under Documents on file.
-    box.innerHTML = `<details class="ep-pd"${_profileMode === 'page' ? ' open' : ''}>
-      <summary><h3>Personal details</h3>${status}</summary>
+    const day = t => (t ? fmtDateShort(String(t).slice(0, 10)) : '');
+    const todo = emp.portal_pin || emp.has_pin ? 'Not done yet' : 'No portal login yet';
+    const stepLi = (label, state, sub) => `<li class="is-${state ? 'done' : 'todo'}"><span class="ep-step-dot">${state ? '✓' : ''}</span><span class="ep-step-text"><b>${label}</b><small>${state ? sub || 'Done' : sub || todo}</small></span></li>`;
+    const checklist = `<div class="ep-ob-check">
+      <div class="ep-sec-head"><h3>Onboarding</h3>${status}</div>
+      <ol class="ep-steps">
+        ${stepLi('Contract signed', o.steps.contract, o.steps.contract ? '' : 'Not signed yet')}
+        ${stepLi('Agreement (NDA) signed', o.steps.nda, o.nda ? day(o.nda.signed_at) : '')}
+        ${o.steps.starter === null ? '' : stepLi('Starter form', o.steps.starter, o.starter ? day(o.starter.signed_at) : '')}
+        ${stepLi('ID uploaded', o.steps.id, o.id_doc ? day(o.id_doc.uploaded_at) : '')}
+        ${stepLi('Personal details', o.steps.details, o.steps.details ? 'Filled in' : o.started ? 'Not all filled in' : '')}
+      </ol>
+    </div>`;
+    box.innerHTML = checklist + `<details class="ep-pd"${_profileMode === 'page' ? ' open' : ''}>
+      <summary><h3>Personal details</h3></summary>
       ${o.started ? `<div class="ep-details" style="margin:12px 0">
         ${detail('Date of birth', o.date_of_birth ? fmtDateShort(o.date_of_birth) : '')}
         ${detail('Emergency contact', [o.emergency_contact_name, o.emergency_contact_phone].filter(Boolean).map(esc).join(' · '))}
@@ -4894,6 +4938,7 @@ function openPayModal(opts) {
     <div class="form-group"><label>Amount paid <span id="payOneCur" class="dm-opt"></span></label><input id="payOneAmount" class="form-control pay-big-in" type="number" min="0" step="0.01" inputmode="decimal" value="${pay ? Number(pay.amount).toFixed(2) : ''}"></div>
     <p class="pay-hint" id="payOneHint"></p>
     ${pay ? '' : `<div class="pay-attach" id="payOneAttach"></div>`}
+    ${pay || opts.topUp ? '' : `<label class="pay-uncount"><input type="checkbox" id="payOneUncount" onchange="payOneUncounted()"><span><b>Do not count this towards their ${year} pay</b><small>For example, it was for an earlier year. It is kept on record, and what they are owed stays the same.</small></span></label>`}
     <div class="form-group"><label>Note <span class="dm-opt">optional</span></label><input id="payOneNote" class="form-control" type="text" maxlength="200" value="${pay ? esc(pay.notes || '') : ''}" placeholder="e.g. Bank transfer"></div>
     <div><button class="btn btn-ghost" onclick="closeModal('payOneModal')">Cancel</button><button class="btn btn-primary" id="payOneGo" onclick="submitPayOne()">${pay ? 'Save' : row && !opts.topUp && !anyMonth && !logOnly ? 'Mark as paid' : 'Log payment'}</button></div>`);
   if (!pay) payOneChanged(true);
@@ -4999,9 +5044,18 @@ async function payOneAttach(file) {
   payOneChanged();
 }
 
+// Ticked: the payment is only kept on record, so no month is marked paid by it
+function payOneUncounted() {
+  const on = !!document.getElementById('payOneUncount')?.checked, btn = document.getElementById('payOneGo');
+  if (btn) { if (btn.dataset.said === undefined) btn.dataset.said = btn.textContent; btn.textContent = on ? 'Log payment' : btn.dataset.said; }
+  document.getElementById('payOneHint')?.classList.toggle('hidden', on);
+  document.getElementById('payOneAttach')?.classList.toggle('hidden', on);
+}
+
 async function submitPayOne() {
   const o = _payOne;
   if (!o) return;
+  const uncounted = !!document.getElementById('payOneUncount')?.checked;
   const amount = Math.round((parseFloat(document.getElementById('payOneAmount').value) || 0) * 100) / 100, notes = document.getElementById('payOneNote').value.trim();
   const when = document.getElementById('payOneMonth');
   if (when) {
@@ -5016,6 +5070,7 @@ async function submitPayOne() {
   btn.disabled = true;
   let ok, said = o.editId ? 'Payment changed' : `Payment logged for ${MONTHS[o.month]} ${o.year}`, tone = 'success';
   if (o.editId) ok = await spSend('PUT', `/api/payments/${o.editId}`, { amount, payment_year: o.year, payment_month: o.month, notes });
+  else if (uncounted) { ok = await spSend('POST', '/api/payments', { employee_id: o.id, payment_year: o.year, payment_month: o.month, amount, notes, uncounted: true }); said = 'Payment logged, not counted towards their pay'; }
   else if (o.slip) {
     const res = await fetch('/api/payslips/file', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...o.slip, employee_id: o.id, pay_year: o.year, pay_month: o.month, amount, pay: 'log', notes, even_if_later: true, confirmed_person: !!o.slipConfirmed }) }).catch(() => null);
@@ -5037,6 +5092,8 @@ async function submitPayOne() {
   closeModal('payOneModal');
   showToast(said, tone);
   loadSalaryPage();
+  // (logged from their own page: show it there too)
+  if (_profileMode === 'page' && _profileEmpId && document.getElementById('page-employee')?.classList.contains('active')) openEmployeeProfile(_profileEmpId);
 }
 
 async function deleteSalaryPayment(id) {
@@ -5518,6 +5575,9 @@ function renderPayPerson() {
     history.length ? sec('hist', 'Salary changes', history.length, `
       ${history.map(h => `<div class="pay-line"><span>${payMoney(parseFloat(h.annual_salary) || 0, h.currency || cur)} a year<small>from ${esc(fmtDateShort(h.effective_from || ''))}${h.reason ? ' · ' + esc(h.reason) : ''}</small></span><span><button class="dm-link pay-del" onclick="deleteSalaryHistory(${Number(h.id)})">Delete</button></span></div>`).join('')}
       <div class="pay-dim">Each line is a salary and the day it started. If an earlier figure was simply wrong (not a real rise or cut): <button class="dm-link" onclick="correctSalaryHistory(${id}, ${esc(JSON.stringify(row.name || ''))}, ${esc(JSON.stringify(payMoney(annual, cur)))})">use ${payMoney(annual, cur)} for the whole time</button>.</div>`) : '',
+    (row.uncounted_payments || []).length ? sec('unc', 'Payments not counted', row.uncounted_payments.length, `
+      ${row.uncounted_payments.map(p => `<div class="pay-line"><span>${MONTHS[Number(p.payment_month)]} ${p.payment_year}<small>${esc(p.notes || 'Logged, but left out of the sums')}</small></span><span>${payMoney(parseFloat(p.amount) || 0, p.currency || cur)} <button class="dm-link pay-del" onclick="deleteSalaryPayment(${Number(p.id)})">Delete</button></span></div>`).join('')}
+      <div class="pay-dim">These are on record only. They do not change what is owed for ${year}.</div>`) : '',
     sec('notes', 'Notes', null, `<div id="notes-list-${id}" class="sc-notes-list"><div class="sc-empty">Loading…</div></div><button class="btn btn-ghost btn-sm" onclick="openNoteModal(${id})">Add a note</button>`),
     sec('log', 'Changes to payments', null, `<div id="payLogBox"><div class="pay-dim">Loading…</div></div>`),
   ].join('');
@@ -6544,7 +6604,7 @@ function hotelRowFigures(r) {
            av: hotelMoney(costs.filter(c => c.category === 'AV')),
            // the invoice files on its expenses: each opens in a new tab
            inv: costs.filter(c => c.invoice_name).map(c => `<a href="/api/hotel-costs/${c.id}/invoice" target="_blank" rel="noopener" class="ht-inv-link" title="${esc(c.category + ': ' + c.invoice_name)}" aria-label="Open the ${esc(c.category)} invoice, ${esc(c.invoice_name)}">📄<span>${esc(c.category)}</span></a>`).join('') || '<span class="ht-empty">—</span>',
-           due: hotelMoney(costs.filter(c => !c.paid)) };
+           due: hotelDueHtml(r) };
 }
 // The AV amount stored on an event from before expenses had rows, while the
 // event has no AV expense: { amount, included, label }, or null
@@ -6562,6 +6622,29 @@ async function hotelAvRowAdd(eventId) {
   hotelCostsRefresh(eventId);
   showToast(out.taken_from_hotel ? 'AV added, and taken off the hotel row so the total paid is the same' : 'AV added as its own expense. Check its Paid tick.', 'success');
 }
+// The hotel's bill, when it is known: its amount and the currency it is counted in
+// (the currency the hotel has been paid in, else the event's own)
+function hotelBill(r) {
+  const amount = r.hotel_cost == null || r.hotel_cost === '' ? null : parseFloat(r.hotel_cost);
+  const paidHotel = (r.costs || []).filter(c => c.paid && c.category === 'Hotel' && parseFloat(c.amount) > 0);
+  return { amount: amount >= 0 ? amount : null, currency: (paidHotel[0] && paidHotel[0].currency) || (r.costs || []).find(c => c.category === 'Hotel')?.currency || r.currency || 'USD' };
+}
+function hotelBillHtml(r) {
+  const b = hotelBill(r);
+  return b.amount === null ? '<span class="ht-empty">—</span>' : esc(hotelCurrencySymbol(b.currency) + fmtHotelNum(b.amount));
+}
+// Still to pay: the expenses not ticked Paid, plus what is left of the hotel's bill
+// once the hotel payments are taken off it
+function hotelDueHtml(r) {
+  const due = (r.costs || []).filter(c => !c.paid).map(c => ({ currency: c.currency, amount: c.amount }));
+  const b = hotelBill(r);
+  if (b.amount !== null) {
+    const paid = (r.costs || []).filter(c => c.category === 'Hotel' && c.currency === b.currency).reduce((a, c) => a + (parseFloat(c.amount) || 0), 0);
+    const left = Math.round((b.amount - paid) * 100) / 100;
+    if (left > 0.005) due.push({ currency: b.currency, amount: left });
+  }
+  return hotelMoney(due);
+}
 // The estimate cell: the hotel's estimate, as typed
 function hotelEstimateHtml(r) {
   return r.cost ? esc(String(r.cost)) : '<span class="ht-empty">—</span>';
@@ -6574,7 +6657,11 @@ function renderHotelSummary() {
   const gbp = c => (parseFloat(c.amount) || 0) * (HOTEL_TO_GBP[c.currency] || HOTEL_TO_GBP.USD);
   const sum = list => list.reduce((s, c) => s + gbp(c), 0);
   const paidCosts = costs.filter(c => c.paid);
-  const gbpTotal = sum(costs), gbpPaid = sum(paidCosts), gbpDue = gbpTotal - gbpPaid;
+  // (to pay: the expenses not ticked Paid, plus what is left of each hotel's bill where it is known)
+  const billLeft = yearData.reduce((t, r) => { const b = hotelBill(r); if (b.amount === null) return t;
+    const had = (r.costs || []).filter(c => c.category === 'Hotel' && c.currency === b.currency).reduce((a, c) => a + (parseFloat(c.amount) || 0), 0);
+    return t + Math.max(0, b.amount - had) * (HOTEL_TO_GBP[b.currency] || HOTEL_TO_GBP.USD); }, 0);
+  const gbpTotal = sum(costs), gbpPaid = sum(paidCosts), gbpDue = gbpTotal - gbpPaid + billLeft;
   const gbpHotel = sum(paidCosts.filter(c => c.category === 'Hotel')), gbpAv = sum(paidCosts.filter(c => c.category === 'AV'));
   const dueCount = costs.filter(c => !c.paid && parseFloat(c.amount) > 0).length;
   const gbpVat = costs.filter(c => c.vat_status === 'vat').reduce((s, c) => s + (parseFloat(c.vat_amount) || 0) * (HOTEL_TO_GBP[c.currency] || HOTEL_TO_GBP.USD), 0);
@@ -6595,7 +6682,7 @@ function renderHotelSummary() {
     </div>`;
   const cards = `<div class="deal-stat-cards hotel-stat-cards">
     ${card(`Paid so far${yr}`, '£' + fmtN(gbpPaid), `Hotels £${fmtN(gbpHotel)} · AV £${fmtN(gbpAv)} · other £${fmtN(gbpPaid - gbpHotel - gbpAv)}`)}
-    ${card('Invoices to pay', '£' + fmtN(gbpDue), dueCount ? `${dueCount} expense${dueCount === 1 ? '' : 's'} not ticked Paid` : 'Nothing waiting')}
+    ${card('Invoices to pay', '£' + fmtN(gbpDue), [dueCount ? `${dueCount} expense${dueCount === 1 ? '' : 's'} not ticked Paid` : '', billLeft > 0.005 ? `£${fmtN(billLeft)} left on hotel bills` : ''].filter(Boolean).join(' · ') || 'Nothing waiting')}
     ${card('VAT receipts', String(vatCount), vatCount ? `£${fmtN(gbpVat)} VAT in them` : 'Mark an expense as VAT under its event')}
     ${card('Left to pay', unpaid > 0 ? `${unpaid} event${unpaid === 1 ? '' : 's'}` : 'None',
            unpaid > 0 ? `${notStarted} not paid · ${partial} part paid` : 'All settled',
@@ -6610,6 +6697,10 @@ function renderHotelSummary() {
     byCur[cur].total += a;
     if (c.paid) byCur[cur].paid += a;
   });
+  // (what is left of a hotel's bill is still to pay in that hotel's currency)
+  yearData.forEach(r => { const b = hotelBill(r); if (b.amount === null) return;
+    const had = (r.costs || []).filter(c => c.category === 'Hotel' && c.currency === b.currency).reduce((a, c) => a + (parseFloat(c.amount) || 0), 0);
+    if (b.amount - had > 0.005) { byCur[b.currency] = byCur[b.currency] || { total: 0, paid: 0 }; byCur[b.currency].total += b.amount - had; } });
   const curRows = Object.entries(byCur).map(([cur, sums]) => {
     const sym = hotelCurrencySymbol(cur);
     return `<tr>
@@ -6671,6 +6762,7 @@ function renderHotelTable() {
       ${cellOpen(r.event_name, 'font-weight:700')}
       ${cellEdit('hotel', r.hotel || '')}
       ${cellEdit('cost', r.cost || '', 'ht-est', 'An estimate, not a bill. Click to type.')}
+      <td class="ht-cell ht-edit ht-fig-num ht-hcost" tabindex="0" data-id="${r.id}" data-field="hotel_cost" data-val="${r.hotel_cost != null ? Number(r.hotel_cost) : ''}" onclick="htEditCell(this)" onkeydown="if(event.key==='Enter'&&event.target===this){event.preventDefault();htEditCell(this)}" title="What the hotel's bill comes to. Separate from what has been paid so far. Click to type.">${hotelBillHtml(r)}</td>
       <td class="ht-cell ht-cur-sel" data-id="${r.id}" data-field="status">
         <select class="ht-select ht-status-sel" aria-label="Status" onchange="htSetStatus(${r.id},this.value)" onclick="event.stopPropagation()">
           <option value="pending"${state === 'pending' ? ' selected' : ''}>Pending</option>
@@ -6687,7 +6779,7 @@ function renderHotelTable() {
       <td class="ht-act"><button class="btn btn-danger btn-sm" onclick="deleteHotelExpense(${r.id})" title="Delete this event" aria-label="Delete this event">×</button></td>
     </tr>
     <tr id="hotel-notes-row-${r.id}" class="hotel-notes-row" style="display:none">
-      <td colspan="9" style="padding:0">
+      <td colspan="10" style="padding:0">
         <div class="hotel-notes-panel">
           <textarea id="hotel-notes-ta-${r.id}" class="hotel-notes-ta" placeholder="Add notes for this event…" onblur="saveHotelNotes(${r.id})">${esc(r.notes || '')}</textarea>
           <div class="hotel-notes-hint">Changes save automatically when you click away</div>
@@ -6695,7 +6787,7 @@ function renderHotelTable() {
       </td>
     </tr>
     <tr id="hotel-costs-row-${r.id}" class="hotel-costs-row" style="display:${_hotelCostsOpen.has(r.id) ? 'table-row' : 'none'}">
-      <td colspan="9" style="padding:0"><div class="hotel-costs-panel" id="hotel-costs-panel-${r.id}">${hotelCostsPanelHtml(r)}</div></td>
+      <td colspan="10" style="padding:0"><div class="hotel-costs-panel" id="hotel-costs-panel-${r.id}">${hotelCostsPanelHtml(r)}</div></td>
     </tr>`;
   }).join('');
 }
@@ -6949,10 +7041,12 @@ async function deleteHotelExpense(id) {
 function htEditCell(td) {
   if (td.querySelector('input')) return;
   const id = parseInt(td.dataset.id), field = td.dataset.field, val = td.dataset.val || '';
-  const show = v => { td.innerHTML = v !== '' ? esc(v) : '<span class="ht-empty">—</span>'; };
+  const bill = field === 'hotel_cost';
+  const show = v => { td.innerHTML = bill ? hotelBillHtml({ ...(hotelData.find(h => h.id === id) || {}), hotel_cost: v === '' ? null : parseFloat(String(v).replace(/[^0-9.]/g, '')) }) : v !== '' ? esc(v) : '<span class="ht-empty">—</span>'; };
   const input = document.createElement('input');
   input.type = 'text'; input.value = val; input.className = 'ht-input';
-  input.setAttribute('aria-label', field === 'cost' ? 'Estimate' : 'Hotel');
+  input.setAttribute('aria-label', field === 'cost' ? 'Estimate' : bill ? 'Hotel cost' : 'Hotel');
+  if (bill) { input.inputMode = 'decimal'; input.style.textAlign = 'right'; }
   td.innerHTML = ''; td.appendChild(input);
   input.focus(); input.select();
   let done = false;
@@ -7015,13 +7109,15 @@ async function htPatchField(id, field, value) {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ [field]: value })
     });
-    if (!res.ok) { showToast('Save failed', 'error'); return; }
+    if (!res.ok) { const e = await res.json().catch(() => ({})); showToast(e.error || 'Save failed', 'error'); if (field === 'hotel_cost') renderHotelTable(); return; }
     // Update local data
     const updated = await res.json();
     const idx = hotelData.findIndex(r => r.id === id);
     if (idx !== -1) hotelData[idx] = { ...updated, costs: hotelData[idx].costs || [] };
     renderHotelSummary();
     if (field === 'event_year') renderHotelTable();
+    // (still to pay follows the hotel's bill)
+    if (field === 'hotel_cost') { const due = document.getElementById('ht-due-' + id); if (due) due.innerHTML = hotelRowFigures(hotelData[idx]).due; }
   } catch { showToast('Save failed', 'error'); }
 }
 
@@ -15132,6 +15228,7 @@ async function loadEmployeeCalendar() {
         <button type="button" class="btn btn-primary stf-cal-ask" onclick="openEmpDayOffModal()">Request time off</button>
       </div>
       <div class="stf-cal-cols">
+        <div class="stf-cal-side">
         <section class="stf-card stf-cal-card">
           <div class="stf-week" aria-hidden="true">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(w => `<span>${w}</span>`).join('')}</div>
           <div class="stf-month">${cells.join('')}</div>
@@ -15141,13 +15238,14 @@ async function loadEmployeeCalendar() {
           </ul>
           <p class="stf-none stf-cal-hint"><span class="stf-by-mouse">Click a date to see what is on it or to ask for it off. Drag across several to ask for them all at once.</span><span class="stf-by-touch">Tap a date to see what is on it or to ask for it off.</span> Weekends and bank holidays never count against your allowance.</p>
         </section>
-        <div class="stf-cal-side">
-          ${empRequestsCard(reqGroups)}
           <section class="stf-card stf-soon">
             <div class="stf-card-top"><h2>Who is away</h2><span class="stf-card-tag">Next 60 days</span></div>
             ${soon.length ? `<ul class="stf-list">${soon.slice(0, 8).map(x => `<li class="${x.cls}">${spDateTile(x.date)}<div><b>${esc(x.title)}</b><small>${esc(x.sub)}</small></div></li>`).join('')}</ul>${soon.length > 8 ? `<p class="stf-none stf-more">and ${soon.length - 8} more after that.</p>` : ''}`
               : '<p class="stf-none">Nobody else is away in the next 60 days.</p>'}
           </section>
+        </div>
+        <div class="stf-cal-side">
+          ${empRequestsCard(reqGroups)}
         </div>
       </div>
     </div>`;

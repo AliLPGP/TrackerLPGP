@@ -106,6 +106,8 @@ async function runLateMigrations() {
     `ALTER TABLE deal_tracker ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'active'`,
     `ALTER TABLE deal_tracker ADD COLUMN IF NOT EXISTS is_flagged BOOLEAN DEFAULT FALSE`,
     `ALTER TABLE monthly_payments ADD COLUMN IF NOT EXISTS currency TEXT DEFAULT 'GBP'`,
+    // a payment kept on record but left out of the year's sums (say, one that was for an earlier year)
+    `ALTER TABLE monthly_payments ADD COLUMN IF NOT EXISTS uncounted BOOLEAN NOT NULL DEFAULT false`,
     `CREATE TABLE IF NOT EXISTS agenda_notifications (
       id SERIAL PRIMARY KEY,
       event_id INT NOT NULL,
@@ -649,7 +651,7 @@ function yearOwed({ emp, year, history, annualSal, salaryTarget, startDateStr, t
 
 // Last year's payments for a payroll person (nobody else's pay is counted in months)
 const lastYearPayroll = async (emp, year) => (emp.employment_type !== 'payroll' ? []
-  : (await q('SELECT payment_month, amount FROM monthly_payments WHERE employee_id = ? AND payment_year = ?', [emp.id, year - 1])).rows);
+  : (await q('SELECT payment_month, amount FROM monthly_payments WHERE employee_id = ? AND payment_year = ? AND NOT uncounted', [emp.id, year - 1])).rows);
 const round2 = v => Math.round(v * 100) / 100;
 
 // The payslips on file as read from their PDFs (never the files), for the years around
@@ -1405,7 +1407,7 @@ app.get('/api/employee/salary', requireAuth, async (req, res) => {
     const emp = empRows[0];
 
     const { rows: payments } = await q(
-      'SELECT * FROM monthly_payments WHERE employee_id = ? AND payment_year = ? ORDER BY payment_month',
+      'SELECT * FROM monthly_payments WHERE employee_id = ? AND payment_year = ? AND NOT uncounted ORDER BY payment_month',
       [empId, year]
     );
     const { rows: bonusRows } = await q(
@@ -1665,12 +1667,13 @@ async function logPayment(req, action, now, was = null) {
 }
 
 // Log one payment. A month that was set aside ("pay later" or "nothing owed") is no longer set aside once it is paid.
-async function addPayment(req, { employee_id, payment_year, payment_month, amount, notes, currency }) {
+async function addPayment(req, { employee_id, payment_year, payment_month, amount, notes, currency, uncounted }) {
   const { rows } = await q(
-    'INSERT INTO monthly_payments (employee_id, payment_year, payment_month, amount, notes, currency, created_by) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id',
-    [employee_id, payment_year, payment_month, amount, notes || '', currency, req.admin.id]);
-  await q('DELETE FROM pay_skips WHERE employee_id = ? AND pay_year = ? AND pay_month = ?', [employee_id, payment_year, payment_month]);
-  await logPayment(req, 'added', { id: rows[0].id, employee_id, payment_year, payment_month, amount, notes });
+    'INSERT INTO monthly_payments (employee_id, payment_year, payment_month, amount, notes, currency, created_by, uncounted) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id',
+    [employee_id, payment_year, payment_month, amount, notes || '', currency, req.admin.id, !!uncounted]);
+  // (a payment left out of the sums pays no month, so a month set aside stays set aside)
+  if (!uncounted) await q('DELETE FROM pay_skips WHERE employee_id = ? AND pay_year = ? AND pay_month = ?', [employee_id, payment_year, payment_month]);
+  await logPayment(req, 'added', { id: rows[0].id, employee_id, payment_year, payment_month, amount, notes: uncounted ? ('Not counted' + (notes ? ': ' + notes : '')) : notes });
   return rows[0].id;
 }
 
@@ -1685,19 +1688,20 @@ app.post('/api/payments', requireAuth, requireAdmin, async (req, res) => {
     const cur = PAY_CURRENCIES.includes(req.body.currency) ? req.body.currency : (PAY_CURRENCIES.includes(emp[0].currency) ? emp[0].currency : 'GBP');
     // The Salary page's "Pay" button pays a month once: a second press, or the same month paid
     // from another device, is refused rather than logged twice. (A top-up does not send this.)
-    if (req.body.only_if_unpaid) {
-      const { rows: done } = await q('SELECT id FROM monthly_payments WHERE employee_id = ? AND payment_year = ? AND payment_month = ? LIMIT 1', [employee_id, payment_year, payment_month]);
+    const uncounted = req.body.uncounted === true;
+    if (req.body.only_if_unpaid && !uncounted) {
+      const { rows: done } = await q('SELECT id FROM monthly_payments WHERE employee_id = ? AND payment_year = ? AND payment_month = ? AND NOT uncounted LIMIT 1', [employee_id, payment_year, payment_month]);
       if (done.length) return res.status(409).json({ error: 'A payment is already logged for that month' });
     }
     // "Pay the rest" tops a month up from what the page believed was logged. If that has
     // changed (the rest was already paid from another window, or from a view that had not
     // caught up), it is refused rather than paid twice.
-    if (req.body.only_if_total !== undefined && req.body.only_if_total !== null) {
-      const { rows: sum } = await q('SELECT COALESCE(SUM(amount), 0) AS total FROM monthly_payments WHERE employee_id = ? AND payment_year = ? AND payment_month = ?', [employee_id, payment_year, payment_month]);
+    if (!uncounted && req.body.only_if_total !== undefined && req.body.only_if_total !== null) {
+      const { rows: sum } = await q('SELECT COALESCE(SUM(amount), 0) AS total FROM monthly_payments WHERE employee_id = ? AND payment_year = ? AND payment_month = ? AND NOT uncounted', [employee_id, payment_year, payment_month]);
       if (Math.abs(parseFloat(sum[0].total) - parseFloat(req.body.only_if_total)) > 0.005)
         return res.status(409).json({ error: 'The payments logged for that month have changed since this was opened. Check the month again before paying the rest.' });
     }
-    const id = await addPayment(req, { employee_id, payment_year, payment_month, amount, notes: String(req.body.notes || '').slice(0, 300), currency: cur });
+    const id = await addPayment(req, { employee_id, payment_year, payment_month, amount, notes: String(req.body.notes || '').slice(0, 300), currency: cur, uncounted });
     res.json({ id });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -1718,7 +1722,7 @@ app.post('/api/payments/bulk', requireAuth, requireAdmin, async (req, res) => {
     for (const p of list) {
       const { rows: emp } = await q('SELECT id, name, currency FROM employees WHERE id = ?', [p.employee_id]);
       if (!emp[0]) continue;
-      const { rows: done } = await q('SELECT id FROM monthly_payments WHERE employee_id = ? AND payment_year = ? AND payment_month = ? LIMIT 1', [p.employee_id, year, month]);
+      const { rows: done } = await q('SELECT id FROM monthly_payments WHERE employee_id = ? AND payment_year = ? AND payment_month = ? AND NOT uncounted LIMIT 1', [p.employee_id, year, month]);
       if (done.length) { skipped.push(emp[0].name); continue; }
       const cur = PAY_CURRENCIES.includes(emp[0].currency) ? emp[0].currency : 'GBP';
       await addPayment(req, { employee_id: p.employee_id, payment_year: year, payment_month: month, amount: p.amount, notes, currency: cur });
@@ -1741,7 +1745,7 @@ app.put('/api/payments/:id', requireAuth, requireAdmin, async (req, res) => {
     if (!(amount > 0)) return res.status(400).json({ error: 'Enter the amount paid' });
     if (!validPayMonth(year, month)) return res.status(400).json({ error: 'Choose the month' });
     await q('UPDATE monthly_payments SET amount = ?, payment_year = ?, payment_month = ?, notes = ? WHERE id = ?', [amount, year, month, notes, was.id]);
-    await q('DELETE FROM pay_skips WHERE employee_id = ? AND pay_year = ? AND pay_month = ?', [was.employee_id, year, month]);
+    if (!was.uncounted) await q('DELETE FROM pay_skips WHERE employee_id = ? AND pay_year = ? AND pay_month = ?', [was.employee_id, year, month]);
     const changed = Math.abs(amount - parseFloat(was.amount)) > 0.004 || year !== was.payment_year || month !== was.payment_month;
     if (changed) await logPayment(req, 'changed', { id: was.id, employee_id: was.employee_id, payment_year: year, payment_month: month, amount, notes },
       { payment_year: was.payment_year, payment_month: was.payment_month, amount: parseFloat(was.amount) });
@@ -1780,7 +1784,7 @@ app.post('/api/pay-skips', requireAuth, requireAdmin, async (req, res) => {
     if (kind !== 'later' && kind !== 'none') return res.status(400).json({ error: 'Choose "pay later" or "nothing owed"' });
     const { rows: emp } = await q('SELECT id FROM employees WHERE id = ?', [employee_id]);
     if (!emp[0]) return res.status(404).json({ error: 'Employee not found' });
-    const { rows: paid } = await q('SELECT id FROM monthly_payments WHERE employee_id = ? AND payment_year = ? AND payment_month = ? LIMIT 1', [employee_id, year, month]);
+    const { rows: paid } = await q('SELECT id FROM monthly_payments WHERE employee_id = ? AND payment_year = ? AND payment_month = ? AND NOT uncounted LIMIT 1', [employee_id, year, month]);
     if (paid.length) return res.status(409).json({ error: 'A payment is already logged for that month' });
     const { rows } = await q(
       `INSERT INTO pay_skips (employee_id, pay_year, pay_month, kind, note, created_by) VALUES (?, ?, ?, ?, ?, ?)
@@ -1799,7 +1803,7 @@ app.get('/api/pay-skips/later', requireAuth, requireAdmin, async (req, res) => {
     const { rows } = await q(
       `SELECT s.pay_year, COUNT(*)::INT AS months FROM pay_skips s
        WHERE s.kind = 'later' AND s.pay_year < ?
-         AND NOT EXISTS (SELECT 1 FROM monthly_payments p WHERE p.employee_id = s.employee_id AND p.payment_year = s.pay_year AND p.payment_month = s.pay_month)
+         AND NOT EXISTS (SELECT 1 FROM monthly_payments p WHERE p.employee_id = s.employee_id AND p.payment_year = s.pay_year AND p.payment_month = s.pay_month AND NOT p.uncounted)
        GROUP BY s.pay_year ORDER BY s.pay_year DESC LIMIT 5`, [new Date().getFullYear()]);
     // ...and the month reminders start from (see database.js: app_marks), as 'YYYY-MM'
     const { rows: mark } = await q(`SELECT to_char(at, 'YYYY-MM') AS since FROM app_marks WHERE name = 'salary_reminders_from'`).catch(() => ({ rows: [] }));
@@ -1925,7 +1929,7 @@ app.post('/api/payslips/file', requireAuth, requireAdmin, async (req, res) => {
     await rememberPayslipName(slip.name, emp);
 
     const mode = ['log', 'fix', 'none'].includes(req.body.pay) ? req.body.pay : 'log';
-    const { rows: logged } = await q('SELECT * FROM monthly_payments WHERE employee_id = ? AND payment_year = ? AND payment_month = ? ORDER BY id', [emp.id, year, month]);
+    const { rows: logged } = await q('SELECT * FROM monthly_payments WHERE employee_id = ? AND payment_year = ? AND payment_month = ? AND NOT uncounted ORDER BY id', [emp.id, year, month]);
     const total = round2(logged.reduce((a, p) => a + (parseFloat(p.amount) || 0), 0));
     const currency = PAY_CURRENCIES.includes(emp.currency) ? emp.currency : 'GBP';
     // A month set aside to pay later is not paid just because its payslip has arrived: the
@@ -2006,7 +2010,7 @@ async function salaryOverviewRow(emp, year, onFile = null) {
   const slipsOnFile = slipMap.get(emp.id) || [], skipRows = skipMap.get(emp.id) || [];
   const skips = Object.fromEntries(skipRows.map(r => [r.month, r.kind]));
   const { rows: payments } = await q(
-    'SELECT * FROM monthly_payments WHERE employee_id = ? AND payment_year = ? ORDER BY payment_month',
+    'SELECT * FROM monthly_payments WHERE employee_id = ? AND payment_year = ? AND NOT uncounted ORDER BY payment_month',
     [emp.id, year]
   );
 
@@ -2082,6 +2086,7 @@ async function salaryOverviewRow(emp, year, onFile = null) {
     earned_breakdown:    isTerminated ? earnedPay : null,
     salary_history:      salaryHistory,
     payments,
+    uncounted_payments:  (await q('SELECT * FROM monthly_payments WHERE employee_id = ? AND payment_year = ? AND uncounted ORDER BY payment_month, id', [emp.id, year])).rows,
     bonuses:             bonusRows,
     total_bonuses:       sumForYear(bonusRows, 'bonus_date', year),
     office_deductions:   officeRows,
@@ -2198,7 +2203,7 @@ app.get('/api/summary', requireAuth, async (req, res) => {
 
     // Salary / payment summary
     const { rows: payRows } = await q(
-      'SELECT COALESCE(SUM(amount), 0) AS total_paid FROM monthly_payments WHERE employee_id = ? AND payment_year = ?',
+      'SELECT COALESCE(SUM(amount), 0) AS total_paid FROM monthly_payments WHERE employee_id = ? AND payment_year = ? AND NOT uncounted',
       [emp.id, year]
     );
     const { rows: offRows } = await q(
@@ -3001,7 +3006,12 @@ app.delete('/api/hotel-expenses/:id', requireAuth, requirePage('hotels'), async 
 // PATCH: update individual fields of a hotel expense row
 app.patch('/api/hotel-expenses/:id', requireAuth, requirePage('hotels'), async (req, res) => {
   try {
-    const allowed = ['event_name','hotel','cost','currency','status','notes','event_year'];
+    const allowed = ['event_name','hotel','cost','currency','status','notes','event_year','hotel_cost'];
+    if ('hotel_cost' in req.body && String(req.body.hotel_cost ?? '').trim() !== '') {
+      const n = Math.round(parseFloat(String(req.body.hotel_cost).replace(/[^0-9.\-]/g, '')) * 100) / 100;
+      if (!(n >= 0) || n > 99999999) return res.status(400).json({ error: 'Type the hotel cost as a number' });
+      req.body.hotel_cost = n;
+    }
     const fields = Object.keys(req.body).filter(k => allowed.includes(k));
     if (!fields.length) return res.status(400).json({ error: 'No valid fields' });
     const sets = fields.map(f => `${f}=?`).join(', ');
