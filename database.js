@@ -324,6 +324,8 @@ async function runMigrations() {
   // Set once an event's "included" AV has been checked for its own expense row
   await sql(`ALTER TABLE hotel_expenses ADD COLUMN IF NOT EXISTS av_split_done BOOLEAN NOT NULL DEFAULT FALSE`);
   await sql(`ALTER TABLE hotel_expenses ADD COLUMN IF NOT EXISTS av_sep_done BOOLEAN NOT NULL DEFAULT FALSE`);
+  // What the hotel's bill comes to, when it is known: kept apart from what has been paid so far
+  await sql(`ALTER TABLE hotel_expenses ADD COLUMN IF NOT EXISTS hotel_cost NUMERIC(12,2)`);
   // The three single figures the event window used to hold move into that
   // list (once: the old column is emptied as its figure is copied)
   for (const [col, category] of [['staff_hotel', 'Staff hotel rooms'], ['flights', 'Flights'], ['printing', 'Printing materials']]) {

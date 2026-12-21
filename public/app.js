@@ -6583,7 +6583,7 @@ function hotelRowFigures(r) {
            av: hotelMoney(costs.filter(c => c.category === 'AV')),
            // the invoice files on its expenses: each opens in a new tab
            inv: costs.filter(c => c.invoice_name).map(c => `<a href="/api/hotel-costs/${c.id}/invoice" target="_blank" rel="noopener" class="ht-inv-link" title="${esc(c.category + ': ' + c.invoice_name)}" aria-label="Open the ${esc(c.category)} invoice, ${esc(c.invoice_name)}">📄<span>${esc(c.category)}</span></a>`).join('') || '<span class="ht-empty">—</span>',
-           due: hotelMoney(costs.filter(c => !c.paid)) };
+           due: hotelDueHtml(r) };
 }
 // The AV amount stored on an event from before expenses had rows, while the
 // event has no AV expense: { amount, included, label }, or null
@@ -6601,6 +6601,29 @@ async function hotelAvRowAdd(eventId) {
   hotelCostsRefresh(eventId);
   showToast(out.taken_from_hotel ? 'AV added, and taken off the hotel row so the total paid is the same' : 'AV added as its own expense. Check its Paid tick.', 'success');
 }
+// The hotel's bill, when it is known: its amount and the currency it is counted in
+// (the currency the hotel has been paid in, else the event's own)
+function hotelBill(r) {
+  const amount = r.hotel_cost == null || r.hotel_cost === '' ? null : parseFloat(r.hotel_cost);
+  const paidHotel = (r.costs || []).filter(c => c.paid && c.category === 'Hotel' && parseFloat(c.amount) > 0);
+  return { amount: amount >= 0 ? amount : null, currency: (paidHotel[0] && paidHotel[0].currency) || (r.costs || []).find(c => c.category === 'Hotel')?.currency || r.currency || 'USD' };
+}
+function hotelBillHtml(r) {
+  const b = hotelBill(r);
+  return b.amount === null ? '<span class="ht-empty">—</span>' : esc(hotelCurrencySymbol(b.currency) + fmtHotelNum(b.amount));
+}
+// Still to pay: the expenses not ticked Paid, plus what is left of the hotel's bill
+// once the hotel payments are taken off it
+function hotelDueHtml(r) {
+  const due = (r.costs || []).filter(c => !c.paid).map(c => ({ currency: c.currency, amount: c.amount }));
+  const b = hotelBill(r);
+  if (b.amount !== null) {
+    const paid = (r.costs || []).filter(c => c.category === 'Hotel' && c.currency === b.currency).reduce((a, c) => a + (parseFloat(c.amount) || 0), 0);
+    const left = Math.round((b.amount - paid) * 100) / 100;
+    if (left > 0.005) due.push({ currency: b.currency, amount: left });
+  }
+  return hotelMoney(due);
+}
 // The estimate cell: the hotel's estimate, as typed
 function hotelEstimateHtml(r) {
   return r.cost ? esc(String(r.cost)) : '<span class="ht-empty">—</span>';
@@ -6613,7 +6636,11 @@ function renderHotelSummary() {
   const gbp = c => (parseFloat(c.amount) || 0) * (HOTEL_TO_GBP[c.currency] || HOTEL_TO_GBP.USD);
   const sum = list => list.reduce((s, c) => s + gbp(c), 0);
   const paidCosts = costs.filter(c => c.paid);
-  const gbpTotal = sum(costs), gbpPaid = sum(paidCosts), gbpDue = gbpTotal - gbpPaid;
+  // (to pay: the expenses not ticked Paid, plus what is left of each hotel's bill where it is known)
+  const billLeft = yearData.reduce((t, r) => { const b = hotelBill(r); if (b.amount === null) return t;
+    const had = (r.costs || []).filter(c => c.category === 'Hotel' && c.currency === b.currency).reduce((a, c) => a + (parseFloat(c.amount) || 0), 0);
+    return t + Math.max(0, b.amount - had) * (HOTEL_TO_GBP[b.currency] || HOTEL_TO_GBP.USD); }, 0);
+  const gbpTotal = sum(costs), gbpPaid = sum(paidCosts), gbpDue = gbpTotal - gbpPaid + billLeft;
   const gbpHotel = sum(paidCosts.filter(c => c.category === 'Hotel')), gbpAv = sum(paidCosts.filter(c => c.category === 'AV'));
   const dueCount = costs.filter(c => !c.paid && parseFloat(c.amount) > 0).length;
   const gbpVat = costs.filter(c => c.vat_status === 'vat').reduce((s, c) => s + (parseFloat(c.vat_amount) || 0) * (HOTEL_TO_GBP[c.currency] || HOTEL_TO_GBP.USD), 0);
@@ -6634,7 +6661,7 @@ function renderHotelSummary() {
     </div>`;
   const cards = `<div class="deal-stat-cards hotel-stat-cards">
     ${card(`Paid so far${yr}`, '£' + fmtN(gbpPaid), `Hotels £${fmtN(gbpHotel)} · AV £${fmtN(gbpAv)} · other £${fmtN(gbpPaid - gbpHotel - gbpAv)}`)}
-    ${card('Invoices to pay', '£' + fmtN(gbpDue), dueCount ? `${dueCount} expense${dueCount === 1 ? '' : 's'} not ticked Paid` : 'Nothing waiting')}
+    ${card('Invoices to pay', '£' + fmtN(gbpDue), [dueCount ? `${dueCount} expense${dueCount === 1 ? '' : 's'} not ticked Paid` : '', billLeft > 0.005 ? `£${fmtN(billLeft)} left on hotel bills` : ''].filter(Boolean).join(' · ') || 'Nothing waiting')}
     ${card('VAT receipts', String(vatCount), vatCount ? `£${fmtN(gbpVat)} VAT in them` : 'Mark an expense as VAT under its event')}
     ${card('Left to pay', unpaid > 0 ? `${unpaid} event${unpaid === 1 ? '' : 's'}` : 'None',
            unpaid > 0 ? `${notStarted} not paid · ${partial} part paid` : 'All settled',
@@ -6649,6 +6676,10 @@ function renderHotelSummary() {
     byCur[cur].total += a;
     if (c.paid) byCur[cur].paid += a;
   });
+  // (what is left of a hotel's bill is still to pay in that hotel's currency)
+  yearData.forEach(r => { const b = hotelBill(r); if (b.amount === null) return;
+    const had = (r.costs || []).filter(c => c.category === 'Hotel' && c.currency === b.currency).reduce((a, c) => a + (parseFloat(c.amount) || 0), 0);
+    if (b.amount - had > 0.005) { byCur[b.currency] = byCur[b.currency] || { total: 0, paid: 0 }; byCur[b.currency].total += b.amount - had; } });
   const curRows = Object.entries(byCur).map(([cur, sums]) => {
     const sym = hotelCurrencySymbol(cur);
     return `<tr>
@@ -6710,6 +6741,7 @@ function renderHotelTable() {
       ${cellOpen(r.event_name, 'font-weight:700')}
       ${cellEdit('hotel', r.hotel || '')}
       ${cellEdit('cost', r.cost || '', 'ht-est', 'An estimate, not a bill. Click to type.')}
+      <td class="ht-cell ht-edit ht-fig-num ht-hcost" tabindex="0" data-id="${r.id}" data-field="hotel_cost" data-val="${r.hotel_cost != null ? Number(r.hotel_cost) : ''}" onclick="htEditCell(this)" onkeydown="if(event.key==='Enter'&&event.target===this){event.preventDefault();htEditCell(this)}" title="What the hotel's bill comes to. Separate from what has been paid so far. Click to type.">${hotelBillHtml(r)}</td>
       <td class="ht-cell ht-cur-sel" data-id="${r.id}" data-field="status">
         <select class="ht-select ht-status-sel" aria-label="Status" onchange="htSetStatus(${r.id},this.value)" onclick="event.stopPropagation()">
           <option value="pending"${state === 'pending' ? ' selected' : ''}>Pending</option>
@@ -6726,7 +6758,7 @@ function renderHotelTable() {
       <td class="ht-act"><button class="btn btn-danger btn-sm" onclick="deleteHotelExpense(${r.id})" title="Delete this event" aria-label="Delete this event">×</button></td>
     </tr>
     <tr id="hotel-notes-row-${r.id}" class="hotel-notes-row" style="display:none">
-      <td colspan="9" style="padding:0">
+      <td colspan="10" style="padding:0">
         <div class="hotel-notes-panel">
           <textarea id="hotel-notes-ta-${r.id}" class="hotel-notes-ta" placeholder="Add notes for this event…" onblur="saveHotelNotes(${r.id})">${esc(r.notes || '')}</textarea>
           <div class="hotel-notes-hint">Changes save automatically when you click away</div>
@@ -6734,7 +6766,7 @@ function renderHotelTable() {
       </td>
     </tr>
     <tr id="hotel-costs-row-${r.id}" class="hotel-costs-row" style="display:${_hotelCostsOpen.has(r.id) ? 'table-row' : 'none'}">
-      <td colspan="9" style="padding:0"><div class="hotel-costs-panel" id="hotel-costs-panel-${r.id}">${hotelCostsPanelHtml(r)}</div></td>
+      <td colspan="10" style="padding:0"><div class="hotel-costs-panel" id="hotel-costs-panel-${r.id}">${hotelCostsPanelHtml(r)}</div></td>
     </tr>`;
   }).join('');
 }
@@ -6988,10 +7020,12 @@ async function deleteHotelExpense(id) {
 function htEditCell(td) {
   if (td.querySelector('input')) return;
   const id = parseInt(td.dataset.id), field = td.dataset.field, val = td.dataset.val || '';
-  const show = v => { td.innerHTML = v !== '' ? esc(v) : '<span class="ht-empty">—</span>'; };
+  const bill = field === 'hotel_cost';
+  const show = v => { td.innerHTML = bill ? hotelBillHtml({ ...(hotelData.find(h => h.id === id) || {}), hotel_cost: v === '' ? null : parseFloat(String(v).replace(/[^0-9.]/g, '')) }) : v !== '' ? esc(v) : '<span class="ht-empty">—</span>'; };
   const input = document.createElement('input');
   input.type = 'text'; input.value = val; input.className = 'ht-input';
-  input.setAttribute('aria-label', field === 'cost' ? 'Estimate' : 'Hotel');
+  input.setAttribute('aria-label', field === 'cost' ? 'Estimate' : bill ? 'Hotel cost' : 'Hotel');
+  if (bill) { input.inputMode = 'decimal'; input.style.textAlign = 'right'; }
   td.innerHTML = ''; td.appendChild(input);
   input.focus(); input.select();
   let done = false;
@@ -7054,13 +7088,15 @@ async function htPatchField(id, field, value) {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ [field]: value })
     });
-    if (!res.ok) { showToast('Save failed', 'error'); return; }
+    if (!res.ok) { const e = await res.json().catch(() => ({})); showToast(e.error || 'Save failed', 'error'); if (field === 'hotel_cost') renderHotelTable(); return; }
     // Update local data
     const updated = await res.json();
     const idx = hotelData.findIndex(r => r.id === id);
     if (idx !== -1) hotelData[idx] = { ...updated, costs: hotelData[idx].costs || [] };
     renderHotelSummary();
     if (field === 'event_year') renderHotelTable();
+    // (still to pay follows the hotel's bill)
+    if (field === 'hotel_cost') { const due = document.getElementById('ht-due-' + id); if (due) due.innerHTML = hotelRowFigures(hotelData[idx]).due; }
   } catch { showToast('Save failed', 'error'); }
 }
 

@@ -3006,7 +3006,12 @@ app.delete('/api/hotel-expenses/:id', requireAuth, requirePage('hotels'), async 
 // PATCH: update individual fields of a hotel expense row
 app.patch('/api/hotel-expenses/:id', requireAuth, requirePage('hotels'), async (req, res) => {
   try {
-    const allowed = ['event_name','hotel','cost','currency','status','notes','event_year'];
+    const allowed = ['event_name','hotel','cost','currency','status','notes','event_year','hotel_cost'];
+    if ('hotel_cost' in req.body && String(req.body.hotel_cost ?? '').trim() !== '') {
+      const n = Math.round(parseFloat(String(req.body.hotel_cost).replace(/[^0-9.\-]/g, '')) * 100) / 100;
+      if (!(n >= 0) || n > 99999999) return res.status(400).json({ error: 'Type the hotel cost as a number' });
+      req.body.hotel_cost = n;
+    }
     const fields = Object.keys(req.body).filter(k => allowed.includes(k));
     if (!fields.length) return res.status(400).json({ error: 'No valid fields' });
     const sets = fields.map(f => `${f}=?`).join(', ');
