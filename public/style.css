@@ -11006,3 +11006,9 @@ body.is-staff .topbar-date { display: none; }
 .ep-sec-head h3 { margin: 0; }
 .ep-ob-check { margin-bottom: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
 .ep-ob-check .ep-steps { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+
+/* Log a payment: the tick that keeps it out of the year's sums */
+.pay-uncount { display: flex; gap: 10px; align-items: flex-start; margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 4px; cursor: pointer; }
+.pay-uncount input { margin-top: 3px; flex: 0 0 auto; }
+.pay-uncount b { display: block; font-weight: 600; font-size: 0.88rem; color: var(--text); }
+.pay-uncount small { display: block; margin-top: 2px; color: var(--muted); font-size: 0.8rem; line-height: 1.4; }

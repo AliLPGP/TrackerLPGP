@@ -2365,7 +2365,7 @@ async function openEmployeeProfile(empId, opts = {}) {
   const records = recRes && recRes.ok ? await recRes.json() : [];
   const owed = owedRes && owedRes.ok ? await owedRes.json() : null;
   if (_profileEmpId !== empId) return;
-  const paysYear = pays.filter(p => Number(p.payment_year) === year);
+  const paysYear = pays.filter(p => Number(p.payment_year) === year && !p.uncounted);   // (a payment left out of the sums is listed below, not counted here)
   const paidYear = paysYear.reduce((a, p) => a + (parseFloat(p.amount) || 0), 0);
   const last = pays[0];
   const tile = (label, value, sub) => `<div class="ep-tile"><span>${label}</span><strong>${value}</strong>${sub ? `<small>${sub}</small>` : ''}</div>`;
@@ -2386,7 +2386,7 @@ async function openEmployeeProfile(empId, opts = {}) {
   }
   const payEl = document.getElementById('epPayments');
   if (payEl) payEl.innerHTML = pays.length
-    ? pays.slice(0, asPage ? 24 : 6).map(p => `<div class="ep-row"><span>${MONTHS[Number(p.payment_month)]} ${p.payment_year}${p.notes ? `<small>${esc(p.notes)}</small>` : ''}</span><strong>${fmtMoney(p.amount, p.currency || emp.currency)}</strong></div>`).join('')
+    ? pays.slice(0, asPage ? 24 : 6).map(p => `<div class="ep-row"><span>${MONTHS[Number(p.payment_month)]} ${p.payment_year}${p.uncounted ? ' <span class="ep-chip">Not counted</span>' : ''}${p.notes ? `<small>${esc(p.notes)}</small>` : ''}</span><strong>${fmtMoney(p.amount, p.currency || emp.currency)}</strong></div>`).join('')
     : '<div class="ep-empty">No payments recorded.</div>';
   if (isAdmin) { loadEmpWarnings(empId); loadEmpContract(empId); loadEmpDocs(empId); loadEmpOnboarding(empId); if (emp.employment_type === 'payroll') loadEmpPayslips(empId); }
   if (canManage) {
@@ -4917,6 +4917,7 @@ function openPayModal(opts) {
     <div class="form-group"><label>Amount paid <span id="payOneCur" class="dm-opt"></span></label><input id="payOneAmount" class="form-control pay-big-in" type="number" min="0" step="0.01" inputmode="decimal" value="${pay ? Number(pay.amount).toFixed(2) : ''}"></div>
     <p class="pay-hint" id="payOneHint"></p>
     ${pay ? '' : `<div class="pay-attach" id="payOneAttach"></div>`}
+    ${pay || opts.topUp ? '' : `<label class="pay-uncount"><input type="checkbox" id="payOneUncount" onchange="payOneUncounted()"><span><b>Do not count this towards their ${year} pay</b><small>For example, it was for an earlier year. It is kept on record, and what they are owed stays the same.</small></span></label>`}
     <div class="form-group"><label>Note <span class="dm-opt">optional</span></label><input id="payOneNote" class="form-control" type="text" maxlength="200" value="${pay ? esc(pay.notes || '') : ''}" placeholder="e.g. Bank transfer"></div>
     <div><button class="btn btn-ghost" onclick="closeModal('payOneModal')">Cancel</button><button class="btn btn-primary" id="payOneGo" onclick="submitPayOne()">${pay ? 'Save' : row && !opts.topUp && !anyMonth && !logOnly ? 'Mark as paid' : 'Log payment'}</button></div>`);
   if (!pay) payOneChanged(true);
@@ -5022,9 +5023,18 @@ async function payOneAttach(file) {
   payOneChanged();
 }
 
+// Ticked: the payment is only kept on record, so no month is marked paid by it
+function payOneUncounted() {
+  const on = !!document.getElementById('payOneUncount')?.checked, btn = document.getElementById('payOneGo');
+  if (btn) { if (btn.dataset.said === undefined) btn.dataset.said = btn.textContent; btn.textContent = on ? 'Log payment' : btn.dataset.said; }
+  document.getElementById('payOneHint')?.classList.toggle('hidden', on);
+  document.getElementById('payOneAttach')?.classList.toggle('hidden', on);
+}
+
 async function submitPayOne() {
   const o = _payOne;
   if (!o) return;
+  const uncounted = !!document.getElementById('payOneUncount')?.checked;
   const amount = Math.round((parseFloat(document.getElementById('payOneAmount').value) || 0) * 100) / 100, notes = document.getElementById('payOneNote').value.trim();
   const when = document.getElementById('payOneMonth');
   if (when) {
@@ -5039,6 +5049,7 @@ async function submitPayOne() {
   btn.disabled = true;
   let ok, said = o.editId ? 'Payment changed' : `Payment logged for ${MONTHS[o.month]} ${o.year}`, tone = 'success';
   if (o.editId) ok = await spSend('PUT', `/api/payments/${o.editId}`, { amount, payment_year: o.year, payment_month: o.month, notes });
+  else if (uncounted) { ok = await spSend('POST', '/api/payments', { employee_id: o.id, payment_year: o.year, payment_month: o.month, amount, notes, uncounted: true }); said = 'Payment logged, not counted towards their pay'; }
   else if (o.slip) {
     const res = await fetch('/api/payslips/file', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...o.slip, employee_id: o.id, pay_year: o.year, pay_month: o.month, amount, pay: 'log', notes, even_if_later: true, confirmed_person: !!o.slipConfirmed }) }).catch(() => null);
@@ -5543,6 +5554,9 @@ function renderPayPerson() {
     history.length ? sec('hist', 'Salary changes', history.length, `
       ${history.map(h => `<div class="pay-line"><span>${payMoney(parseFloat(h.annual_salary) || 0, h.currency || cur)} a year<small>from ${esc(fmtDateShort(h.effective_from || ''))}${h.reason ? ' · ' + esc(h.reason) : ''}</small></span><span><button class="dm-link pay-del" onclick="deleteSalaryHistory(${Number(h.id)})">Delete</button></span></div>`).join('')}
       <div class="pay-dim">Each line is a salary and the day it started. If an earlier figure was simply wrong (not a real rise or cut): <button class="dm-link" onclick="correctSalaryHistory(${id}, ${esc(JSON.stringify(row.name || ''))}, ${esc(JSON.stringify(payMoney(annual, cur)))})">use ${payMoney(annual, cur)} for the whole time</button>.</div>`) : '',
+    (row.uncounted_payments || []).length ? sec('unc', 'Payments not counted', row.uncounted_payments.length, `
+      ${row.uncounted_payments.map(p => `<div class="pay-line"><span>${MONTHS[Number(p.payment_month)]} ${p.payment_year}<small>${esc(p.notes || 'Logged, but left out of the sums')}</small></span><span>${payMoney(parseFloat(p.amount) || 0, p.currency || cur)} <button class="dm-link pay-del" onclick="deleteSalaryPayment(${Number(p.id)})">Delete</button></span></div>`).join('')}
+      <div class="pay-dim">These are on record only. They do not change what is owed for ${year}.</div>`) : '',
     sec('notes', 'Notes', null, `<div id="notes-list-${id}" class="sc-notes-list"><div class="sc-empty">Loading…</div></div><button class="btn btn-ghost btn-sm" onclick="openNoteModal(${id})">Add a note</button>`),
     sec('log', 'Changes to payments', null, `<div id="payLogBox"><div class="pay-dim">Loading…</div></div>`),
   ].join('');
