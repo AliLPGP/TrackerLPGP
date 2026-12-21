@@ -5719,17 +5719,20 @@ async function loadCalendar() {
 
   const empFilter = document.getElementById('calEmpFilter').value;
 
-  const [calRes, remRes, pendingRes, holidays] = await Promise.all([
+  const [calRes, remRes, pendingRes, holidays, changeRes] = await Promise.all([
     fetch(`/api/calendar?year=${calYear}&month=${calMonth}`),
     fetch(`/api/calendar-reminders?year=${calYear}&month=${calMonth}`),
     currentUser.role === 'admin' ? fetch(`/api/day-off-requests`) : null, // admins approve requests
     calLoadHolidays(calYear),
+    currentUser.role === 'admin' ? fetch('/api/day-off-changes').catch(() => null) : null, // and changes to approved time off
   ]);
   calData = await calRes.json();
   calReminders = remRes.ok ? await remRes.json() : [];
   const pendingRequests = pendingRes && pendingRes.ok ? await pendingRes.json() : [];
+  const pendingChanges = changeRes && changeRes.ok ? await changeRes.json() : [];
   renderDayOffRequestsBanner(pendingRequests);
-  updateCalendarBadge(pendingRequests.length);
+  renderDayOffChangesBanner(pendingChanges);
+  updateCalendarBadge(pendingRequests.length + pendingChanges.length);
 
   // Update calSub
   const calSub = document.getElementById('calSub');
@@ -5974,6 +5977,39 @@ function renderDayOffRequestsBanner(pending) {
       '</div>' +
       '<div>' + rows + '</div>' +
     '</div>';
+}
+
+// Staff asking to cancel or move time off that is already approved
+function renderDayOffChangesBanner(changes) {
+  let box = document.getElementById('dayOffChangesBanner');
+  if (!box) {
+    const calPage = document.getElementById('page-calendar');
+    if (!calPage) return;
+    box = document.createElement('div');
+    box.id = 'dayOffChangesBanner';
+    const after = document.getElementById('dayOffRequestsBanner');
+    calPage.insertBefore(box, after ? after.nextSibling : calPage.firstChild);
+  }
+  if (!changes.length) { box.innerHTML = ''; return; }
+  const day = d => new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+  const range = (a, b) => (a === b ? day(a) : `${day(a)} to ${day(b)}`);
+  box.innerHTML = `<div class="card dc-card"><div class="card-header"><span class="card-title">Changes to approved time off</span><span class="dc-count">${changes.length} waiting</span></div>
+    ${changes.map(c => `<div class="dc-row">
+      <div class="dc-main"><b>${esc(c.employee_name)}</b> wants to ${c.kind === 'cancel' ? '<span class="dc-kind is-cancel">cancel</span>' : '<span class="dc-kind">move</span>'}
+        <span>${range(c.old_start, c.old_end)} (${c.old_days} day${c.old_days === 1 ? '' : 's'})</span>
+        ${c.kind === 'move' ? `<span class="dc-arrow" aria-hidden="true">→</span><span><b>${range(c.new_start, c.new_end)}</b>${c.new_per_day === 0.5 ? ' (half days)' : ''}</span>` : ''}
+        ${c.note ? `<small>“${esc(c.note)}”</small>` : ''}</div>
+      <div class="dc-actions"><button class="btn btn-primary btn-sm" onclick="answerLeaveChange(${c.id}, true)">Approve</button><button class="btn btn-ghost btn-sm" onclick="answerLeaveChange(${c.id}, false)">Decline</button></div>
+    </div>`).join('')}</div>`;
+}
+async function answerLeaveChange(id, yes) {
+  let reason = '';
+  if (!yes) { reason = prompt('Reason for declining (optional):'); if (reason === null) return; }
+  const res = await fetch(`/api/day-off-changes/${id}/${yes ? 'approve' : 'decline'}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }) }).catch(() => null);
+  const data = res ? await res.json().catch(() => ({})) : {};
+  if (!res || !res.ok) showToast(data.error || 'That did not save', 'error');
+  else showToast(yes ? (data.kind === 'cancel' ? 'Time off cancelled' : 'Time off moved') : 'Change declined', 'success');
+  loadCalendar();
 }
 
 async function approveLeave(id) {
@@ -6346,8 +6382,8 @@ function updateCalendarBadge(count) {
 async function refreshCalendarBadge() {
   if (!currentUser || currentUser.role !== 'admin') return; // day-off requests are approved by admins
   try {
-    const res = await fetch('/api/day-off-requests');
-    if (res.ok) updateCalendarBadge((await res.json()).length);
+    const [res, chg] = await Promise.all([fetch('/api/day-off-requests'), fetch('/api/day-off-changes').catch(() => null)]);
+    if (res.ok) updateCalendarBadge((await res.json()).length + (chg && chg.ok ? (await chg.json()).length : 0));
   } catch {}
 }
 
@@ -15144,6 +15180,9 @@ function empDayClick(dateStr) {
   if (!isPast && !rec && !nonWorking) actions = `<button type="button" class="btn btn-primary" onclick="closeEmpDayModal();openEmpDayOffModalDate('${dateStr}')">Ask for this day off</button>`;
   else if (status === 'pending' && grp && grp.can_edit) actions = `<button type="button" class="btn btn-ghost" onclick="closeEmpDayModal();editEmpRequest('${grp.key}')">Edit request</button><button type="button" class="btn btn-ghost is-danger" onclick="closeEmpDayModal();cancelEmpRequest('${grp.key}')">Cancel request</button>`;
   else if (status === 'pending') actions = `<button type="button" class="btn btn-ghost is-danger" onclick="closeEmpDayModal();cancelEmpDayOff('${dateStr}')">Cancel my request</button>`;
+  else if (status === 'approved' && grp && grp.can_change) actions = grp.change && grp.change.status === 'pending'
+    ? `<span class="stf-none">You have asked to ${grp.change.kind === 'cancel' ? 'cancel' : 'move'} this. Waiting for an answer.</span>`
+    : `<button type="button" class="btn btn-ghost" onclick="empAskChange('${grp.key}')">Ask to change or cancel</button>`;
   spSheet('day', dt.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }), `<div class="stf-dayinfo">${body}</div>${actions ? `<div class="stf-card-actions">${actions}</div>` : ''}`);
 }
 function closeEmpDayModal() { spCloseSheet(); }
@@ -15286,11 +15325,17 @@ function empRequestsCard(groups) {
     const year = g.start.slice(0, 4) !== String(new Date().getFullYear()) ? ' ' + g.start.slice(0, 4) : '';
     let note = '';
     if (g.status === 'declined') note = `<small class="is-why">Declined${g.decline_reason ? ': ' + esc(g.decline_reason) : ''}</small>`;
-    else if (g.status === 'approved' && !past) note = '<small>To change it, ask your manager.</small>';
+    else if (g.status === 'approved' && g.change && g.change.status === 'pending') note = `<small class="hr-change">You asked to ${g.change.kind === 'cancel' ? 'cancel this' : 'move this to ' + (g.change.start === g.change.end ? empShort(g.change.start) : empShort(g.change.start) + ' to ' + empShort(g.change.end)) + (g.change.is_day_off === 0.5 ? ' (half days)' : '')}. Waiting for an answer; until then it stays as it is.</small>`;
+    else if (g.status === 'approved' && g.change && g.change.status === 'declined' && !past) note = `<small class="is-why">Your change was declined${g.change.decline_reason ? ': ' + esc(g.change.decline_reason) : ''}. It stays as it was.</small>`;
+    else if (g.status === 'approved' && !past && !g.can_change) note = '<small>It has started, so to change it speak to your manager.</small>';
     else if (g.status === 'mixed') note = '<small>Some days are already approved, so this can no longer be edited. You can still cancel the days that are waiting.</small>';
+    const asking = g.can_change && g.change && g.change.status === 'pending';
+    const changeBtns = !g.can_change ? '' : asking ? `<button type="button" class="btn btn-ghost btn-sm" onclick="empWithdrawChange('${g.key}')">Withdraw</button>`
+      : `<button type="button" class="btn btn-ghost btn-sm" onclick="empAskChange('${g.key}')">Ask to change</button>`;
     return `<li class="stf-req hr-req is-${g.status}${past ? ' is-past' : ''}">
       <div class="stf-req-main"><b>${range}${year}</b><span class="hr-badge hr-badge--${g.status}">${label[g.status] || esc(g.status)}</span>
         <small>${empDays(g.days)}${g.is_day_off === 0.5 ? ' (half days)' : ''}${g.reason ? ' · ' + esc(g.reason) : ''}</small>${note}</div>
+      ${changeBtns ? `<div class="stf-req-actions">${changeBtns}</div>` : ''}
       ${g.can_edit || g.can_cancel ? `<div class="stf-req-actions">${g.can_edit ? `<button type="button" class="btn btn-ghost btn-sm" onclick="editEmpRequest('${g.key}')">Edit</button>` : ''}${g.can_cancel ? `<button type="button" class="btn btn-ghost btn-sm hr-cancel is-danger" onclick="cancelEmpRequest('${g.key}')">Cancel</button>` : ''}</div>` : ''}
     </li>`;
   }).join('');
@@ -15298,6 +15343,55 @@ function empRequestsCard(groups) {
     <div class="stf-card-top"><h2>My requests</h2><span class="stf-card-tag">${open ? open + ' waiting' : groups.length ? groups.length + ' in all' : ''}</span></div>
     ${rows ? `<ul class="stf-req-list">${rows}</ul>` : '<p class="stf-none">You have not asked for any time off yet. Choose a date in the calendar to start.</p>'}
   </section>`;
+}
+
+// Approved time off: ask for it to be cancelled or moved. Nothing changes until it is answered.
+function empAskChange(key) {
+  const g = (window._empReqGroups || {})[key];
+  if (!g) return;
+  const range = g.start === g.end ? empShort(g.start) : empShort(g.start) + ' to ' + empShort(g.end);
+  const todayStr = new Date().toLocaleDateString('en-CA');
+  spSheet('change', 'Change your time off', `<div class="stf-change">
+    <p class="stf-flag is-plain"><span><b>${range}</b> · ${empDays(g.days)}${g.reason ? ' · ' + esc(g.reason) : ''}. It stays approved until your change is answered.</span></p>
+    <div class="stf-change-kind" role="radiogroup" aria-label="What to change">
+      <label><input type="radio" name="empChangeKind" value="move" checked onchange="empChangeKind()"> Move it to other dates</label>
+      <label><input type="radio" name="empChangeKind" value="cancel" onchange="empChangeKind()"> Cancel it</label>
+    </div>
+    <div id="empChangeDates" class="stf-change-dates">
+      <label>From<input type="date" id="empChangeStart" class="form-control" min="${todayStr}" value="${g.start}"></label>
+      <label>To<input type="date" id="empChangeEnd" class="form-control" min="${todayStr}" value="${g.end}"></label>
+      <label>Length<select id="empChangeType" class="form-control"><option value="1"${g.is_day_off === 0.5 ? '' : ' selected'}>Full days</option><option value="0.5"${g.is_day_off === 0.5 ? ' selected' : ''}>Half days</option></select></label>
+    </div>
+    <label class="stf-change-note">Why are you changing it?<textarea id="empChangeNote" class="form-control" rows="2" maxlength="500" placeholder="For example: the flights moved by a day"></textarea></label>
+  </div>
+  <div class="stf-card-actions"><button type="button" class="btn btn-primary" id="empChangeSend" onclick="empSendChange('${key}')">Send to be approved</button></div>`);
+}
+function empChangeKind() {
+  const cancel = document.querySelector('input[name="empChangeKind"]:checked')?.value === 'cancel';
+  document.getElementById('empChangeDates')?.classList.toggle('hidden', cancel);
+}
+async function empSendChange(key) {
+  const kind = document.querySelector('input[name="empChangeKind"]:checked')?.value || 'move';
+  const start = document.getElementById('empChangeStart').value, end = document.getElementById('empChangeEnd').value || start;
+  const note = document.getElementById('empChangeNote').value.trim();
+  if (kind === 'move' && !start) { showToast('Choose the new dates', 'error'); return; }
+  if (!note) { showToast('Please say why you want to change it', 'error'); document.getElementById('empChangeNote').focus(); return; }
+  const btn = document.getElementById('empChangeSend'); btn.disabled = true;
+  const res = await fetch(`/api/employee/holiday-requests/${key}/change`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind, start, end: end >= start ? end : start, is_day_off: parseFloat(document.getElementById('empChangeType').value), note }) }).catch(() => null);
+  const data = res ? await res.json().catch(() => ({})) : {};
+  btn.disabled = false;
+  if (!res || !res.ok) { showToast(data.error || 'That did not send. Try again.', 'error'); return; }
+  spCloseSheet();
+  showToast(kind === 'cancel' ? 'Sent: you asked to cancel it' : `Sent: you asked to move it (${empDays(data.days)})`, 'success');
+  loadEmployeeCalendar();
+}
+async function empWithdrawChange(key) {
+  if (!await showConfirm('Withdraw your change? Your time off stays as it is.')) return;
+  const res = await fetch(`/api/employee/holiday-requests/${key}/change`, { method: 'DELETE' }).catch(() => null);
+  if (!res || !res.ok) { showToast('Could not withdraw it', 'error'); return; }
+  showToast('Change withdrawn', 'success');
+  loadEmployeeCalendar();
 }
 
 async function cancelEmpRequest(key) {
