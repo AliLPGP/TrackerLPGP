@@ -15132,6 +15132,7 @@ async function loadEmployeeCalendar() {
         <button type="button" class="btn btn-primary stf-cal-ask" onclick="openEmpDayOffModal()">Request time off</button>
       </div>
       <div class="stf-cal-cols">
+        <div class="stf-cal-side">
         <section class="stf-card stf-cal-card">
           <div class="stf-week" aria-hidden="true">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(w => `<span>${w}</span>`).join('')}</div>
           <div class="stf-month">${cells.join('')}</div>
@@ -15141,13 +15142,14 @@ async function loadEmployeeCalendar() {
           </ul>
           <p class="stf-none stf-cal-hint"><span class="stf-by-mouse">Click a date to see what is on it or to ask for it off. Drag across several to ask for them all at once.</span><span class="stf-by-touch">Tap a date to see what is on it or to ask for it off.</span> Weekends and bank holidays never count against your allowance.</p>
         </section>
-        <div class="stf-cal-side">
-          ${empRequestsCard(reqGroups)}
           <section class="stf-card stf-soon">
             <div class="stf-card-top"><h2>Who is away</h2><span class="stf-card-tag">Next 60 days</span></div>
             ${soon.length ? `<ul class="stf-list">${soon.slice(0, 8).map(x => `<li class="${x.cls}">${spDateTile(x.date)}<div><b>${esc(x.title)}</b><small>${esc(x.sub)}</small></div></li>`).join('')}</ul>${soon.length > 8 ? `<p class="stf-none stf-more">and ${soon.length - 8} more after that.</p>` : ''}`
               : '<p class="stf-none">Nobody else is away in the next 60 days.</p>'}
           </section>
+        </div>
+        <div class="stf-cal-side">
+          ${empRequestsCard(reqGroups)}
         </div>
       </div>
     </div>`;
