@@ -11000,3 +11000,9 @@ body.is-staff .topbar-date { display: none; }
 .dc-kind.is-cancel { color: var(--negative); }
 .dc-arrow { color: var(--muted); }
 .dc-actions { display: flex; gap: 8px; }
+
+/* Employee page: a heading with a button beside it, and the onboarding checklist */
+.ep-sec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ep-sec-head h3 { margin: 0; }
+.ep-ob-check { margin-bottom: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.ep-ob-check .ep-steps { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }

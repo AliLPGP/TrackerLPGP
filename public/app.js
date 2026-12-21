@@ -2231,6 +2231,7 @@ async function openEmployeeProfile(empId, opts = {}) {
       ${asPage ? '' : '<button class="modal-close ep-close" onclick="closeEmployeeProfile()" aria-label="Close">✕</button>'}
     </header>`;
   const actions = canManage ? `<div class="ep-actions">
+      ${isAdmin && asPage ? `<button class="btn btn-sm btn-primary" onclick="epLogPayment(${emp.id})">Log payment</button>` : ''}
       ${isAdmin ? `<button class="btn btn-sm" onclick="epEdit(${emp.id})">Edit details</button>` : ''}
       ${isAdmin ? `<button class="btn btn-sm" onclick="closeEmployeeProfile();openAddPinModal(${emp.id}, ${esc(JSON.stringify(emp.name))})">${emp.portal_pin ? 'Change PIN' : 'Add portal PIN'}</button>` : ''}
       ${isAdmin ? (emp.active
@@ -2320,7 +2321,7 @@ async function openEmployeeProfile(empId, opts = {}) {
       <div id="epPayslips" class="ep-list"><div class="ep-loading">Loading…</div></div>
     </section>` : '';
   const secPayments = isAdmin ? `<section class="ep-sec">
-      <h3>${asPage ? 'Payment history' : 'Recent payments'}</h3>
+      <div class="ep-sec-head"><h3>${asPage ? 'Payment history' : 'Recent payments'}</h3>${asPage ? `<button class="btn btn-sm" onclick="epLogPayment(${emp.id})">Log payment</button>` : ''}</div>
       <div id="epPayments" class="ep-list"><div class="ep-loading">Loading…</div></div>
     </section>` : '';
   const secEvents = canManage ? `<section class="ep-sec">
@@ -2392,6 +2393,15 @@ async function openEmployeeProfile(empId, opts = {}) {
     loadEmpPortfolioRoles(empId, 'epPortfolio');
     loadEmpEvents(empId, 'epEvents');
   }
+}
+
+// Log a payment from a person's own page: the Salary page's dialog, with their figures
+// fetched first when the Salary page has not been opened yet.
+async function epLogPayment(empId) {
+  const year = payNow().year;
+  if (!_pay.data[year]) { try { await payFetchYear(year); } catch { showToast('Could not load their pay figures', 'error'); return; } }
+  if (!payPerson(empId, year)) { showToast('They are not on the Salary page for ' + year + ', so there is nothing to log a payment against', 'error'); return; }
+  openPayModal({ id: empId, year });
 }
 
 // "Left to pay" on a person's own page (admin only). `row` is their row of the Salary page
@@ -2700,8 +2710,21 @@ async function loadEmpOnboarding(empId) {
     const detail = (label, value, wide) => `<div class="ep-detail"${wide ? ' style="grid-column:1/-1"' : ''}><span>${label}</span><strong style="white-space:pre-line">${value || '<em>—</em>'}</strong></div>`;
     // Collapsed by default: what they entered at onboarding, plus their ID. Signed documents
     // are listed once, under Documents on file.
-    box.innerHTML = `<details class="ep-pd"${_profileMode === 'page' ? ' open' : ''}>
-      <summary><h3>Personal details</h3>${status}</summary>
+    const day = t => (t ? fmtDateShort(String(t).slice(0, 10)) : '');
+    const todo = emp.portal_pin || emp.has_pin ? 'Not done yet' : 'No portal login yet';
+    const stepLi = (label, state, sub) => `<li class="is-${state ? 'done' : 'todo'}"><span class="ep-step-dot">${state ? '✓' : ''}</span><span class="ep-step-text"><b>${label}</b><small>${state ? sub || 'Done' : sub || todo}</small></span></li>`;
+    const checklist = `<div class="ep-ob-check">
+      <div class="ep-sec-head"><h3>Onboarding</h3>${status}</div>
+      <ol class="ep-steps">
+        ${stepLi('Contract signed', o.steps.contract, o.steps.contract ? '' : 'Not signed yet')}
+        ${stepLi('Agreement (NDA) signed', o.steps.nda, o.nda ? day(o.nda.signed_at) : '')}
+        ${o.steps.starter === null ? '' : stepLi('Starter form', o.steps.starter, o.starter ? day(o.starter.signed_at) : '')}
+        ${stepLi('ID uploaded', o.steps.id, o.id_doc ? day(o.id_doc.uploaded_at) : '')}
+        ${stepLi('Personal details', o.steps.details, o.steps.details ? 'Filled in' : o.started ? 'Not all filled in' : '')}
+      </ol>
+    </div>`;
+    box.innerHTML = checklist + `<details class="ep-pd"${_profileMode === 'page' ? ' open' : ''}>
+      <summary><h3>Personal details</h3></summary>
       ${o.started ? `<div class="ep-details" style="margin:12px 0">
         ${detail('Date of birth', o.date_of_birth ? fmtDateShort(o.date_of_birth) : '')}
         ${detail('Emergency contact', [o.emergency_contact_name, o.emergency_contact_phone].filter(Boolean).map(esc).join(' · '))}
@@ -5037,6 +5060,8 @@ async function submitPayOne() {
   closeModal('payOneModal');
   showToast(said, tone);
   loadSalaryPage();
+  // (logged from their own page: show it there too)
+  if (_profileMode === 'page' && _profileEmpId && document.getElementById('page-employee')?.classList.contains('active')) openEmployeeProfile(_profileEmpId);
 }
 
 async function deleteSalaryPayment(id) {
