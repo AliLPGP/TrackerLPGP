@@ -2033,14 +2033,35 @@ function renderDashOverview(o) {
 
   // ── Hotels still to pay, and contracts ending
   // Each says which year's event it is for, the nearest year first
-  const hotelsOpen = (o.hotelData || []).filter(h => h.status !== 'paid')
-    .map((h, i) => ({ h, i, yr: parseInt(h.event_year, 10) || 0 }))
-    .sort((a, b) => (a.yr || 9999) - (b.yr || 9999) || a.i - b.i);
+  // With the hotel's cost known: what was paid of it, what is left, and a bar. Without it:
+  // what has been paid so far and the status chosen by hand.
+  const hotelsOpen = (o.hotelData || []).map((h, i) => {
+    const costs = h.costs || [], bill = hotelBill(h), sym = hotelCurrencySymbol(bill.currency), gbp = (a, cur) => a * (HOTEL_TO_GBP[cur] || HOTEL_TO_GBP.USD);
+    const paidTotals = hotelCostTotals(costs.filter(c => c.paid)), unpaid = costs.filter(c => !c.paid && parseFloat(c.amount) > 0);
+    const say = totals => totals.map(([cur, a]) => hotelCurrencySymbol(cur) + fmtHotelNum(a)).join(' + ');
+    const hotelPaid = costs.filter(c => c.paid && c.category === 'Hotel' && c.currency === bill.currency).reduce((a, c) => a + (parseFloat(c.amount) || 0), 0);
+    const hotelAll = costs.filter(c => c.category === 'Hotel' && c.currency === bill.currency).reduce((a, c) => a + (parseFloat(c.amount) || 0), 0);
+    const billLeft = bill.amount === null ? 0 : Math.max(0, Math.round((bill.amount - hotelAll) * 100) / 100);
+    const due = unpaid.map(c => ({ currency: c.currency, amount: c.amount })).concat(billLeft > 0.005 ? [{ currency: bill.currency, amount: billLeft }] : []);
+    const dueTotals = hotelCostTotals(due);
+    const known = bill.amount !== null && bill.amount > 0;
+    return { h, i, yr: parseInt(h.event_year, 10) || 0, known, bill, sym, hotelPaid, paidSay: say(paidTotals), dueSay: say(dueTotals),
+      pct: known ? Math.max(0, Math.min(100, Math.round(hotelPaid / bill.amount * 100))) : 0,
+      dueGbp: due.reduce((a, c) => a + gbp(parseFloat(c.amount) || 0, c.currency || 'GBP'), 0),
+      open: h.status !== 'paid' || dueTotals.length > 0 };
+  }).filter(x => x.open).sort((a, b) => (a.yr || 9999) - (b.yr || 9999) || a.i - b.i);
+  const hotelsDueGbp = hotelsOpen.reduce((a, x) => a + x.dueGbp, 0), hotelsUnknown = hotelsOpen.filter(x => !x.known && !x.dueSay).length;
   const hotelsCard = dashCard('Hotels to pay', { page: 'hotels', label: 'Hotels' }, hotelsOpen.length ? `
+    ${hotelsDueGbp > 0.5 ? `<div class="db-ht-total"><strong>£${hotelsDueGbp.toLocaleString('en-GB', { maximumFractionDigits: 0 })}</strong><span>still to pay, in pounds${hotelsUnknown ? ` · ${hotelsUnknown} more with no hotel cost yet` : ''}</span></div>` : ''}
     <ul class="db-list">
-      ${hotelsOpen.slice(0, 5).map(({ h, yr }) => `<li class="db-row">
-        <span class="db-list-name"><span class="db-name-line"><span class="db-name-text">${esc(h.event_name || '')}</span>${yr ? `<span class="db-yr" title="For the ${yr} event">${yr}</span>` : ''}</span><small>${esc(h.hotel || '')}</small></span>
-        <span class="db-tag ${h.status === 'partial' ? 'is-warn' : ''}">${h.status === 'partial' ? 'Part paid' : 'Pending'}</span>
+      ${hotelsOpen.slice(0, 5).map(({ h, yr, known, bill, sym, hotelPaid, paidSay, dueSay, pct }) => `<li class="db-row db-ht-row">
+        <span class="db-list-name"><span class="db-name-line"><span class="db-name-text">${esc(h.event_name || '')}</span>${yr ? `<span class="db-yr" title="For the ${yr} event">${yr}</span>` : ''}</span><small>${esc(h.hotel || '')}</small>
+          ${known ? `<span class="db-ht-bar" role="img" aria-label="${pct}% of the hotel cost paid"><i style="width:${pct}%"></i></span>
+            <small class="db-ht-sub">Paid ${esc(sym + fmtHotelNum(hotelPaid))} of ${esc(sym + fmtHotelNum(bill.amount))} hotel cost · ${pct}%</small>`
+          : `<small class="db-ht-sub">${paidSay ? `Paid ${esc(paidSay)} so far` : 'Nothing paid yet'} · no hotel cost entered</small>`}
+        </span>
+        <span class="db-ht-fig">${dueSay ? `<b>${esc(dueSay)}</b><small>left to pay</small>` : known ? `<b>Nothing</b><small>left to pay</small>` : ''}
+          <span class="db-tag ${h.status === 'pending' || !h.status ? '' : 'is-warn'}"${h.status === 'paid' ? ' title="Its status says Paid, but its figures show something left to pay"' : ''}>${h.status === 'paid' ? 'Marked paid' : h.status === 'partial' ? 'Part paid' : 'Pending'}</span></span>
       </li>`).join('')}
     </ul>${hotelsOpen.length > 5 ? `<div class="db-coll-more">and ${hotelsOpen.length - 5} more on the Hotels page</div>` : ''}` : dashEmpty('All hotel bills are settled.'));
 
