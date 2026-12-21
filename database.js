@@ -504,6 +504,25 @@ async function runMigrations() {
   // Several rows of one holiday request share a group_id, so it can be edited or cancelled as a whole
   await sql(`ALTER TABLE day_off_requests ADD COLUMN IF NOT EXISTS group_id TEXT`);
 
+  // Staff asking to cancel or move time off that is already approved; the admin answers it
+  await sql(`CREATE TABLE IF NOT EXISTS day_off_changes (
+    id SERIAL PRIMARY KEY,
+    employee_id INT NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    group_key TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('cancel','move')),
+    old_start DATE NOT NULL,
+    old_end DATE NOT NULL,
+    new_start DATE,
+    new_end DATE,
+    new_per_day NUMERIC(3,1),
+    note TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','declined')),
+    decline_reason TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    decided_at TIMESTAMPTZ,
+    decided_by TEXT
+  )`);
+
   // Probation: set an end date and the review is flagged as due until it is marked done
   await sql(`ALTER TABLE employees ADD COLUMN IF NOT EXISTS probation_end_date DATE`);
   await sql(`ALTER TABLE employees ADD COLUMN IF NOT EXISTS probation_review_done_at DATE`);

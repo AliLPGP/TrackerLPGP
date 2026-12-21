@@ -10982,3 +10982,21 @@ body.is-staff .topbar-date { display: none; }
 
 /* The month picked from the year view's squares */
 .pay-month.is-picked { box-shadow: inset 3px 0 0 var(--accent); background: var(--surface-3); }
+
+/* Changes to approved time off: the staff form and the admin's list */
+.stf-change { display: grid; gap: 12px; }
+.stf-change-kind { display: flex; flex-wrap: wrap; gap: 8px 18px; font: 500 14px/1.3 var(--font-sans); }
+.stf-change-kind label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.stf-change-dates { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.stf-change-dates label, .stf-change-note { display: grid; gap: 4px; font: 500 12.5px/1.3 var(--font-sans); color: var(--muted); }
+@media (max-width: 520px) { .stf-change-dates { grid-template-columns: 1fr 1fr; } .stf-change-dates label:last-child { grid-column: 1 / -1; } }
+.hr-change { color: var(--warning); }
+.dc-card { margin-bottom: 16px; border: 1px solid var(--accent-line, var(--border-bright)); }
+.dc-count { font: 700 11px/1 var(--font-mono); color: var(--muted); }
+.dc-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 10px 16px; border-top: 1px solid var(--border); flex-wrap: wrap; }
+.dc-main { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font: 400 13.5px/1.4 var(--font-sans); }
+.dc-main small { flex-basis: 100%; color: var(--muted); }
+.dc-kind { font-weight: 700; color: var(--accent); }
+.dc-kind.is-cancel { color: var(--negative); }
+.dc-arrow { color: var(--muted); }
+.dc-actions { display: flex; gap: 8px; }

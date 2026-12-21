@@ -379,6 +379,11 @@ function createPortalRouter({ q, requireAuth, requireAdmin, requireAdminOrManage
         if (!groups.has(k)) groups.set(k, { key: k, rows: [] });
         groups.get(k).rows.push(r);
       }
+      const todayStr = new Date().toLocaleDateString('en-CA');
+      const { rows: asked } = await q(
+        `SELECT id, group_key, kind, new_start::TEXT AS new_start, new_end::TEXT AS new_end, new_per_day, note, status, decline_reason
+         FROM day_off_changes WHERE employee_id = ? AND status IN ('pending', 'declined') ORDER BY id`, [req.user.employee_id]);
+      const changeOf = new Map(asked.map(c => [c.group_key, c]));   // the newest one for each request
       const out = [...groups.values()].map(({ key, rows: rs }) => {
         const statuses = new Set(rs.map(r => r.status));
         const status = statuses.size === 1 ? rs[0].status : 'mixed';
@@ -394,6 +399,10 @@ function createPortalRouter({ q, requireAuth, requireAdmin, requireAdminOrManage
           status,
           can_edit: status === 'pending',
           can_cancel: rs.some(r => r.status === 'pending'),
+          // approved and not started yet: they can ask for it to be cancelled or moved
+          can_change: status === 'approved' && rs[0].d >= todayStr,
+          change: status === 'approved' && changeOf.has(key) ? (c => ({ kind: c.kind, start: c.new_start, end: c.new_end,
+            is_day_off: c.new_per_day == null ? null : parseFloat(c.new_per_day), note: c.note, status: c.status, decline_reason: c.decline_reason || '' }))(changeOf.get(key)) : null,
           created_at: rs[0].created_at,
         };
       }).sort((a, b) => b.start.localeCompare(a.start));
@@ -470,6 +479,132 @@ function createPortalRouter({ q, requireAuth, requireAdmin, requireAdminOrManage
          WHERE employee_id = ? AND status = 'pending' AND COALESCE(group_id, 'r' || id::text) = ?`,
         [req.user.employee_id, req.params.key]);
       res.json({ success: true, cancelled: rows.filter(r => r.status === 'pending').length });
+    } catch (e) { fail(res, e); }
+  });
+
+  // ═══ CHANGES TO APPROVED TIME OFF ════════════════════════════════════════
+  // Staff ask for approved time off to be cancelled or moved; nothing changes until the
+  // admin says yes. A yes takes the old days off the calendar and, for a move, books the new ones.
+  const rangeLabel = (a, b) => (a === b ? dayLabel(a) : `${dayLabel(a)} to ${dayLabel(b)}`);
+  async function approvedGroup(empId, key) {
+    const { rows } = await q(
+      `SELECT id, request_date::TEXT AS d, is_day_off, reason, status FROM day_off_requests
+       WHERE employee_id = ? AND COALESCE(group_id, 'r' || id::text) = ? ORDER BY request_date`, [empId, key]);
+    return rows.length && rows.every(r => r.status === 'approved') ? rows : null;
+  }
+  // The new days of a move, checked against what else they have booked (their own old days aside)
+  async function planMove(emp, key, oldDates, body) {
+    const plan = await planRequest(emp, body);
+    if (plan.error) return plan;
+    if (!plan.working.length) return { error: 'Those dates are all weekends or bank holidays, so there is nothing to book' };
+    if (plan.working.length > 120) return { error: 'That is more than 120 working days' };
+    const old = new Set(oldDates);
+    const clashes = (await findClashes(emp.id, plan.working, key)).filter(d => !old.has(d));
+    if (clashes.length) return { error: `There is already time off booked on ${clashes.slice(0, 5).join(', ')}${clashes.length > 5 ? '…' : ''}` };
+    if (plan.working.length === oldDates.length && plan.working.every((d, i) => d === oldDates[i]) && plan.perDay === body.oldPerDay) return { error: 'Those are the dates you already have' };
+    return plan;
+  }
+
+  router.post('/employee/holiday-requests/:key/change', requireAuth, staffOnly, async (req, res) => {
+    try {
+      if (!KEY.test(req.params.key)) return res.status(400).json({ error: 'Bad request key' });
+      const emp = await getEmployee(req.user.employee_id);
+      if (!emp) return res.status(404).json({ error: 'Not found' });
+      const rows = await approvedGroup(emp.id, req.params.key);
+      if (!rows) return res.status(409).json({ error: 'Only approved time off can be changed this way' });
+      if (rows[0].d < new Date().toLocaleDateString('en-CA')) return res.status(409).json({ error: 'This time off has already started, so speak to your manager' });
+      const kind = req.body.kind === 'cancel' ? 'cancel' : req.body.kind === 'move' ? 'move' : null;
+      if (!kind) return res.status(400).json({ error: 'Choose whether to cancel it or move it' });
+      const note = String(req.body.note || '').trim().slice(0, 500);
+      if (!note) return res.status(400).json({ error: 'Please say why you want to change it' });
+      let plan = null;
+      if (kind === 'move') {
+        plan = await planMove(emp, req.params.key, rows.map(r => r.d), { ...req.body, oldPerDay: parseFloat(rows[0].is_day_off) });
+        if (plan.error) return res.status(400).json({ error: plan.error });
+      }
+      // one question at a time for each request: a new one replaces the one still waiting
+      await q(`DELETE FROM day_off_changes WHERE employee_id = ? AND group_key = ? AND status = 'pending'`, [emp.id, req.params.key]);
+      await q(
+        `INSERT INTO day_off_changes (employee_id, group_key, kind, old_start, old_end, new_start, new_end, new_per_day, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [emp.id, req.params.key, kind, rows[0].d, rows[rows.length - 1].d, plan ? plan.start : null, plan ? plan.end : null, plan ? plan.perDay : null, note]);
+      res.json({ success: true, kind, days: plan ? plan.working.length * plan.perDay : 0, skipped: plan ? plan.skipped : [] });
+    } catch (e) { fail(res, e); }
+  });
+
+  router.delete('/employee/holiday-requests/:key/change', requireAuth, staffOnly, async (req, res) => {
+    try {
+      if (!KEY.test(req.params.key)) return res.status(400).json({ error: 'Bad request key' });
+      const { rows } = await q(`DELETE FROM day_off_changes WHERE employee_id = ? AND group_key = ? AND status = 'pending' RETURNING id`, [req.user.employee_id, req.params.key]);
+      if (!rows.length) return res.status(404).json({ error: 'Nothing is waiting for an answer' });
+      res.json({ success: true });
+    } catch (e) { fail(res, e); }
+  });
+
+  // Admin: the changes waiting for an answer
+  router.get('/day-off-changes', requireAuth, requireAdmin, async (req, res) => {
+    try {
+      const { rows } = await q(
+        `SELECT c.id, c.employee_id, e.name AS employee_name, c.kind, c.old_start::TEXT AS old_start, c.old_end::TEXT AS old_end,
+                c.new_start::TEXT AS new_start, c.new_end::TEXT AS new_end, c.new_per_day, c.note, c.created_at,
+                (SELECT COALESCE(SUM(r.is_day_off), 0) FROM day_off_requests r WHERE r.employee_id = c.employee_id AND COALESCE(r.group_id, 'r' || r.id::text) = c.group_key) AS old_days
+         FROM day_off_changes c JOIN employees e ON e.id = c.employee_id WHERE c.status = 'pending' ORDER BY c.old_start, c.id`);
+      res.json(rows.map(r => ({ ...r, old_days: parseFloat(r.old_days), new_per_day: r.new_per_day == null ? null : parseFloat(r.new_per_day) })));
+    } catch (e) { fail(res, e); }
+  });
+
+  router.put('/day-off-changes/:id/approve', requireAuth, requireAdmin, async (req, res) => {
+    try {
+      const c = (await q(`SELECT *, new_start::TEXT AS ns, new_end::TEXT AS ne FROM day_off_changes WHERE id = ? AND status = 'pending'`, [req.params.id])).rows[0];
+      if (!c) return res.status(404).json({ error: 'That change is no longer waiting' });
+      const emp = await getEmployee(c.employee_id);
+      const rows = emp && await approvedGroup(emp.id, c.group_key);
+      if (!rows) {
+        await q(`UPDATE day_off_changes SET status = 'declined', decline_reason = 'The time off it was about is no longer there', decided_at = NOW() WHERE id = ?`, [c.id]);
+        return res.status(409).json({ error: 'The time off this was about is no longer there, so the change was closed' });
+      }
+      const oldDates = rows.map(r => r.d), who = req.user.username || 'admin';
+      let plan = null;
+      if (c.kind === 'move') {
+        plan = await planMove(emp, c.group_key, oldDates, { start: c.ns, end: c.ne, is_day_off: c.new_per_day, oldPerDay: null });
+        if (plan.error) return res.status(409).json({ error: plan.error });
+      }
+      const marks = oldDates.map(() => '?').join(', ');
+      // whether the old days came off their pay carries over to the new ones
+      const { rows: recs } = await q(`SELECT no_deduction FROM daily_records WHERE employee_id = ? AND is_day_off > 0 AND record_date::TEXT IN (${marks})`, [emp.id, ...oldDates]);
+      const noDeduct = recs.length > 0 && recs.every(r => r.no_deduction === true);
+      // The old days come off the calendar: a day with nothing else on it goes, any other day just stops being a day off
+      await q(`DELETE FROM daily_records WHERE employee_id = ? AND is_day_off > 0 AND record_date::TEXT IN (${marks})
+               AND break_minutes = 0 AND phone_minutes = 0 AND wasted_minutes = 0 AND late_minutes = 0`, [emp.id, ...oldDates]);
+      await q(`UPDATE daily_records SET is_day_off = 0, no_deduction = false, updated_at = NOW() WHERE employee_id = ? AND is_day_off > 0 AND record_date::TEXT IN (${marks})`, [emp.id, ...oldDates]);
+      await q(`DELETE FROM day_off_requests WHERE employee_id = ? AND COALESCE(group_id, 'r' || id::text) = ?`, [emp.id, c.group_key]);
+      if (plan) {
+        const key = crypto.randomBytes(6).toString('hex');
+        await q(`INSERT INTO day_off_requests (employee_id, request_date, is_day_off, reason, group_id, status, reviewed_at, reviewed_by)
+                 VALUES ${plan.working.map(() => "(?, ?, ?, ?, ?, 'approved', NOW(), ?)").join(', ')}`,
+          plan.working.flatMap(d => [emp.id, d, plan.perDay, rows[0].reason || '', key, who]));
+        await q(`INSERT INTO daily_records (employee_id, record_date, is_day_off, notes, no_deduction) VALUES ${plan.working.map(() => '(?, ?, ?, ?, ?)').join(', ')}
+                 ON CONFLICT (employee_id, record_date) DO UPDATE SET is_day_off = EXCLUDED.is_day_off, no_deduction = EXCLUDED.no_deduction, updated_at = NOW()`,
+          plan.working.flatMap(d => [emp.id, d, plan.perDay, 'Approved day off', noDeduct]));
+      }
+      await q(`UPDATE day_off_changes SET status = 'approved', decided_at = NOW(), decided_by = ? WHERE id = ?`, [who, c.id]);
+      const was = rangeLabel(oldDates[0], oldDates[oldDates.length - 1]);
+      await q('INSERT INTO emp_notifications (employee_id, message, type) VALUES (?, ?, ?)', [emp.id,
+        plan ? `Your time off for ${was} has been moved to ${rangeLabel(plan.working[0], plan.working[plan.working.length - 1])}.` : `Your time off for ${was} has been cancelled, as you asked.`, 'approved']).catch(() => {});
+      res.json({ success: true, kind: c.kind, name: emp.name });
+    } catch (e) { fail(res, e); }
+  });
+
+  router.put('/day-off-changes/:id/decline', requireAuth, requireAdmin, async (req, res) => {
+    try {
+      const reason = String((req.body || {}).reason || '').trim().slice(0, 300);
+      const { rows } = await q(
+        `UPDATE day_off_changes SET status = 'declined', decline_reason = ?, decided_at = NOW(), decided_by = ? WHERE id = ? AND status = 'pending'
+         RETURNING employee_id, kind, old_start::TEXT AS a, old_end::TEXT AS b`, [reason, req.user.username || 'admin', req.params.id]);
+      if (!rows.length) return res.status(404).json({ error: 'That change is no longer waiting' });
+      const c = rows[0];
+      await q('INSERT INTO emp_notifications (employee_id, message, type) VALUES (?, ?, ?)', [c.employee_id,
+        `Your request to ${c.kind === 'cancel' ? 'cancel' : 'move'} your time off for ${rangeLabel(c.a, c.b)} was declined${reason ? '. Reason: ' + reason : ''}. It stays as it was.`, 'declined']).catch(() => {});
+      res.json({ success: true });
     } catch (e) { fail(res, e); }
   });
 
