@@ -1288,8 +1288,15 @@ function renderEmpTable() {
   base.forEach(e => { const d = e.department || 'No department'; counts[d] = (counts[d] || 0) + 1; });
   if (_empFilter.dept && !counts[_empFilter.dept]) _empFilter.dept = '';
   const chips = document.getElementById('empDeptChips');
-  if (chips) chips.innerHTML = [['', 'All departments', base.length], ...Object.keys(counts).sort().map(d => [d, d, counts[d]])]
-    .map(([v, label, n]) => `<button type="button" class="emp-chip${_empFilter.dept === v ? ' active' : ''}" data-dept="${esc(v)}" onclick="setEmpFilter('dept', this.dataset.dept)">${esc(label)}<span>${n}</span></button>`).join('');
+  // A department with nobody of the chosen type (no payroll, say) stays on the row at 0 instead
+  // of vanishing: pressing it goes back to all types and shows its people.
+  const hidden = {};
+  if (_empFilter.type && !search) (allEmployeesData || []).filter(byStatus).forEach(e => { const d = e.department; if (d && !counts[d]) hidden[d] = (hidden[d] || 0) + 1; });
+  const typeName = _empFilter.type === 'self_employed' ? 'self-employed' : 'on payroll';
+  if (chips) chips.innerHTML = [['', 'All departments', base.length], ...Object.keys({ ...counts, ...hidden }).sort().map(d => [d, d, counts[d] || 0])]
+    .map(([v, label, n]) => hidden[v]
+      ? `<button type="button" class="emp-chip is-hidden" data-dept="${esc(v)}" onclick="_empFilter.type='';setEmpFilter('dept', this.dataset.dept)" title="Nobody in ${esc(label)} is ${typeName}. Press to show ${hidden[v] === 1 ? 'the 1 person' : `all ${hidden[v]} people`} there">${esc(label)}<span>0</span></button>`
+      : `<button type="button" class="emp-chip${_empFilter.dept === v ? ' active' : ''}" data-dept="${esc(v)}" onclick="setEmpFilter('dept', this.dataset.dept)">${esc(label)}<span>${n}</span></button>`).join('');
   document.querySelectorAll('#empTypeSeg button').forEach(b => b.classList.toggle('active', b.dataset.v === _empFilter.type));
   document.querySelectorAll('#empStatusSeg button').forEach(b => b.classList.toggle('active', b.dataset.v === _empFilter.status));
   document.querySelectorAll('#empViewSeg button').forEach(b => b.classList.toggle('active', b.dataset.v === _empFilter.view));
@@ -1337,6 +1344,7 @@ function renderEmpBoxes(base, search) {
         <span class="emp-box-ico" aria-hidden="true">${dept === NONE ? '–' : esc(empDeptMark(dept))}</span>
         <div class="emp-box-title"><h3>${esc(dept)}</h3><p>${n} ${n === 1 ? 'person' : 'people'}${made ? ` · ${made}` : ''}</p></div>
         ${isAdmin && total > 0 ? `<div class="emp-box-total"><strong>${mixed ? 'about ' : ''}${poundsWhole(total)}</strong> <span>a year</span></div>` : ''}
+        ${isAdmin && dept !== NONE ? `<button type="button" class="emp-box-add" title="Add someone to ${esc(dept)}" aria-label="Add someone to ${esc(dept)}" onclick="openEmpModal(null, this.closest('.emp-box').dataset.dept)">+ <span>Add</span></button>` : ''}
       </header>
       <ul class="emp-box-list">${people.map(emp => {
         const type = emp.employment_type === 'self_employed' ? 'Self-employed' : 'Payroll';
@@ -1409,7 +1417,8 @@ function empDeptChange() {
   else { input.value = sel.value; input.classList.add('hidden'); }
 }
 
-function openEmpModal(emp = null) {
+// `dept`: a new person's department, when they are added from its box on the Employees page
+function openEmpModal(emp = null, dept = '') {
   document.getElementById('empId').value = emp ? emp.id : '';
   document.getElementById('empName').value = emp ? emp.name : '';
   // The API sends DATE columns as full timestamps; a date input only accepts YYYY-MM-DD
@@ -1424,7 +1433,7 @@ function openEmpModal(emp = null) {
   document.getElementById('empAnnualSalary').value = emp ? emp.annual_salary : 0;
   document.getElementById('empPensionRate').value = emp && emp.pension_rate != null ? emp.pension_rate : '';
   document.getElementById('empJobTitle').value = emp ? (emp.job_title || '') : '';
-  empDeptFill(emp ? (emp.department || '') : '');
+  empDeptFill(emp ? (emp.department || '') : dept);
   document.getElementById('empPhone').value = emp ? (emp.phone || '') : '';
   document.getElementById('empEmail').value = emp ? (emp.email || '') : '';
   document.getElementById('empContractEnd').value = emp ? String(emp.contract_end_date || '').slice(0, 10) : '';
@@ -1436,7 +1445,7 @@ function openEmpModal(emp = null) {
   const kindChange = document.querySelector('input[name="empSalaryKind"][value="change"]');
   if (kindChange) { kindChange.checked = true; empSalaryKindChanged(); }
   empProbationInit(emp);
-  document.getElementById('empModalTitle').textContent = emp ? 'Edit employee' : 'Add employee';
+  document.getElementById('empModalTitle').textContent = emp ? 'Edit employee' : dept ? `Add someone to ${dept}` : 'Add employee';
   const prWrap = document.getElementById('empPortfolioWrap');
   if (prWrap) {
     const canSee = emp && ['admin', 'manager'].includes(currentUser && currentUser.role);
@@ -1855,7 +1864,7 @@ function dashCard(title, link, body, extra) {
   const linkHtml = link && canOpen(link.page) ? `<button type="button" class="db-card-link" onclick="navigate('${link.page}')">${link.label}</button>` : '';
   return `<section class="db-card ${extra || ''}">
     <header class="db-card-hd"><h3>${title}</h3>${linkHtml}</header>
-    ${body}
+    <div class="db-card-bd">${body}</div>
   </section>`;
 }
 
@@ -2033,7 +2042,8 @@ function renderDashOverview(o) {
         </button></li>`;
       }).join('')}
     </ul>${overdue.length > 5 ? `<div class="db-coll-more">and ${overdue.length - 5} more in the Deal Tracker</div>` : ''}`
-    : dashEmpty('Nothing overdue. A deal shows here once its payment due date, or a month of its split payment, has passed and money is still owed.'));
+    : dashEmpty('Nothing overdue. A deal shows here once its payment due date, or a month of its split payment, has passed and money is still owed.'),
+    overdue.length ? 'is-late' : '');
 
   // ── Hotels still to pay, and contracts ending
   // Each says which year's event it is for, the nearest year first

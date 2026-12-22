@@ -10472,3 +10472,65 @@ body.is-staff #page-mydeals { max-width: 1120px; }
 /* The exchange rate a page's pound figures use, and the day it was checked */
 .emp-fx { display: block; margin-top: 3px; font: 400 13px/1.35 var(--font-sans); color: var(--muted); }
 .pay-run-fx { margin: 10px 0 0; font: 400 13px/1.35 var(--font-sans); color: inherit; opacity: .82; }
+
+/* Dashboard: each section is a folder. Its name is the tab, standing on a line that runs
+   along the top of its box; Overdue payments has a red tab while something is overdue. */
+.db-grid { gap: 28px 20px; margin-bottom: 28px; }
+.db-card-hd { align-items: flex-end; margin: 0; border-bottom: 2px solid var(--btn); }
+:root .db-card-hd h3, :root .page .es-header .card-title {
+  margin: 0; padding: 9px 16px 8px; border-radius: 4px 4px 0 0; background: var(--btn); color: var(--btn-ink);
+  font: 600 15px/1.3 var(--font-sans); letter-spacing: -.01em; white-space: nowrap;
+}
+.db-card.is-late .db-card-hd { border-color: var(--late-tab); }
+:root .db-card.is-late .db-card-hd h3 { background: var(--late-tab); color: #fff; }
+:root { --late-tab: #b3261e; }
+.db-card-link { padding: 0 2px 9px; }
+.db-card-bd { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 20px 22px; border: 1px solid var(--border); border-top: 0; border-radius: 0 0 4px 4px; }
+.db-card-bd > .db-card-meta, .db-span-2 .db-card-meta { margin: 0 0 14px; }
+.db-card-bd > .db-list:first-child > li:first-child { padding-top: 0; }
+.db-card-bd > .db-list:last-child > li:last-child { padding-bottom: 0; }
+.db-card-bd > .db-empty { padding: 0; }
+.db-card-bd > .db-donut-wrap { flex: 1; }
+/* long names take a second line rather than being cut */
+#page-dashboard .db-list :is(.db-list-name, .db-name-text) { white-space: normal; overflow-wrap: break-word; }
+/* the chart is as tall as the box beside it */
+.db-card-bd > .db-chart { flex: 1; height: auto; min-height: 240px; }
+#page-dashboard > .card { background: none; border: 0; box-shadow: none; overflow: visible; }
+#page-dashboard .es-header { justify-content: flex-start; border-bottom: 2px solid var(--btn); }
+#page-dashboard .es-controls { justify-content: space-between; padding: 16px 22px; border: solid var(--border); border-width: 0 1px; }
+#page-dashboard > .card > .table-wrap { border: 1px solid var(--border); border-top: 0; border-radius: 0 0 4px 4px; }
+:root #page-dashboard > .card > .table-wrap :is(th, td):first-child { padding-left: 22px; }
+@media (min-width: 701px) and (max-width: 1400px) {
+  .db-grid { gap: 26px 16px; }
+  .db-card-bd { padding: 18px 16px; }
+}
+/* two to a row: the odd one out takes the whole row */
+@media (min-width: 701px) and (max-width: 1100px) { .db-grid-3 > .db-card:last-child { grid-column: 1 / -1; } }
+@media (max-width: 700px) {
+  .db-grid { gap: 22px; margin-bottom: 22px; }
+  .db-card-bd { padding: 16px; }
+  .db-card-bd > .db-chart { flex: none; height: 200px; min-height: 0; }
+  #page-dashboard .es-controls { padding: 14px 16px; }
+  :root #page-dashboard > .card > .table-wrap :is(th, td):first-child { padding-left: 16px; }
+}
+/* phones: months as single letters, and a smaller ring so department names fit */
+@media (max-width: 480px) {
+  #page-dashboard .db-bar-x { font-size: 0; }
+  #page-dashboard .db-bar-x::first-letter { font-size: 13px; }
+}
+@media (max-width: 360px) {
+  .db-donut-wrap { gap: 14px; }
+  .db-donut { width: 104px; height: 104px; }
+}
+
+/* Employees: add someone straight into a department from its heading */
+.emp-box-add {
+  flex: none; height: 34px; padding: 0 12px; border: 1px solid var(--border-bright); border-radius: 4px; background: var(--surface);
+  color: var(--text); font: 600 14px/1 var(--font-sans); white-space: nowrap; cursor: pointer;
+}
+.emp-box-add:hover { background: var(--btn); border-color: var(--btn); color: var(--btn-ink); }
+.emp-box-add:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 480px) { .emp-box-add { width: 40px; height: 40px; padding: 0; font-size: 18px; } .emp-box-add span { display: none; } }
+@media (max-width: 360px) { .emp-box-head { gap: 10px; } .emp-box-ico { display: none; } }
+:root .emp-box { margin-bottom: 30px; }
+:root .emp-chip.is-hidden { border-style: dashed; color: var(--muted); }
