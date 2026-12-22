@@ -202,6 +202,7 @@ function menuSync() {
     const pages = menuPages(area), open = pages.some(n => n.classList.contains('active'));
     area.classList.toggle('is-empty', !pages.length);
     area.classList.toggle('is-open', open);
+    area.classList.toggle('is-single', pages.length === 1);
     const head = area.querySelector('.nav-area-head'), badge = area.querySelector('.nav-area-badge');
     if (!head) return;
     head.setAttribute('aria-expanded', String(open));
@@ -230,9 +231,17 @@ function initMenu() {
   const btn = document.getElementById('sidebarCollapseBtn'), KEY = 'lpgp-menu-small';
   const saved = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
   const narrow = window.matchMedia('(max-width: 1120px)');
+  // Or the menu goes across the top, as a pill: also a choice for this computer. (A phone keeps its own menu.)
+  const PLACE = 'lpgp-menu-top', placeBtn = document.getElementById('menuPlaceBtn');
+  const atTop = () => { try { return localStorage.getItem(PLACE) === '1'; } catch { return document.body.classList.contains('menu-top'); } };
   const apply = () => {
-    const small = saved() === null ? narrow.matches : saved() === '1';
+    const top = atTop();
+    const small = !top && (saved() === null ? narrow.matches : saved() === '1');
+    document.body.classList.toggle('menu-top', top);
     document.body.classList.toggle('menu-small', small);
+    document.getElementById('menuPlaceText').textContent = top ? 'Menu down the left' : 'Menu across the top';
+    placeBtn.title = top ? 'Put the menu down the left' : 'Put the menu across the top';
+    placeBtn.setAttribute('aria-label', placeBtn.title);
     const say = small ? 'Make the menu bigger' : 'Make the menu smaller';
     if (btn) { btn.title = say; btn.setAttribute('aria-label', say); }
   };
@@ -242,11 +251,18 @@ function initMenu() {
     try { localStorage.setItem(KEY, document.body.classList.contains('menu-small') ? '0' : '1'); } catch { /* not remembered */ }
     apply();
   });
+  placeBtn.addEventListener('click', () => {
+    const top = !document.body.classList.contains('menu-top');
+    try { localStorage.setItem(PLACE, top ? '1' : '0'); } catch { document.body.classList.toggle('menu-top', top); }
+    apply();
+  });
   // The menu itself scrolls, so the pages that open beside an icon are placed by hand
   const place = e => {
     const area = e.target.closest?.('.nav-area');
-    if (!area || !document.body.classList.contains('menu-small')) return;
-    const sub = area.querySelector('.nav-sub'), top = area.getBoundingClientRect().top;
+    if (!area) return;
+    const sub = area.querySelector('.nav-sub');
+    if (!document.body.classList.contains('menu-small')) { sub.style.top = ''; return; }
+    const top = area.getBoundingClientRect().top;
     sub.style.top = Math.max(8, Math.min(top, window.innerHeight - sub.offsetHeight - 8)) + 'px';
   };
   nav.addEventListener('mouseover', place);
@@ -337,6 +353,11 @@ function navigate(page) {
   if (page === 'tracking' || page === 'reports' || page === 'eventkit') page = 'dashboard';
   // Only what this sign-in can open (see canOpen)
   if (!canOpen(page)) return;
+  // A deal open over the page closes first, asking when something on it is not saved
+  if (igIsOpen()) {
+    if (igDirty()) { igMayLeave().then(ok => { if (ok) { closeInvoiceGenModal(); navigate(page); } }); return; }
+    closeInvoiceGenModal();
+  }
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
   document.querySelectorAll('.bottom-nav-item').forEach(n => n.classList.remove('active'));
@@ -1288,8 +1309,15 @@ function renderEmpTable() {
   base.forEach(e => { const d = e.department || 'No department'; counts[d] = (counts[d] || 0) + 1; });
   if (_empFilter.dept && !counts[_empFilter.dept]) _empFilter.dept = '';
   const chips = document.getElementById('empDeptChips');
-  if (chips) chips.innerHTML = [['', 'All departments', base.length], ...Object.keys(counts).sort().map(d => [d, d, counts[d]])]
-    .map(([v, label, n]) => `<button type="button" class="emp-chip${_empFilter.dept === v ? ' active' : ''}" data-dept="${esc(v)}" onclick="setEmpFilter('dept', this.dataset.dept)">${esc(label)}<span>${n}</span></button>`).join('');
+  // A department with nobody of the chosen type (no payroll, say) stays on the row at 0 instead
+  // of vanishing: pressing it goes back to all types and shows its people.
+  const hidden = {};
+  if (_empFilter.type && !search) (allEmployeesData || []).filter(byStatus).forEach(e => { const d = e.department; if (d && !counts[d]) hidden[d] = (hidden[d] || 0) + 1; });
+  const typeName = _empFilter.type === 'self_employed' ? 'self-employed' : 'on payroll';
+  if (chips) chips.innerHTML = [['', 'All departments', base.length], ...Object.keys({ ...counts, ...hidden }).sort().map(d => [d, d, counts[d] || 0])]
+    .map(([v, label, n]) => hidden[v]
+      ? `<button type="button" class="emp-chip is-hidden" data-dept="${esc(v)}" onclick="_empFilter.type='';setEmpFilter('dept', this.dataset.dept)" title="Nobody in ${esc(label)} is ${typeName}. Press to show ${hidden[v] === 1 ? 'the 1 person' : `all ${hidden[v]} people`} there">${esc(label)}<span>0</span></button>`
+      : `<button type="button" class="emp-chip${_empFilter.dept === v ? ' active' : ''}" data-dept="${esc(v)}" onclick="setEmpFilter('dept', this.dataset.dept)">${esc(label)}<span>${n}</span></button>`).join('');
   document.querySelectorAll('#empTypeSeg button').forEach(b => b.classList.toggle('active', b.dataset.v === _empFilter.type));
   document.querySelectorAll('#empStatusSeg button').forEach(b => b.classList.toggle('active', b.dataset.v === _empFilter.status));
   document.querySelectorAll('#empViewSeg button').forEach(b => b.classList.toggle('active', b.dataset.v === _empFilter.view));
@@ -1337,6 +1365,7 @@ function renderEmpBoxes(base, search) {
         <span class="emp-box-ico" aria-hidden="true">${dept === NONE ? '–' : esc(empDeptMark(dept))}</span>
         <div class="emp-box-title"><h3>${esc(dept)}</h3><p>${n} ${n === 1 ? 'person' : 'people'}${made ? ` · ${made}` : ''}</p></div>
         ${isAdmin && total > 0 ? `<div class="emp-box-total"><strong>${mixed ? 'about ' : ''}${poundsWhole(total)}</strong> <span>a year</span></div>` : ''}
+        ${isAdmin && dept !== NONE ? `<button type="button" class="emp-box-add" title="Add someone to ${esc(dept)}" aria-label="Add someone to ${esc(dept)}" onclick="openEmpModal(null, this.closest('.emp-box').dataset.dept)">+ <span>Add</span></button>` : ''}
       </header>
       <ul class="emp-box-list">${people.map(emp => {
         const type = emp.employment_type === 'self_employed' ? 'Self-employed' : 'Payroll';
@@ -1409,7 +1438,8 @@ function empDeptChange() {
   else { input.value = sel.value; input.classList.add('hidden'); }
 }
 
-function openEmpModal(emp = null) {
+// `dept`: a new person's department, when they are added from its box on the Employees page
+function openEmpModal(emp = null, dept = '') {
   document.getElementById('empId').value = emp ? emp.id : '';
   document.getElementById('empName').value = emp ? emp.name : '';
   // The API sends DATE columns as full timestamps; a date input only accepts YYYY-MM-DD
@@ -1424,7 +1454,7 @@ function openEmpModal(emp = null) {
   document.getElementById('empAnnualSalary').value = emp ? emp.annual_salary : 0;
   document.getElementById('empPensionRate').value = emp && emp.pension_rate != null ? emp.pension_rate : '';
   document.getElementById('empJobTitle').value = emp ? (emp.job_title || '') : '';
-  empDeptFill(emp ? (emp.department || '') : '');
+  empDeptFill(emp ? (emp.department || '') : dept);
   document.getElementById('empPhone').value = emp ? (emp.phone || '') : '';
   document.getElementById('empEmail').value = emp ? (emp.email || '') : '';
   document.getElementById('empContractEnd').value = emp ? String(emp.contract_end_date || '').slice(0, 10) : '';
@@ -1436,7 +1466,7 @@ function openEmpModal(emp = null) {
   const kindChange = document.querySelector('input[name="empSalaryKind"][value="change"]');
   if (kindChange) { kindChange.checked = true; empSalaryKindChanged(); }
   empProbationInit(emp);
-  document.getElementById('empModalTitle').textContent = emp ? 'Edit employee' : 'Add employee';
+  document.getElementById('empModalTitle').textContent = emp ? 'Edit employee' : dept ? `Add someone to ${dept}` : 'Add employee';
   const prWrap = document.getElementById('empPortfolioWrap');
   if (prWrap) {
     const canSee = emp && ['admin', 'manager'].includes(currentUser && currentUser.role);
@@ -1855,7 +1885,7 @@ function dashCard(title, link, body, extra) {
   const linkHtml = link && canOpen(link.page) ? `<button type="button" class="db-card-link" onclick="navigate('${link.page}')">${link.label}</button>` : '';
   return `<section class="db-card ${extra || ''}">
     <header class="db-card-hd"><h3>${title}</h3>${linkHtml}</header>
-    ${body}
+    <div class="db-card-bd">${body}</div>
   </section>`;
 }
 
@@ -2033,7 +2063,8 @@ function renderDashOverview(o) {
         </button></li>`;
       }).join('')}
     </ul>${overdue.length > 5 ? `<div class="db-coll-more">and ${overdue.length - 5} more in the Deal Tracker</div>` : ''}`
-    : dashEmpty('Nothing overdue. A deal shows here once its payment due date, or a month of its split payment, has passed and money is still owed.'));
+    : dashEmpty('Nothing overdue. A deal shows here once its payment due date, or a month of its split payment, has passed and money is still owed.'),
+    overdue.length ? 'is-late' : '');
 
   // ── Hotels still to pay, and contracts ending
   // Each says which year's event it is for, the nearest year first
@@ -6233,6 +6264,7 @@ function closeTopModal() {
   const top = overlays.reduce((best, m) => (!best || layer(m) >= layer(best) ? m : best), null);
   if (!top) return false;
   if (top.id === 'paySlipsModal') { closePaySlips(); return true; }
+  if (top.id === 'invoiceGenModal') { igClose(); return true; }
   if (top.classList.contains('open')) top.classList.remove('open');
   else if (top.classList.contains('active')) top.remove();
   else top.style.display = 'none';
@@ -6374,6 +6406,33 @@ function dismissToast(toast) {
 }
 
 // ─── CONFIRM / PROMPT DIALOGS ─────────────────────────────────────────────────
+// Two buttons that say what they do; resolves true for the first. Escape or Back is the second.
+function showChoice(title, text, yes, no) {
+  return new Promise(resolve => {
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay open';
+    overlay.innerHTML = `
+      <div class="modal" style="max-width:420px" role="alertdialog" aria-modal="true" aria-labelledby="_chTitle" aria-describedby="_chText">
+        <div class="modal-header"><span class="modal-title" id="_chTitle">${esc(title)}</span></div>
+        <div class="modal-body"><p id="_chText" style="margin:0 0 20px;font-size:15px">${esc(text)}</p>
+          <div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap">
+            <button type="button" class="btn btn-ghost" data-yes>${esc(yes)}</button>
+            <button type="button" class="btn btn-primary" data-no>${esc(no)}</button>
+          </div>
+        </div>
+      </div>`;
+    let done = false;
+    const end = v => { if (done) return; done = true; seen.disconnect(); overlay.remove(); resolve(v); };
+    // Closed some other way (Escape, the phone's Back): the safe answer
+    const seen = new MutationObserver(() => { if (!overlay.classList.contains('open')) end(false); });
+    seen.observe(overlay, { attributes: true, attributeFilter: ['class'] });
+    overlay.querySelector('[data-yes]').onclick = () => end(true);
+    overlay.querySelector('[data-no]').onclick = () => end(false);
+    overlay.addEventListener('click', e => { if (e.target === overlay) end(false); });
+    document.body.appendChild(overlay);
+    overlay.querySelector('[data-no]').focus();
+  });
+}
 function showConfirm(msg) {
   return new Promise(resolve => {
     const overlay = document.createElement('div');
@@ -7233,9 +7292,9 @@ async function loadNotifPanel() {
 }
 
 // ── Withdrawn deals (Deals page) ────────────────────────────────────────────
-// A seller who withdraws a deal in the staff portal says why. The deal leaves
-// the tracker; here the office sees what went, who withdrew it and why, and
-// can put it back as it was.
+// Whoever withdraws a deal, a seller in the staff portal or the office on the
+// deal's page, says why. The deal leaves the tracker; here the office sees what
+// went, who withdrew it and why, and can put it back as it was.
 let _wdData = [];
 
 async function wdLoad() {
@@ -7270,7 +7329,7 @@ function wdItemHtml(w) {
       <div class="wd-co">${esc(w.company)}${w.office_seen ? '' : '<span class="deal-new">New</span>'}</div>
       ${facts ? `<div class="wd-facts">${facts}</div>` : ''}
       <p class="wd-reason"><span class="wd-reason-lbl">Why</span>${esc(w.reason)}</p>
-      <div class="wd-by">Withdrawn by <b>${esc(w.sales_name || 'the seller')}</b> on ${esc(when)}</div>
+      <div class="wd-by">Withdrawn by <b>${esc(w.withdrawn_by || w.sales_name || 'the seller')}</b> on ${esc(when)}</div>
     </div>
     <div class="wd-acts">
       <button type="button" class="btn btn-ghost btn-sm" onclick="wdRestore(${w.id})" title="Put the deal back in the Deal Tracker as it was">Restore</button>
@@ -7303,7 +7362,7 @@ async function wdMarkSeen(ids) {
 
 async function wdRestore(id) {
   const w = _wdData.find(x => x.id === id);
-  if (!w || !await showConfirm(`Put the ${w.company} deal back in the Deal Tracker? It comes back as it was, under ${w.sales_name || 'the seller'}'s name.`)) return;
+  if (!w || !await showConfirm(`Put the ${w.company} deal back in the Deal Tracker? It comes back as it was, ${w.sales_name ? `under ${w.sales_name}'s name` : 'with everything on it'}.`)) return;
   const r = await fetch(`/api/deals/withdrawn/${id}/restore`, { method: 'POST' }).catch(() => null);
   const out = r ? await r.json().catch(() => ({})) : {};
   if (!r || !r.ok) { showToast(out.error || 'Could not restore the deal', 'error'); return; }
@@ -7371,6 +7430,8 @@ async function openPortalDeal(id) {
 // Open the Deal Tracker and the deal's window, once the deals have loaded.
 // False when the deal is not there.
 async function goToDeal(id) {
+  if (!(await igMayLeave())) return false;
+  if (igIsOpen()) closeInvoiceGenModal();
   navigate('deals');
   for (let i = 0; i < 40 && !(dealsData || []).some(x => x.id === id); i++) await new Promise(r => setTimeout(r, 100));
   if (!(dealsData || []).some(x => x.id === id)) return false;
@@ -9301,8 +9362,6 @@ const DEAL_VAT_QUARTERS = {
 let dealsData = [];
 let _dealInv1 = null;
 let _dealInv2 = null;
-let _dealPackageMode = false;
-let _dealPackages = {}; // { [eventId]: { amount, label, details } }
 let _dealQFilter = 'all';
 let _dealYearFilter = 'all';
 let _dealEventFilter = '';
@@ -9785,7 +9844,7 @@ function renderDealsTable() {
 // ── A new deal typed straight into the table ────────────────────────────────
 // "Add deal" above the table opens a blank row at the top with a box in every
 // column, like a spreadsheet. Enter (or the tick) saves it as a new deal; Escape drops
-// it. The "+ Add deal" button at the top still opens the full deal window.
+// it. The "+ Add deal" button at the top opens the deal as a full page.
 let _dealDraft = null;   // { row, after, startYear, nearYear, focus, saving }
 const DEAL_DRAFT_CURRENCIES = [['GBP', '£'], ['USD', '$'], ['EUR', '€'], ['AED', 'AED'], ['PHP', '₱']];
 
@@ -10329,7 +10388,7 @@ function dealPaidOnTitle(d, paidInFull) {
 }
 
 // ── Split payment ────────────────────────────────────────────────────────────
-// A deal paid in instalments (Split payment in the invoice window) keeps each
+// A deal paid in instalments (When they pay, on the deal's page) keeps each
 // month and how much: [{ month: '2027-01', amount: 5000 }, …], VAT included.
 // Each month's instalment is due by the month's last day. payment-plan.js does
 // the same on the server.
@@ -10384,16 +10443,6 @@ function dealPlanState(d, paid) {
   });
   return { plan, count: plan.length, next, late: Math.max(0, pastDue - paid) };
 }
-// The deal window: a deal paid in instalments lists its months under Payment
-// due, whose date (the end of the last month) is then set by the split
-function dealShowPlanHint(d) {
-  const plan = d ? dealPlan(d) : [];
-  const split = plan.length > 1;
-  document.getElementById('dealPaymentDue').disabled = split;
-  document.getElementById('dealPlanHint').textContent = split
-    ? `Split payment: ${plan.map(r => `${planMonthName(r.month, true)} ${dealCurrencySymbol(d.currency)}${planMoney(r.amount)}`).join(' · ')}. Change it in Generate invoice.`
-    : '';
-}
 
 // Click the Paid on cell: the paid date and the due date, side by side.
 // Saved when you click away or press Enter; Escape leaves both as they were.
@@ -10409,12 +10458,12 @@ function dealPayDatesEdit(td) {
   box.setAttribute('aria-label', 'Paid on and payment due');
   const field = (key, label, val) => `<div class="deal-paydates-f"><label for="dpd-${key}">${label}</label>
       <div class="deal-paydates-in"><input type="date" id="dpd-${key}" data-k="${key}" value="${val}"><button type="button" class="deal-paydates-x" data-clear="${key}" title="Clear ${label.toLowerCase()}" aria-label="Clear ${label.toLowerCase()}">✕</button></div></div>`;
-  // A split payment has a month per instalment: they are changed in the invoice window
+  // A split payment has a month per instalment: they are changed on the deal's page
   const plan = dealPlan(d);
   box.innerHTML = field('paid_date', 'Paid on', dealIso(d.paid_date)) + (plan.length > 1
     ? `<div class="deal-paydates-f deal-paydates-plan"><span class="deal-paydates-lbl">Split payment</span>
         <ul>${plan.map(r => `<li><span>${planMonthName(r.month, true)}</span><b>${dealCurrencySymbol(d.currency)}${planMoney(r.amount)}</b></li>`).join('')}</ul>
-        <small>Change the months in Generate invoice</small></div>`
+        <small>Change the months on the deal</small></div>`
     : field('payment_due', 'Payment due', dealIso(d.payment_due)));
   document.body.appendChild(box);
   const place = () => {
@@ -13225,172 +13274,127 @@ function dealSoldByUse(id) {
 }
 
 // The events to tick, in date order and grouped by month, as in the deal
-// window and the invoice window. onchange names the function a tick calls.
-function eventChecklistHtml(evs, selectedIds, onchange) {
-  // Date order, grouped by month, so the list reads like
-  // a calendar. The producer team rides along on each row (and search still
-  // matches it). Events whose day is TBC sit at the end of their month; events
-  // with no usable date at all sit together at the very end under "Date TBC".
-  // A "date TBC" event's stored date is a placeholder, so it has no month.
-  const evMonthKey = (ev) => {
-    const m = ev.date_tbc === 'date' ? null : String(ev.event_date || '').match(/^(\d{4})-(\d{2})/);
-    return m ? `${m[1]}-${m[2]}` : '';
-  };
-  const byMonth = new Map();
-  for (const ev of evs) {
-    const key = evMonthKey(ev);
-    if (!byMonth.has(key)) byMonth.set(key, []);
-    byMonth.get(key).push(ev);
-  }
-  const monthOrder = [...byMonth.keys()].sort((a, b) => {
-    if (!a) return 1; if (!b) return -1;             // undated group last
-    return a.localeCompare(b);
-  });
-  const byDate = (a, b) => {
-    const ad = a.date_tbc === 'day' ? '9' : String(a.event_date || '');
-    const bd = b.date_tbc === 'day' ? '9' : String(b.event_date || '');
-    return ad.localeCompare(bd) || a.name.localeCompare(b.name);
-  };
-  const undatedOrder = (a, b) =>
-    (a.programme_year || 9999) - (b.programme_year || 9999) || a.name.localeCompare(b.name);
-  const monthLabel = (key) => {
-    if (!key) return 'Date TBC';
-    const [y, m] = key.split('-');
-    return `${EVENT_MONTHS_SHORT[parseInt(m, 10) - 1] || ''} ${y}`;
-  };
-  // The first <span> inside each label is the event's name. The package
-  // rows and the split preview read it, so the team and date come after.
-  const item = (ev) => {
-    const on = selectedIds.includes(ev.id);
-    return `<label class="deal-event-check-item${on ? ' selected' : ''}" data-name="${esc(ev.name.toLowerCase())}" data-producer="${esc((ev.producer || '').toLowerCase())}">
-      <input type="checkbox" value="${ev.id}" ${on ? 'checked' : ''} onchange="${onchange}(this)">
-      <span>${esc(ev.name)}</span>
-      ${ev.producer ? `<span class="deal-event-team">${esc(ev.producer)}</span>` : ''}
-      <span class="deal-event-when${ev.date_tbc ? ' deal-event-when--tbc' : ''}">${esc(fmtEventDate(ev, { long: true }))}</span>
-    </label>`;
-  };
-  return monthOrder.map(key => {
-    const evs = byMonth.get(key).sort(key ? byDate : undatedOrder);
-    return `<div class="deal-event-group">
-      <div class="deal-event-group-hd">
-        <span>${monthLabel(key)}</span>
-        <span class="deal-event-group-n">${evs.length}</span>
-      </div>
-      ${evs.map(item).join('')}
-    </div>`;
-  }).join('') || '<div style="padding:12px;font:500 13px/1 var(--font-mono);color:var(--muted)">No events yet — add one in Portfolio first.</div>';
+// page and the staff portal's window. onchange names the function a tick calls.
+// ── Choosing events: a box for each portfolio, a tile for each event in it ──
+// Used on a deal's page and in a seller's own deal window.
+const evPortfolio = ev => portNormaliseSeries(ev.series) || portGuessSeries(ev.name) || 'other';
+// Date order. A day still to be set goes to the end of its month, no date at all to the very end.
+const evDateKey = ev => (!ev.event_date || ev.date_tbc === 'date') ? `9999-${ev.programme_year || 9999}`
+  : ev.date_tbc === 'day' ? `${String(ev.event_date).slice(0, 7)}-99` : String(ev.event_date).slice(0, 10);
+const evByDate = (a, b) => evDateKey(a).localeCompare(evDateKey(b)) || a.name.localeCompare(b.name);
+
+// The words a portfolio's box already says, so a tile can leave them out
+const EV_PORTFOLIO_WORDS = {
+  'private-debt': /private debt|fundraising/ig,
+  'cfo-coo': /cfo\s*[\/&]?\s*coo/ig,
+  'operational-fund': /operational fund/ig,
+  'operating-partners': /operating partners/ig,
+  'data-tech': /(ai,?\s*)?data\s*(&|and)\s*tech(nology)?(\s+in private markets)?/ig,
+  'sports-investing': /sports investing/ig,
+};
+// What a tile says: the city, then what sets it apart ("Private Equity") when the name has more
+function evTileText(ev, portfolio) {
+  if (portfolio === 'other') return { title: ev.name, sub: '' };
+  const place = String(ev.location || '').split(',')[0].trim();
+  const at = place ? ev.name.toLowerCase().lastIndexOf(place.toLowerCase()) : -1;
+  const name = at < 0 ? ev.name : ev.name.slice(0, at) + ev.name.slice(at + place.length);
+  const rest = name.replace(/,?\s*in partnership with.*$/i, '')
+    .replace(EV_PORTFOLIO_WORDS[portfolio], ' ')
+    .replace(/\b(\d+(st|nd|rd|th)|annual|forum|summit|conference|series|europe|west coast|20\d\d)\b/ig, ' ')
+    .replace(/\s+/g, ' ').replace(/^[\s,–—-]+|[\s,–—-]+$/g, '');
+  return at < 0 ? { title: rest || place || ev.name, sub: rest ? place : '' } : { title: place, sub: rest };
 }
 
-async function openDealModal(id, defaultStage) {
-  _dealInv1 = null; _dealInv2 = null;
-  _dealPeriodTouched = false;
-  _dealPackageMode = false;
-  _dealPackages = {};
-  document.getElementById('dealEditId').value = id || '';
-  document.getElementById('dealModalTitle').textContent = id ? 'Edit deal' : 'Add deal';
-  document.querySelector('#dealModal .modal').classList.toggle('deal-modal-editing', !!id);
-  document.getElementById('dealInv1File').value = '';
-  document.getElementById('dealInv2File').value = '';
-  dmFileRender(1); dmFileRender(2);
-  document.getElementById('dealPackageRows').classList.add('hidden');
-  document.getElementById('dealPackageRows').innerHTML = '';
-  document.getElementById('dealSplitPreview').classList.remove('hidden');
-  document.getElementById('dealPackageSingle').classList.remove('hidden');
-  document.getElementById('dealPackageLabel').value = '';
-  document.getElementById('dealPackageDetails').value = '';
-  const pkgBtn = document.getElementById('dealPackageToggleBtn');
-  if (pkgBtn) { pkgBtn.textContent = 'Custom package split'; pkgBtn.classList.remove('active'); }
+// The day without its year, which the year above the boxes already says
+function evTileDate(ev) {
+  const m = ev.date_tbc !== 'date' && String(ev.event_date || '').match(/^\d{4}-(\d{2})-(\d{2})/);
+  if (!m) return 'Date TBC';
+  const mon = EVENT_MONTHS_SHORT[m[1] - 1];
+  return ev.date_tbc === 'day' ? `${mon}, day TBC` : `${+m[2]} ${mon}`;
+}
 
-  // Load events into checkbox picker
-  let _evs = [];
-  let _selectedEvIds = [];
-  try {
-    const [evRes] = await Promise.all([fetch('/api/portfolio-events'), pkgLoad()]);
-    _evs = await evRes.json();
-  } catch { _evs = []; }
-  _dealEvsCache = Array.isArray(_evs) ? _evs : [];
-  const brochureWrap = document.getElementById('dealBrochureWrap');
-  if (brochureWrap) { brochureWrap.dataset.series = ''; brochureWrap.hidden = true; document.getElementById('dealBrochureNote').textContent = ''; }
-  document.getElementById('dealAmount').dataset.auto = '';
-
-  dealFillSoldBy(id ? dealSoldByValue(dealsData.find(x => x.id === id)) || null : null);
-  if (id) {
-    const d = dealsData.find(x => x.id === id);
-    if (!d) return;
-    if (d.office_seen === false) markPortalDealSeen(id).then(() => renderDealsTable());
-    document.getElementById('dealTitle').value = d.title || d.company || '';
-    document.getElementById('dealCompany').value = d.company || '';
-    document.getElementById('dealInitials').value = d.initials || '';
-    document.getElementById('dealStage').value = d.stage || 'Prospect';
-    document.getElementById('dealCurrency').value = d.currency || 'GBP';
-    document.getElementById('dealAmount').value = d.amount;
-    document.getElementById('dealTaxVat').value = d.tax_vat || '';
-    document.getElementById('dealInvoiceNumber').value = d.invoice_number || '';
-    document.getElementById('dealInvoiceDate').value = d.invoice_date ? d.invoice_date.split('T')[0] : '';
-    document.getElementById('dealPaymentDue').value = d.payment_due ? String(d.payment_due).slice(0, 10) : '';
-    dealShowPlanHint(d);
-    // Period: month from the stored business month (falling back to the invoice
-    // date, then when the deal was created); year from wherever the tab comes from
-    const parsed = parseDealMonth(d.deal_month);
-    const fallbackDt = new Date(d.invoice_date || d.created_at || Date.now());
-    // Signed month/year come from deal_month. The programme year it is filed
-    // under is kept unless the events linked to it say otherwise.
-    _dealStoredYear = d.fiscal_year ? parseInt(d.fiscal_year, 10) : null;
-    setDealPeriod(parsed ? parsed.month : fallbackDt.getMonth() + 1,
-                  parsed ? String(parsed.year) : (dealYearOf(d) || String(fallbackDt.getFullYear())));
-    document.getElementById('dealInvSent').value = d.invoice_agreement_sent ? 'true' : 'false';
-    document.getElementById('dealSigReceived').value = d.signature_received ? 'true' : 'false';
-    document.getElementById('dealNotes').value = d.notes || '';
-    _selectedEvIds = Array.isArray(d.events) ? d.events.map(e => e.event_id).filter(Boolean) : [];
-    // One package on an even split fills the Package field; anything else
-    // (different packages, or uneven amounts) restores custom package mode.
-    if (Array.isArray(d.events) && d.events.some(e => e.package_label || e.package_details)) {
-      if (dealIsSinglePackage(d)) {
-        document.getElementById('dealPackageLabel').value = d.events[0].package_label || '';
-        document.getElementById('dealPackageDetails').value = d.events[0].package_details || '';
-      } else {
-        _dealPackageMode = true;
-        d.events.forEach(e => { _dealPackages[e.event_id] = { amount: e.allocated_amount, label: e.package_label || '', details: e.package_details || '' }; });
-      }
-    }
-    dmFileRender(1); dmFileRender(2);
-    setDealPayment(d.bank === 'Stripe' ? 'Stripe' : d.bank ? 'HSBC' : '');
-  } else {
-    document.getElementById('dealTitle').value = '';
-    document.getElementById('dealCompany').value = '';
-    document.getElementById('dealInitials').value = '';
-    document.getElementById('dealStage').value = defaultStage || 'Prospect';
-    document.getElementById('dealCurrency').value = 'GBP';
-    document.getElementById('dealAmount').value = '';
-    document.getElementById('dealTaxVat').value = '';
-    document.getElementById('dealInvoiceNumber').value = '';
-    document.getElementById('dealInvoiceDate').value = '';
-    document.getElementById('dealPaymentDue').value = '';
-    dealShowPlanHint(null);
-    // Period defaults to this month, in whichever year tab is open — so a deal
-    // added while viewing 2027 lands in 2027, not only under All Years
-    const now = new Date();
-    _dealStoredYear = null;
-    // Signed month is now; the programme year follows the events once picked
-    // (and the open year tab until then).
-    setDealPeriod(now.getMonth() + 1, String(now.getFullYear()));
-    document.getElementById('dealInvSent').value = 'false';
-    document.getElementById('dealSigReceived').value = 'false';
-    document.getElementById('dealNotes').value = '';
-    _selectedEvIds = [];
-    setDealPayment('');
+// `on` is the set of event ids already chosen; `onchange(ev)` gives each tile's handler
+function evBoxesHtml(evs, on, onchange) {
+  if (!evs.length) return '<div class="evb-none">No events yet. Add one in Portfolio first.</div>';
+  const years = new Map();
+  for (const ev of evs) {
+    const y = portRowYear(ev) || 'No date';
+    if (!years.has(y)) years.set(y, new Map());
+    const id = evPortfolio(ev);
+    if (!years.get(y).has(id)) years.get(y).set(id, []);
+    years.get(y).get(id).push(ev);
   }
-
-  const container = document.getElementById('dealEventsCheckboxes');
-  if (container) container.innerHTML = eventChecklistHtml(_evs, _selectedEvIds, 'onDealEventCheck');
-  const searchEl = document.getElementById('dealEventsSearch');
-  if (searchEl) searchEl.value = '';
-  updateDealSplitPreview();
-  updateDealProgrammeYear();
-  if (_dealPackageMode) { _dealPackageMode = false; toggleDealPackageMode(); }
-  dealSyncBrochure();
-  updateDealMoneySummary();
-  openModal('dealModal');
+  // Opens on the year of what is chosen, else the year with the most events still to come
+  const now = today();
+  const chosen = [...evs].sort(evByDate).find(ev => on.has(ev.id));
+  const list = [...years.keys()].sort((a, b) => (b === 'No date' ? -1 : a === 'No date' ? 1 : b - a));
+  const toCome = y => evs.filter(ev => (portRowYear(ev) || 'No date') === y && evDateKey(ev) >= now).length;
+  const open = chosen ? portRowYear(chosen) || 'No date' : list.reduce((a, b) => (toCome(b) > toCome(a) ? b : a));
+  const tile = (ev, id) => {
+    const t = evTileText(ev, id);
+    return `<label class="evb-tile" data-find="${esc([ev.name, ev.location, ev.producer, PORT_SERIES_MAP[id]?.short].filter(Boolean).join(' ').toLowerCase())}" title="${esc(ev.name)}">
+      <input type="checkbox" value="${ev.id}" ${on.has(ev.id) ? 'checked' : ''} onchange="${onchange(ev)}">
+      <span class="evb-full">${esc(ev.name)}</span>
+      <span class="evb-place" aria-hidden="true">${esc(t.title)}</span>
+      ${t.sub ? `<span class="evb-sub" aria-hidden="true">${esc(t.sub)}</span>` : ''}
+      <span class="evb-when">${esc(evTileDate(ev))}</span>
+    </label>`;
+  };
+  return (list.length > 1 ? `<div class="evb-years" role="group" aria-label="Year">${list.map(y =>
+      `<button type="button" class="evb-yr" data-year="${y}" aria-pressed="${y === open}" onclick="evbYear(this)">${y}<b></b></button>`).join('')}</div>` : '') +
+    list.map(y => {
+      const boxes = [...PORT_SERIES.map(p => p.id), 'other'].filter(id => years.get(y).has(id))
+        .map(id => ({ id, name: PORT_SERIES_MAP[id]?.short || 'Other events', evs: years.get(y).get(id).sort(evByDate) }));
+      // Two boxes to a row. A long one has a row to itself, and so does the longest of an odd number.
+      boxes.forEach(b => { b.wide = b.evs.length > 6; });
+      const rest = boxes.filter(b => !b.wide);
+      if (rest.length % 2) rest.reduce((a, b) => (b.evs.length > a.evs.length ? b : a)).wide = true;
+      boxes.sort((a, b) => b.wide - a.wide);
+      return `<div class="evb-year" data-year="${y}"${y === open ? '' : ' hidden'}>
+        <div class="evb-year-hd">${y}</div>
+        ${boxes.map(b => `<section class="evb-box${b.wide ? ' is-wide' : ''}" aria-label="${esc(b.name)}">
+          <h4>${esc(b.name)}<span class="evb-n" data-n="${b.evs.length}"></span></h4>
+          <div class="evb-tiles">${b.evs.map(ev => tile(ev, b.id)).join('')}</div>
+        </section>`).join('')}
+      </div>`;
+    }).join('') + '<div class="evb-none" hidden>No event matches that.</div>';
+}
+function evbYear(btn) {
+  const root = btn.closest('.evb');
+  root.querySelectorAll('.evb-yr').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+  root.querySelectorAll('.evb-year').forEach(y => { y.hidden = y.dataset.year !== btn.dataset.year; });
+  root.scrollTop = 0;
+}
+// How many are chosen, on each box and each year
+function evbCount(root) {
+  root.querySelectorAll('.evb-box').forEach(b => {
+    const n = b.querySelectorAll('input:checked').length, el = b.querySelector('.evb-n'), all = +el.dataset.n;
+    b.classList.toggle('has-on', n > 0);
+    el.textContent = n ? `${n} chosen` : `${all} event${all === 1 ? '' : 's'}`;
+  });
+  root.querySelectorAll('.evb-yr').forEach(b => {
+    b.querySelector('b').textContent = root.querySelectorAll(`.evb-year[data-year="${b.dataset.year}"] input:checked`).length || '';
+  });
+}
+// Searching looks through every year; clearing it goes back to the year that was open
+function evbSearch(root, text) {
+  const q = String(text || '').toLowerCase().trim();
+  root.classList.toggle('is-search', !!q);
+  root.querySelectorAll('.evb-tile').forEach(t => { t.hidden = !!q && !q.split(/\s+/).every(w => t.dataset.find.includes(w)); });
+  root.querySelectorAll('.evb-box').forEach(b => { b.hidden = !b.querySelector('.evb-tile:not([hidden])'); });
+  const open = root.querySelector('.evb-yr[aria-pressed="true"]')?.dataset.year;
+  root.querySelectorAll('.evb-year').forEach(y => {
+    y.hidden = q ? !y.querySelector('.evb-tile:not([hidden])') : !!open && y.dataset.year !== open;
+  });
+  const none = root.querySelector('.evb-none');
+  if (root.querySelector('.evb-tile')) none.hidden = !q || !!root.querySelector('.evb-tile:not([hidden])');
+}
+// Enter in the search box chooses the event when only one is left
+function evbSearchKey(e, root) {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  const left = root.querySelectorAll('.evb-tile:not([hidden])');
+  if (e.target.value.trim() && left.length === 1) left[0].querySelector('input').click();
 }
 
 // Which year tab a deal currently falls under, using the same precedence as
@@ -13409,6 +13413,7 @@ function dealYearOf(d) {
 // range filter and CSV import read, and fiscal_year, the year tab. The helpers
 // below keep those two in step so they can never disagree again.
 
+const DEAL_MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const DEAL_MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 // "18 Sep 26": the form a ledger column can hold without wrapping.
 function dealShortDate(iso) {
@@ -13459,7 +13464,6 @@ function fillPeriodSelects(monthSel, yearSel, month, year) {
 // derived from the events picked and can be overridden; the signed month
 // never decides it once an event is picked.
 let _dealStoredYear = null;         // the programme year an existing deal is filed under
-let _dealEvsCache = [];             // the events the picker was rendered from
 
 function setDealPeriod(month, year) {
   fillPeriodSelects(document.getElementById('dealPeriodMonth'), document.getElementById('dealPeriodYear'), month, year);
@@ -13479,8 +13483,21 @@ function updateDealPeriodHint() {
   const hint = document.getElementById('dealPeriodHint');
   if (!hint) return;
   const { month, year, fiscal_year } = getDealPeriod();
-  hint.innerHTML = `Signed ${DEAL_MONTHS[month - 1]} ${year}` +
-    (fiscal_year && fiscal_year !== year ? ` · shows under <b>${fiscal_year}</b>` : '');
+  // Signed in a month still to come is a slip, usually the event's year picked
+  // for the year it was signed: offer the invoice's month, or this one
+  const now = dealTodayIso(), inv = document.getElementById('igDate').value;
+  if (`${year}-${String(month).padStart(2, '0')}` > now.slice(0, 7)) {
+    const to = inv && inv.slice(0, 7) <= now.slice(0, 7) ? inv : now;
+    const m = parseInt(to.slice(5, 7), 10), y = to.slice(0, 4);
+    hint.innerHTML = `${DEAL_MONTHS[month - 1]} ${year} has not come yet. <button type="button" class="dm-link" onclick="dealPeriodUse(${m}, ${y})">Use ${DEAL_MONTHS[m - 1]} ${y}</button>`;
+    return;
+  }
+  hint.innerHTML = fiscal_year && fiscal_year !== year ? `Shows under <b>${fiscal_year}</b>` : '';
+}
+function dealPeriodUse(month, year) {
+  _dealPeriodTouched = true;
+  setDealPeriod(month, String(year));
+  igLiveSoon();
 }
 
 function onDealPeriodChange() {
@@ -13491,15 +13508,9 @@ function onDealPeriodChange() {
 
 /** The year the picked events agree on, or null when none / they disagree. */
 function dealProgrammeYearFromEvents() {
-  const ids = Array.from(document.querySelectorAll('#dealEventsCheckboxes input[type="checkbox"]:checked')).map(cb => parseInt(cb.value, 10));
-  const years = new Set();
-  ids.forEach(id => {
-    const ev = _dealEvsCache.find(e => e.id === id);
-    if (!ev) return;
-    const y = ev.programme_year || (ev.event_date ? parseInt(String(ev.event_date).slice(0, 4), 10) : null);
-    if (y) years.add(y);
-  });
-  return { year: years.size === 1 ? [...years][0] : null, picked: ids.length, spread: years.size > 1 };
+  const picked = igSelected().filter(s => s.ev);
+  const years = new Set(picked.map(({ ev }) => ev.programme_year || (ev.event_date ? parseInt(String(ev.event_date).slice(0, 4), 10) : null)).filter(Boolean));
+  return { year: years.size === 1 ? [...years][0] : null, picked: picked.length, spread: years.size > 1 };
 }
 
 /**
@@ -13519,14 +13530,12 @@ function updateDealProgrammeYear() {
   updateDealPeriodHint();
 }
 
-// Entering an invoice date proposes its month and year as the period — unless
-// the user has already chosen one (a Sep 2026 invoice for a 2027 deal is normal).
+// Entering an invoice date proposes its month and year as the month signed, unless
+// one is already chosen or saved (signed in September, invoiced in December is normal).
 function autofillDealMonth() {
-  const dateVal = document.getElementById('dealInvoiceDate').value;
-  if (!dateVal || _dealPeriodTouched) return;
-  const dt = new Date(dateVal + 'T12:00:00');
-  if (isNaN(dt.getTime())) return;
-  setDealPeriod(dt.getMonth() + 1, String(dt.getFullYear()));
+  const dateVal = document.getElementById('igDate').value;
+  if (!dateVal || _dealPeriodTouched || _igStaff || _igDeal && _igDeal.deal_month) return;
+  setDealPeriod(parseInt(dateVal.slice(5, 7), 10), dateVal.slice(0, 4));
 }
 
 // Table cell: "Sep 2026" with the year muted. The month comes from the business
@@ -13557,16 +13566,10 @@ function selectDealPayment(method) {
   setDealPayment(cur === method ? '' : method);
 }
 
-function fillNextInvoiceNumber() {
-  const el = document.getElementById('dealNextInvNum');
-  if (!el) return;
-  document.getElementById('dealInvoiceNumber').value = el.textContent;
-}
-
-// Notes pop-out: a full-size editor over the deal modal for long notes. It
-// edits the same text as the inline box, which is what saveDeal reads.
+// Notes pop-out: a full-size editor over the deal's page for long notes. It
+// edits the same text as the box on the page, which is what gets saved.
 function openDealNotesPopup() {
-  const company = document.getElementById('dealCompany')?.value.trim();
+  const company = document.getElementById('dealCompany').value.trim();
   document.getElementById('dealNotesPopupTitle').textContent = company ? `Notes · ${company}` : 'Deal Notes';
   const big = document.getElementById('dealNotesPopupText');
   big.value = document.getElementById('dealNotes').value;
@@ -13577,6 +13580,7 @@ function openDealNotesPopup() {
 }
 function syncDealNotesPopup() {
   document.getElementById('dealNotes').value = document.getElementById('dealNotesPopupText').value;
+  igLiveSoon();
 }
 function closeDealNotesPopup() {
   syncDealNotesPopup();
@@ -13632,162 +13636,6 @@ function pkgOptions(seriesId, current) {
       `<option value="${esc(p.id)}" data-sub="${esc([pkgPrice(p) + ' + VAT', p.note].filter(Boolean).join(' · '))}"${p.name.toLowerCase() === now ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</optgroup>`).join('');
 }
 
-function onDealEventCheck(cb) {
-  const item = cb.closest('.deal-event-check-item');
-  if (item) item.classList.toggle('selected', cb.checked);
-  updateDealSplitPreview();
-  updateDealProgrammeYear();
-  dealSyncBrochure();
-}
-
-// ── The deal window: one package for every event ──
-// Offered when the events picked all come from one brochure. The price fills an
-// empty deal value (or one a package filled); a value typed by hand is kept.
-function dealBrochureState() {
-  const ids = Array.from(document.querySelectorAll('#dealEventsCheckboxes input[type="checkbox"]:checked')).map(cb => parseInt(cb.value, 10));
-  const evs = ids.map(id => _dealEvsCache.find(e => e.id === id)).filter(Boolean);
-  const series = [...new Set(evs.map(pkgSeriesId))];
-  if (!evs.length || (series.length === 1 && !series[0])) return { id: null, n: evs.length };
-  if (series.length === 1) return { id: series[0], n: evs.length };
-  return { id: null, n: evs.length, mixed: true };
-}
-
-function dealSyncBrochure() {
-  const wrap = document.getElementById('dealBrochureWrap');
-  const sel = document.getElementById('dealBrochurePkg');
-  if (!wrap || !sel) return;
-  const st = _pkgCatalog ? dealBrochureState() : { id: null };
-  const note = document.getElementById('dealBrochureNote');
-  wrap.hidden = !st.id && !st.mixed;
-  wrap.querySelector('.deal-brochure-pick').hidden = !st.id;
-  if (st.mixed) {
-    note.textContent = 'These events come from different brochures. To pick a package for each one, use Custom package split.';
-    wrap.dataset.series = '';
-    return;
-  }
-  if (!st.id) { wrap.dataset.series = ''; return; }
-  if (wrap.dataset.series !== st.id) {
-    wrap.dataset.series = st.id;
-    wrap.dataset.n = st.n;
-    sel.innerHTML = pkgOptions(st.id, document.getElementById('dealPackageLabel').value);
-    note.textContent = '';
-    return;
-  }
-  // Another event of the same brochure ticked or unticked: the price follows
-  // the number of events, while the package and its details stay as they are
-  if (String(st.n) !== wrap.dataset.n) {
-    wrap.dataset.n = st.n;
-    dealBrochureRecheck();
-  }
-}
-
-// The package picked from the brochure, while the Package box still names it
-function dealBrochureRecheck() {
-  const wrap = document.getElementById('dealBrochureWrap');
-  if (!wrap || wrap.hidden || !wrap.dataset.series) return;
-  const p = pkgFind(wrap.dataset.series, document.getElementById('dealBrochurePkg').value);
-  if (p && p.name === document.getElementById('dealPackageLabel').value.trim()) dealBrochurePrice(p);
-}
-
-function dealUseBrochurePackage(pkgId, force) {
-  const seriesId = document.getElementById('dealBrochureWrap').dataset.series;
-  const p = pkgFind(seriesId, pkgId);
-  if (!p) return;
-  if (!force) {
-    document.getElementById('dealPackageLabel').value = p.name;
-    document.getElementById('dealPackageDetails').value = p.bullets.join('\n');
-  }
-  dealBrochurePrice(p, force);
-}
-
-// The deal value from a brochure package: its price for each event ticked. It
-// fills an empty value or one it filled before; a value typed by hand is kept
-// and a button offers the brochure total instead.
-function dealBrochurePrice(p, force) {
-  const n = Math.max(1, dealBrochureState().n);
-  const amountEl = document.getElementById('dealAmount');
-  const cur = document.getElementById('dealCurrency').value;
-  const note = document.getElementById('dealBrochureNote');
-  const was = parseFloat(amountEl.value) || 0;
-  const autoNow = amountEl.dataset.auto && was === parseFloat(amountEl.dataset.auto);
-  note.innerHTML = '';
-  if (!p.price) {
-    if (autoNow) amountEl.value = '';
-    amountEl.dataset.auto = '';
-    note.textContent = `${p.price_text} + VAT per event: type the agreed price as the deal value.`;
-  } else if (cur !== 'GBP') {
-    // A price in pounds is not a value in another currency: one it filled goes
-    if (autoNow) amountEl.value = '';
-    amountEl.dataset.auto = '';
-    note.textContent = `The brochure price is ${pkgPrice(p)} per event, in pounds. Type the deal value in ${cur}.`;
-  } else {
-    const total = p.price * n;
-    if (force || !was || autoNow) {
-      amountEl.value = total;
-      amountEl.dataset.auto = String(total);
-      note.textContent = n > 1 ? `Deal value set to ${pkgPrice(p)} per event for ${n} events.` : '';
-    } else if (Math.abs(was - total) >= 0.005) {
-      note.innerHTML = `The brochure price is ${esc(pkgPrice(p))} per event${n > 1 ? esc(`, £${Number(total).toLocaleString('en-GB')} for ${n} events`) : ''}. The deal value you typed is kept. <button type="button" class="dm-link" onclick="dealUseBrochurePackage('${esc(p.id)}', true)">Use ${esc('£' + Number(total).toLocaleString('en-GB'))}</button>`;
-    }
-  }
-  updateDealSplitPreview();
-  updateDealMoneySummary();
-}
-
-// ── The deal window: a package for each event (Custom package split) ──
-function dealUseRowPackage(evId, seriesId, pkgId) {
-  const p = pkgFind(seriesId, pkgId);
-  if (!p) return;
-  const row = _dealPackages[evId] || (_dealPackages[evId] = {});
-  row.label = p.name;
-  row.details = p.bullets.join('\n');
-  // The price fills the amount in pounds; an amount an earlier pick filled goes
-  // when this package has no single price or the deal is in another currency
-  const filledBefore = row.auto != null && String(row.amount) === String(row.auto);
-  const gbp = document.getElementById('dealCurrency').value === 'GBP';
-  if (p.price && gbp) { row.amount = p.price; row.auto = p.price; }
-  else if (filledBefore) { row.amount = ''; row.auto = null; }
-  renderDealPackageRows();
-  if (!p.price) showToast(`${p.name} is ${p.price_text} + VAT: type the agreed amount for this event.`);
-  else if (!gbp) showToast(`The brochure price is ${pkgPrice(p)}, in pounds. Type the amount in this deal's currency.`);
-}
-
-function filterDealEvents() {
-  filterEventChecks('#dealEventsCheckboxes', document.getElementById('dealEventsSearch')?.value);
-}
-function filterEventChecks(listSel, text) {
-  const q = String(text || '').toLowerCase().trim();
-  document.querySelectorAll(`${listSel} .deal-event-group`).forEach(group => {
-    let shown = 0;
-    group.querySelectorAll('.deal-event-check-item').forEach(item => {
-      // Matches on the event's name or its producer team, so "fidak" lists
-      // that team's five events.
-      const hit = !q || (item.dataset.name || '').includes(q) || (item.dataset.producer || '').includes(q);
-      item.style.display = hit ? '' : 'none';
-      if (hit) shown++;
-    });
-    group.style.display = shown ? '' : 'none';
-  });
-}
-
-function updateDealSplitPreview() {
-  const checked = Array.from(document.querySelectorAll('#dealEventsCheckboxes input[type="checkbox"]:checked'));
-  const countEl = document.getElementById('dealEventsCount');
-  if (countEl) countEl.textContent = checked.length ? `${checked.length} selected` : '';
-  if (_dealPackageMode) { renderDealPackageRows(); return; }
-  const amount = parseFloat(document.getElementById('dealAmount').value) || 0;
-  const sym = { GBP:'£', USD:'$', AED:'AED ', PHP:'₱', EUR:'€' }[document.getElementById('dealCurrency')?.value] || '';
-  const preview = document.getElementById('dealSplitPreview');
-  if (checked.length > 1 && amount > 0) {
-    const each = amount / checked.length;
-    preview.textContent = `${sym}${fmt(each)} allocated to each of ${checked.length} events`;
-  } else if (checked.length === 1 && amount > 0) {
-    const label = checked[0].closest('label')?.querySelector('span')?.textContent || '';
-    preview.textContent = `${sym}${fmt(amount)} allocated to ${label}`;
-  } else {
-    preview.textContent = '';
-  }
-}
 
 // The even split the server makes when no custom amounts are sent.
 function dealEvenShare(amount, n) {
@@ -13806,169 +13654,6 @@ function dealIsSinglePackage(d) {
     && Math.abs((parseFloat(e.allocated_amount) || 0) - share) < 0.01);
 }
 
-// One line under the money fields: what the invoice comes to with VAT, and
-// (when editing) how much of it is still to come in.
-function updateDealMoneySummary() {
-  const el = document.getElementById('dealMoneySummary');
-  if (!el) return;
-  const amount = parseFloat(document.getElementById('dealAmount').value) || 0;
-  const vat    = parseFloat(document.getElementById('dealTaxVat').value) || 0;
-  if (amount <= 0) { el.innerHTML = ''; return; }
-  // What has come in is recorded in the table's Paid column
-  const editId = document.getElementById('dealEditId').value;
-  const paid = parseFloat(editId ? dealsData.find(x => String(x.id) === editId)?.paid_inc_vat : 0) || 0;
-  const sym = { GBP:'£', USD:'$', AED:'AED ', PHP:'₱', EUR:'€' }[document.getElementById('dealCurrency').value] || '';
-  const total = amount + vat;
-  const left  = total - paid;
-  const editing = !!document.getElementById('dealEditId').value;
-  const leftHtml = !editing ? '' : left > 0.005
-    ? `<span class="dm-sum-left">${sym}${fmt(left)} left to pay</span>`
-    : left < -0.005 ? `<span class="dm-sum-over">${sym}${fmt(-left)} overpaid</span>`
-    : '<span class="dm-sum-done">Paid in full</span>';
-  el.innerHTML = `<span>Invoice total <strong>${sym}${fmt(total)}</strong>${vat > 0 ? ' inc VAT' : ''}</span>${leftHtml}`;
-}
-
-function toggleDealPackageMode() {
-  _dealPackageMode = !_dealPackageMode;
-  const btn = document.getElementById('dealPackageToggleBtn');
-  const rows = document.getElementById('dealPackageRows');
-  const preview = document.getElementById('dealSplitPreview');
-  const single = document.getElementById('dealPackageSingle');
-  const singleInput = document.getElementById('dealPackageLabel');
-  if (_dealPackageMode) {
-    // Start each event from what an even split would give it, and carry the
-    // single package across, so only the events that differ need touching.
-    const label = singleInput.value.trim();
-    const details = document.getElementById('dealPackageDetails').value.trim();
-    const checked = document.querySelectorAll('#dealEventsCheckboxes input[type="checkbox"]:checked');
-    const share = dealEvenShare(document.getElementById('dealAmount').value, checked.length);
-    checked.forEach(cb => {
-      const evId = parseInt(cb.value);
-      if (!_dealPackages[evId]) _dealPackages[evId] = {};
-      if (label && !_dealPackages[evId].label) _dealPackages[evId].label = label;
-      if (details && !_dealPackages[evId].details) _dealPackages[evId].details = details;
-      if ((_dealPackages[evId].amount == null || _dealPackages[evId].amount === '') && share > 0) _dealPackages[evId].amount = share;
-    });
-    btn.textContent = 'Use even split';
-    btn.classList.add('active');
-    rows.classList.remove('hidden');
-    preview.classList.add('hidden');
-    single.classList.add('hidden');
-    renderDealPackageRows();
-  } else {
-    // Back to one package: keep it when every event had the same one.
-    const labels = [...new Set(Object.values(_dealPackages).map(p => (p.label || '').trim()).filter(Boolean))];
-    if (labels.length === 1) singleInput.value = labels[0];
-    const detailSets = [...new Set(Object.values(_dealPackages).map(p => (p.details || '').trim()).filter(Boolean))];
-    if (detailSets.length === 1) document.getElementById('dealPackageDetails').value = detailSets[0];
-    btn.textContent = 'Custom package split';
-    btn.classList.remove('active');
-    rows.classList.add('hidden');
-    preview.classList.remove('hidden');
-    single.classList.remove('hidden');
-    updateDealSplitPreview();
-    const wrap = document.getElementById('dealBrochureWrap');
-    if (wrap) wrap.dataset.series = '';
-    dealSyncBrochure();
-  }
-}
-
-function renderDealPackageRows() {
-  const rows = document.getElementById('dealPackageRows');
-  if (!rows) return;
-  const checked = Array.from(document.querySelectorAll('#dealEventsCheckboxes input[type="checkbox"]:checked'));
-  const sym = { GBP:'£', USD:'$', AED:'AED ', PHP:'₱', EUR:'€' }[document.getElementById('dealCurrency')?.value] || '';
-  if (!checked.length) {
-    rows.innerHTML = '<div style="font:500 13px/1 var(--font-mono);color:var(--muted);padding:6px 0">Press + Add event, or tick events above, to give each its own package.</div>';
-    return;
-  }
-  rows.innerHTML = checked.map(cb => {
-    const evId = parseInt(cb.value);
-    const label = cb.closest('label')?.querySelector('span')?.textContent || '';
-    const existing = _dealPackages[evId] || {};
-    const seriesId = pkgSeriesId(_dealEvsCache.find(e => e.id === evId));
-    const brochure = seriesId ? `<div class="dpr-brochure"><span class="pkg-pick-lbl" aria-hidden="true">Brochure package</span><select data-search aria-label="Package from the brochure for ${esc(label)}" onchange="dealUseRowPackage(${evId}, '${esc(seriesId)}', this.value)">${pkgOptions(seriesId, existing.label)}</select></div>` : '';
-    return `<div class="deal-package-item" data-ev="${evId}"><div class="deal-package-row">
-      <span class="dpr-name" title="${esc(label)}">${esc(label)}</span>
-      <input type="text" class="dpr-label" placeholder="Package e.g. Exhibitor" value="${esc(existing.label || '')}"
-        style="width:150px" oninput="dealPackageEdit(${evId},'label',this.value)">
-      <span style="font:600 13px/1 var(--font-mono);color:var(--muted)">${sym}</span>
-      <input type="number" min="0" step="0.01" placeholder="0.00" value="${existing.amount != null ? existing.amount : ''}"
-        style="width:100px" oninput="dealPackageEdit(${evId},'amount',this.value)">
-      <button type="button" class="ig-ev-del" title="Take this event off" aria-label="Take ${esc(label)} off" onclick="dealRemoveEvent(${evId})">✕</button>
-    </div>${brochure}
-    <textarea class="dpr-details" rows="2" placeholder="Package details for this event, one per line (goes on the invoice)"
-      oninput="dealPackageEdit(${evId},'details',this.value)">${esc(existing.details || '')}</textarea></div>`;
-  }).join('');
-  const total = dealPackageSum();
-  const dealAmount = parseFloat(document.getElementById('dealAmount').value) || 0;
-  const diff = dealAmount - total;
-  rows.innerHTML += `<div style="font:600 12.5px/1 var(--font-mono);color:${Math.abs(diff) < 0.01 ? 'var(--positive)' : 'var(--warning)'};padding:2px 2px 0">
-    Allocated ${sym}${fmt(total)} of ${sym}${fmt(dealAmount)} deal value ${Math.abs(diff) >= 0.01 ? `(${diff > 0 ? sym+fmt(diff)+' unallocated' : 'over-allocated by '+sym+fmt(Math.abs(diff))})` : '— fully allocated'}
-  </div>`;
-}
-
-// What the ticked events' own amounts add up to
-function dealPackageSum() {
-  return Array.from(document.querySelectorAll('#dealEventsCheckboxes input[type="checkbox"]:checked'))
-    .reduce((s, cb) => s + (parseFloat(_dealPackages[parseInt(cb.value, 10)]?.amount) || 0), 0);
-}
-
-// A deal value that was empty, or matched the events' amounts, stays their total
-function dealPackageKeepTotal(before) {
-  const el = document.getElementById('dealAmount');
-  const now = parseFloat(el.value);
-  if (el.value !== '' && !(Math.abs(now - before) < 0.005)) return;
-  const sum = Math.round(dealPackageSum() * 100) / 100;
-  const next = sum ? String(sum) : (el.value === '' ? '' : el.value);
-  if (next === el.value) return;
-  el.value = next;
-  updateDealMoneySummary();
-}
-
-// + Add event: another event on the deal, with its own package, details and
-// amount. Turns the custom package split on.
-function dealAddEvent(btn) {
-  if (!_dealPackageMode) toggleDealPackageMode();
-  const taken = new Set(Array.from(document.querySelectorAll('#dealEventsCheckboxes input[type="checkbox"]:checked')).map(cb => parseInt(cb.value, 10)));
-  evAddPicker(btn, _dealEvsCache, taken, getDealPeriod().fiscal_year || '', v => {
-    const cb = document.querySelector(`#dealEventsCheckboxes input[type="checkbox"][value="${CSS.escape(v)}"]`);
-    if (!cb) return;
-    cb.checked = true;
-    onDealEventCheck(cb);
-    const row = document.querySelector(`#dealPackageRows .deal-package-item[data-ev="${CSS.escape(v)}"]`);
-    if (row) { row.scrollIntoView({ block: 'nearest' }); row.querySelector('.dpr-label')?.focus(); }
-  });
-}
-
-function dealRemoveEvent(evId) {
-  const cb = document.querySelector(`#dealEventsCheckboxes input[type="checkbox"][value="${evId}"]`);
-  if (!cb) return;
-  const before = dealPackageSum();
-  cb.checked = false;
-  delete _dealPackages[evId];
-  dealPackageKeepTotal(before);
-  onDealEventCheck(cb);
-}
-
-function dealPackageEdit(evId, field, value) {
-  if (!_dealPackages[evId]) _dealPackages[evId] = {};
-  const before = dealPackageSum();
-  _dealPackages[evId][field] = value;
-  if (field === 'amount') dealPackageKeepTotal(before);
-  // Re-render just the totals line without losing focus: recompute totals only
-  const rows = document.getElementById('dealPackageRows');
-  const totalLine = rows?.lastElementChild;
-  const sym = { GBP:'£', USD:'$', AED:'AED ', PHP:'₱', EUR:'€' }[document.getElementById('dealCurrency')?.value] || '';
-  const total = dealPackageSum();
-  const dealAmount = parseFloat(document.getElementById('dealAmount').value) || 0;
-  const diff = dealAmount - total;
-  if (totalLine && totalLine.tagName === 'DIV' && totalLine.textContent.includes('Allocated')) {
-    totalLine.style.color = Math.abs(diff) < 0.01 ? 'var(--positive)' : 'var(--warning)';
-    totalLine.textContent = `Allocated ${sym}${fmt(total)} of ${sym}${fmt(dealAmount)} deal value ${Math.abs(diff) >= 0.01 ? `(${diff > 0 ? sym+fmt(diff)+' unallocated' : 'over-allocated by '+sym+fmt(Math.abs(diff))})` : '— fully allocated'}`;
-  }
-}
-
 function dealFilePreview(n, input) {
   const file = input.files[0];
   if (!file) return;
@@ -13983,11 +13668,10 @@ function dealFilePreview(n, input) {
   reader.readAsDataURL(file);
 }
 
-// The deal window's two file slots: empty, a file on the deal (open, replace,
-// remove), or a file picked here that goes up when the deal is saved
+// A deal's two files, what was sent and the signed copy: none yet, a file on the deal
+// (open, replace, remove), or one picked here that goes up when the deal is saved
 function dmFileDeal() {
-  const id = parseInt(document.getElementById('dealEditId').value, 10);
-  return id ? dealsData.find(d => d.id === id) || null : null;
+  return _igStaff ? null : _igDeal;
 }
 function dmFileRender(n) {
   const slot = document.getElementById(`dealInv${n}Slot`), body = document.getElementById(`dealInv${n}Body`);
@@ -13996,39 +13680,27 @@ function dmFileRender(n) {
   const pending = n === 1 ? _dealInv1 : _dealInv2;
   const saved = deal ? deal[`invoice${n}_name`] : null;
   const name = pending ? pending.name : saved;
+  const what = n === 1 ? 'Agreement or invoice sent' : 'Signed copy';
   slot.classList.toggle('is-filled', !!name);
   slot.classList.toggle('is-pending', !!pending);
-  const label = `Invoice ${n}`;
-  if (!name) {
-    body.innerHTML = `<button type="button" class="dm-file-add" onclick="dmFilePick(${n})">
-      <span class="dm-file-name">${label}</span>
-      <span class="dm-file-hint">+ Attach a PDF or Word file</span></button>`;
-    return;
-  }
-  const shown = fileNameOnce(name);
-  const ext = (String(name).match(/\.([a-z0-9]+)$/i) || [])[1] || '';
-  const kind = /^pdf$/i.test(ext) ? 'PDF' : /^docx?$/i.test(ext) ? 'DOC' : 'FILE';
-  const chip = pending ? (saved ? 'Replaces it on Save' : 'Added on Save') : '✓ Attached';
-  body.innerHTML = `
-    <div class="dm-file-top"><span class="dm-file-name">${label}</span><span class="dm-file-chip">${chip}</span></div>
-    <div class="dm-file-doc">
-      <span class="dm-file-kind" data-kind="${kind}" aria-hidden="true">${kind}</span>
-      ${pending
-        ? `<span class="dm-file-title" title="${esc(shown)}">${esc(shown)}</span>`
-        : `<button type="button" class="dm-file-title dm-file-open" onclick="dmFileOpen(${n})" title="Open ${esc(shown)}">${esc(shown)}</button>`}
-    </div>
-    <div class="dm-file-acts">
-      ${pending
-        ? `<button type="button" class="btn btn-ghost btn-sm" onclick="dmFileUndo(${n})">Undo</button>`
-        : `<button type="button" class="btn btn-ghost btn-sm" onclick="dmFileOpen(${n})">Open</button>
-           <button type="button" class="btn btn-ghost btn-sm" onclick="dmFilePick(${n})">Replace</button>
-           <button type="button" class="btn btn-ghost btn-sm dm-file-remove" onclick="dmFileRemove(${n})">Remove</button>`}
-    </div>`;
+  const btn = (run, text, cls = '') => `<button type="button" class="btn btn-ghost btn-sm${cls}" onclick="${run}(${n})" aria-label="${text}: ${what}">${text}</button>`;
+  const shown = name ? fileNameOnce(name) : '';
+  const title = !name ? `<span class="dg-file-name">${what}</span>`
+    : pending ? `<span class="dg-file-name" title="${esc(shown)}">${esc(shown)}</span>`
+    : `<button type="button" class="dg-file-name dm-file-open" onclick="dmFileOpen(${n})" title="Open ${esc(shown)}">${esc(shown)}</button>`;
+  const sub = !name ? 'Nothing attached yet'
+    : `${what} <b class="dg-file-state">${pending ? (saved ? 'Replaces the old one when you save' : 'Added when you save') : '✓ Attached'}</b>`;
+  const ext = name ? (String(name).match(/\.([a-z0-9]+)$/i) || [])[1] || '' : '';
+  const type = /^pdf$/i.test(ext) ? 'PDF' : /^docx?$/i.test(ext) ? 'DOC' : 'FILE';
+  body.innerHTML = `${name ? `<span class="dm-file-kind" data-kind="${type}" aria-hidden="true">${type}</span>` : ''}<span class="dg-file-text">${title}<small>${sub}</small></span><span class="dg-file-acts">${
+    !name ? btn('dmFilePick', 'Attach')
+    : pending ? btn('dmFileUndo', 'Undo')
+    : btn('dmFileOpen', 'Open') + btn('dmFilePick', 'Replace') + btn('dmFileRemove', 'Remove', ' dm-file-remove')}</span>`;
 }
 function dmFilePick(n) { document.getElementById(`dealInv${n}File`).click(); }
 function dmFileOpen(n) {
   const deal = dmFileDeal(), name = deal && deal[`invoice${n}_name`];
-  if (name) fvOpen(`/api/deals/${deal.id}/invoice/${n}`, name, `Invoice ${n}`);
+  if (name) fvOpen(`/api/deals/${deal.id}/invoice/${n}`, name, n === 1 ? 'Agreement or invoice sent' : 'Signed copy');
 }
 function dmFileUndo(n) {
   if (n === 1) _dealInv1 = null; else _dealInv2 = null;
@@ -14042,70 +13714,11 @@ async function dmFileRemove(n) {
   const res = await fetch(`/api/deals/${deal.id}/invoice/${n}`, { method: 'DELETE' });
   if (!res.ok) { showToast('Could not remove the file', 'error'); return; }
   deal[`invoice${n}_name`] = null; deal[`invoice${n}_data`] = null;
+  const row = dealsData.find(d => d.id === deal.id);
+  if (row) { row[`invoice${n}_name`] = null; row[`invoice${n}_data`] = null; }
   dmFileRender(n);
   renderDealsTable();
   showToast('File removed', 'success');
-}
-
-async function saveDeal() {
-  const id = document.getElementById('dealEditId').value;
-  const company = document.getElementById('dealCompany').value.trim();
-  if (!company) { showToast('Company name is required', 'error'); return; }
-  const amount = parseFloat(document.getElementById('dealAmount').value);
-  if (isNaN(amount) || amount < 0) { showToast('Enter a valid deal value', 'error'); return; }
-  const event_ids = Array.from(document.querySelectorAll('#dealEventsCheckboxes input[type="checkbox"]:checked'))
-    .map(cb => parseInt(cb.value)).filter(Boolean);
-  const taxVat = document.getElementById('dealTaxVat').value;
-  // Use company as title if no explicit title stored
-  const existingTitle = document.getElementById('dealTitle').value.trim();
-  const body = {
-    title: existingTitle || company,
-    company,
-    // No contact name here: the one saved from the invoice window (or the staff portal) stays
-    initials: document.getElementById('dealInitials').value.trim().toUpperCase(),
-    currency: document.getElementById('dealCurrency').value,
-    amount, stage: document.getElementById('dealStage').value || 'Prospect',
-    tax_vat: taxVat ? parseFloat(taxVat) : null,
-    invoice_number: document.getElementById('dealInvoiceNumber').value.trim(),
-    invoice_date: document.getElementById('dealInvoiceDate').value || null,
-    deal_month: getDealPeriod().deal_month,
-    fiscal_year: getDealPeriod().fiscal_year,
-    // The paid date is set in the table (Paid on); the window leaves it as it is
-    payment_due: document.getElementById('dealPaymentDue').value || null,
-    bank: document.getElementById('dealBank').value,
-    invoice_agreement_sent: document.getElementById('dealInvSent').value === 'true',
-    signature_received: document.getElementById('dealSigReceived').value === 'true',
-    notes: document.getElementById('dealNotes').value.trim(),
-    sales_employee_id: parseInt(document.getElementById('dealSoldBy').value, 10) || null,
-    event_ids
-  };
-  if (_dealPackageMode) {
-    body.event_packages = event_ids.map(evId => ({
-      event_id: evId,
-      amount: parseFloat(_dealPackages[evId]?.amount) || 0,
-      package_label: (_dealPackages[evId]?.label || '').trim(),
-      package_details: (_dealPackages[evId]?.details || '').trim()
-    }));
-  } else {
-    // An even split still carries the package name and details, on every linked event.
-    const label = document.getElementById('dealPackageLabel').value.trim();
-    const details = document.getElementById('dealPackageDetails').value.trim();
-    if (event_ids.length) {
-      const share = dealEvenShare(amount, event_ids.length);
-      body.event_packages = event_ids.map(evId => ({ event_id: evId, amount: share, package_label: label, package_details: details }));
-    }
-  }
-  if (_dealInv1) { body.invoice1_name = _dealInv1.name; body.invoice1_data = _dealInv1.data; }
-  if (_dealInv2) { body.invoice2_name = _dealInv2.name; body.invoice2_data = _dealInv2.data; }
-
-  const method = id ? 'PUT' : 'POST';
-  const url = id ? `/api/deals/${id}` : '/api/deals';
-  const res = await fetch(url, { method, headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
-  if (!res.ok) { const e = await res.json(); showToast(e.error || 'Save failed', 'error'); return; }
-  showToast(id ? 'Deal updated' : 'Deal added', 'success');
-  closeModal('dealModal');
-  loadDeals();
-  loadPortfolio();
 }
 
 async function deleteDeal(id) {
@@ -15635,7 +15248,7 @@ async function loadMyDealsPage() {
   const root = document.getElementById('mdRoot');
   if (!root) return;
   if (!_md.deals.length && !_md.events.length) root.innerHTML = '<div class="md-loading">Loading…</div>';
-  pkgLoad();   // the brochure packages, ready for the deal window
+  pkgLoad();   // the brochure packages, ready for adding a deal
   try {
     const res = await fetch('/api/my-deals');
     if (!res.ok) throw new Error();
@@ -15710,7 +15323,7 @@ function mdWithdrawnHtml(w) {
   const when = new Date(w.withdrawn_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
   return `<div class="md-wd-item">
     <div class="md-wd-top"><span class="md-co">${esc(w.company)}</span><span class="md-val">${w.amount != null ? mdMoney(w.amount, w.currency) : ''}</span></div>
-    <div class="md-wd-meta">${evs.length ? esc(evs.map(e => e.event_name).filter(Boolean).join(', ')) + ' · ' : ''}Withdrawn ${esc(when)}</div>
+    <div class="md-wd-meta">${evs.length ? esc(evs.map(e => e.event_name).filter(Boolean).join(', ')) + ' · ' : ''}Withdrawn ${w.withdrawn_by ? 'by the office ' : ''}${esc(when)}</div>
     <div class="md-wd-reason">${esc(w.reason)}</div>
   </div>`;
 }
@@ -15788,25 +15401,19 @@ function mdOpen(id) {
 }
 
 function mdRenderEventPicker() {
-  const q = (document.getElementById('mdEvSearch').value || '').trim().toLowerCase();
   const nowIso = today();
-  const evs = _md.events.filter(e => {
-    const past = e.event_date && e.date_tbc !== 'date' && String(e.event_date).slice(0, 10) < nowIso;
-    return (_md.picked.has(e.id) || !past) && (!q || e.name.toLowerCase().includes(q) || (e.location || '').toLowerCase().includes(q));
-  });
-  document.getElementById('mdEvList').innerHTML = evs.map(e => `
-    <label class="md-ev${_md.picked.has(e.id) ? ' on' : ''}">
-      <input type="checkbox" ${_md.picked.has(e.id) ? 'checked' : ''} onchange="mdToggleEvent(${e.id}, this.checked)">
-      <span class="md-ev-name">${esc(e.name)}</span>
-      <span class="md-ev-meta">${(e.event_date || e.programme_year) ? esc(fmtEventDate(e)) : 'Date TBC'}${e.location ? ' · ' + esc(e.location) : ''}</span>
-    </label>`).join('') || '<div class="md-muted md-ev-none">No upcoming events match.</div>';
+  const evs = _md.events.filter(e => _md.picked.has(e.id) || !(e.event_date && e.date_tbc !== 'date' && String(e.event_date).slice(0, 10) < nowIso));
+  const list = document.getElementById('mdEvList');
+  list.innerHTML = evBoxesHtml(evs, _md.picked, e => `mdToggleEvent(${e.id}, this.checked)`);
+  evbCount(list);
   mdUpdateSplit();
 }
 
 function mdToggleEvent(id, on) {
   if (on) _md.picked.add(id); else _md.picked.delete(id);
   if (_md.picked.size < 2) _md.custom = false;
-  mdRenderEventPicker();
+  evbCount(document.getElementById('mdEvList'));
+  mdUpdateSplit();
 }
 
 // One package for all the events, or a package, amount and details for each.
@@ -16064,14 +15671,24 @@ async function mdSave() {
   } finally { btn.disabled = false; }
 }
 
-// Withdraw: the seller says why, so the managers can see it under Withdrawn deals
+// Withdraw: whoever does it says why, so it can be seen under Withdrawn deals
 const MD_WD_REASONS = ['The client pulled out', 'Budget not approved', 'Added by mistake', 'A duplicate of another deal', 'Replaced by a new deal'];
 
 function mdDelete() {
   const id = parseInt(document.getElementById('mdEditId').value, 10);
   const d = _md.deals.find(x => x.id === id);
   if (!d) return;
-  document.getElementById('mdWdSub').textContent = `${d.company} · ${mdMoney(d.amount, d.currency)}`;
+  wdAsk({ company: d.company, amount: d.amount, currency: d.currency,
+    what: 'It leaves the Deal Tracker. Your managers see it under Withdrawn deals with your reason, and can put it back.',
+    url: `/api/my-deals/${id}/withdraw`,
+    done: async () => { closeModal('myDealModal'); showToast('Deal withdrawn · your managers can see why', 'success'); await loadMyDealsPage(); } });
+}
+// The window that asks why. ask: { company, amount, currency, what, url, done }
+let _wdAsk = null;
+function wdAsk(ask) {
+  _wdAsk = ask;
+  document.getElementById('mdWdSub').textContent = `${ask.company} · ${mdMoney(ask.amount, ask.currency)}`;
+  document.getElementById('mdWdWhat').textContent = ask.what;
   document.getElementById('mdWdReason').value = '';
   document.getElementById('mdWdChips').innerHTML = MD_WD_REASONS.map(r =>
     `<button type="button" class="md-wd-chip" aria-pressed="false" onclick="mdWdPick(this)">${esc(r)}</button>`).join('');
@@ -16102,26 +15719,23 @@ function mdWdCheck() {
 }
 
 async function mdWithdrawConfirm() {
-  const id = parseInt(document.getElementById('mdEditId').value, 10);
+  const ask = _wdAsk;
   const reason = document.getElementById('mdWdReason').value.trim();
+  if (!ask) return;
   if (reason.length < 3) { showToast('Say why the deal is being withdrawn', 'error'); return; }
   const btn = document.getElementById('mdWdBtn');
   btn.disabled = true;
   try {
-    const res = await fetch(`/api/my-deals/${id}/withdraw`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }),
-    });
+    const res = await fetch(ask.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }) });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) { showToast(data.error || 'Could not withdraw the deal', 'error'); btn.disabled = false; return; }
     closeModal('mdWithdrawModal');
-    closeModal('myDealModal');
-    showToast('Deal withdrawn · your managers can see why', 'success');
-    await loadMyDealsPage();
+    await ask.done();
   } catch { showToast('Could not withdraw the deal', 'error'); btn.disabled = false; }
 }
 
-// The invoice and agreement for one of the seller's own deals: the office's
-// invoice window, for this deal only
+// The invoice and agreement for one of the seller's own deals: the same
+// page the office has, for this deal only
 function mdInvoice(id) {
   openInvoiceGenModal(id, true);
 }
@@ -16130,7 +15744,7 @@ function mdInvoice(id) {
 // Add an event card to the invoice generator. Each event carries its own
 // package and its own benefit bullet points — mirroring the deal tracker's
 // custom package split (e.g. London = Exhibitor, Miami = Delegate Tickets).
-// ── The invoice window's events and package, laid out as in the deal window ──
+// ── What they bought: the events and the package ──
 // Tick the events; one package and its details cover them all, or Custom
 // package split gives each event its own package, amount and details.
 let _igEvents = [];   // the events to choose from, loaded when the window opens
@@ -16148,10 +15762,9 @@ const igMoney = n => Number(n).toLocaleString('en-GB', { maximumFractionDigits: 
 
 // The events on the invoice: those ticked, in date order, then any typed in
 function igSelected() {
-  const out = Array.from(document.querySelectorAll('#igEventsChecks input[type="checkbox"]:checked')).map(cb => {
-    const ev = _igEvents.find(e => e.id === parseInt(cb.value, 10));
-    return { key: 'e' + cb.value, name: ev ? ev.name : '', ev };
-  });
+  const out = Array.from(document.querySelectorAll('#igEventsChecks input:checked'))
+    .map(cb => _igEvents.find(e => e.id === parseInt(cb.value, 10))).filter(Boolean).sort(evByDate)
+    .map(ev => ({ key: 'e' + ev.id, name: ev.name, ev }));
   document.querySelectorAll('#igOtherEvents input').forEach(i => {
     if (i.value.trim()) out.push({ key: i.dataset.key, name: i.value.trim(), ev: null });
   });
@@ -16159,16 +15772,23 @@ function igSelected() {
 }
 
 function igOnEventCheck(cb) {
-  const item = cb.closest('.deal-event-check-item');
-  if (item) item.classList.toggle('selected', cb.checked);
+  if (!cb.checked) {
+    // Its package goes with it, and its amount comes off the total
+    const before = igRowsSum() + igParseMoney(_igRows['e' + cb.value]?.amount);
+    delete _igRows['e' + cb.value];
+    igEventsChanged();
+    if (_igSplit) igKeepTotal(before);
+    return;
+  }
   igEventsChanged();
 }
 
 function igEventsChanged() {
-  const n = igSelected().length;
-  document.getElementById('igEventsCount').textContent = n ? `${n} selected` : '';
   if (_igSplit) igRenderRows(); else igSyncBrochure();
-  igRecalcTotals(true);
+  igEventBoxText();
+  if (!_igStaff) updateDealProgrammeYear();
+  igRecalcTotals();
+  igLiveSoon();
 }
 
 // An event the list does not have (an older invoice's wording, say)
@@ -16215,22 +15835,21 @@ function igToggleSplit() {
   igApplySplit();
 }
 
-function igApplySplit() {
+function igApplySplit(opening) {
   const btn = document.getElementById('igSplitBtn');
-  btn.textContent = _igSplit ? 'Use even split' : 'Custom package split';
-  btn.classList.toggle('active', _igSplit);
+  btn.textContent = _igSplit ? 'One package for all' : 'Custom package split';
   document.getElementById('igPackageRows').classList.toggle('hidden', !_igSplit);
   document.getElementById('igPackageSingle').classList.toggle('hidden', _igSplit);
   if (_igSplit) igRenderRows();
   else { document.getElementById('igBrochureWrap').dataset.series = ''; igSyncBrochure(); }
-  igRecalcTotals(true);
+  if (!opening) igRecalcTotals();
 }
 
 // Custom package split: a package, amount and details for each event
 function igRenderRows() {
   const rows = document.getElementById('igPackageRows');
   const sel = igSelected();
-  if (!sel.length) { rows.innerHTML = '<div class="ig-rows-empty">Press + Add event, or tick events above, to give each its own package.</div>'; return; }
+  if (!sel.length) { rows.innerHTML = '<div class="ig-rows-empty">Choose the events above, then give each its own package and price.</div>'; return; }
   const sym = igSym().trim();
   rows.innerHTML = sel.map(s => {
     const r = _igRows[s.key] || {};
@@ -16247,13 +15866,13 @@ function igRenderRows() {
   }).join('');
 }
 
-// + Add event: another event on the invoice, with its own package, details and
-// amount (the amounts add up to the invoice amount). Turns the custom split on.
+// Add another event: one more event on the deal, with its own package, details and
+// amount (the amounts add up to the price). Turns the custom split on.
 function igAddEvent(btn) {
   if (!_igSplit) igToggleSplit();
   const taken = new Set(igSelected().filter(s => s.ev).map(s => s.ev.id));
   const deal = _igDeal;
-  evAddPicker(btn, _igEvents, taken, deal ? dealYearOf(deal) : '', v => {
+  evAddPicker(btn, _igEvents, taken, _igStaff ? (deal ? dealYearOf(deal) : '') : getDealPeriod().fiscal_year || '', v => {
     if (v === 'other') { igAddOtherEvent(); return; }
     const cb = document.querySelector(`#igEventsChecks input[type="checkbox"][value="${CSS.escape(v)}"]`);
     if (!cb) return;
@@ -16265,6 +15884,7 @@ function igAddEvent(btn) {
 }
 
 function igRemoveEvent(key) {
+  const before = igRowsSum();
   if (key.startsWith('e')) {
     const cb = document.querySelector(`#igEventsChecks input[type="checkbox"][value="${CSS.escape(key.slice(1))}"]`);
     if (cb) { cb.checked = false; igOnEventCheck(cb); }
@@ -16273,17 +15893,40 @@ function igRemoveEvent(key) {
     delete _igRows[key];
     igEventsChanged();
   }
+  if (_igSplit) igKeepTotal(before);
 }
 
 function igRowEdit(key, field, value) {
+  const before = igRowsSum();
   (_igRows[key] || (_igRows[key] = {}))[field] = value;
-  if (field === 'amount') igRecalcTotals(true);
+  if (field === 'amount') igKeepTotal(before);
+}
+// What the events' own amounts add up to, in a custom split
+const igRowsSum = () => igSelected().reduce((t, s) => t + igParseMoney(_igRows[s.key]?.amount), 0);
+// A price that was empty, or was the events' amounts added up, stays their total.
+// One typed by hand is kept, and the line under the events says how far apart they are.
+function igKeepTotal(before) {
+  const el = document.getElementById('igAmountExVat');
+  const near = 0.01 * Math.max(1, igSelected().length) / 2 + 0.001;
+  if (!el.value.trim() || Math.abs(igParseMoney(el.value) - before) <= near) {
+    const sum = igRowsSum();
+    el.value = sum ? planMoney(sum) : '';
+  }
+  igRecalcTotals();
+}
+function igAllocText() {
+  const el = document.getElementById('igAlloc');
+  const price = igParseMoney(document.getElementById('igAmountExVat').value), sum = igRowsSum(), n = igSelected().length;
+  const gap = price - sum;
+  el.textContent = !_igSplit || !n || Math.abs(gap) <= 0.01 * n / 2 + 0.001 ? ''
+    : `The events add up to ${igSym()}${planMoney(sum)}, ${igSym()}${planMoney(Math.abs(gap))} ${gap > 0 ? 'less' : 'more'} than the price below.`;
 }
 
 // A brochure package picked for one event: its name, details and price
 function igUseRowPackage(key, seriesId, pkgId) {
   const p = pkgFind(seriesId, pkgId);
   if (!p) return;
+  const before = igRowsSum();
   const r = _igRows[key] || (_igRows[key] = {});
   r.label = p.name;
   r.details = p.bullets.join('\n');
@@ -16292,7 +15935,7 @@ function igUseRowPackage(key, seriesId, pkgId) {
   if (p.price && gbp) { r.amount = p.price; r.auto = p.price; }
   else if (filledBefore) { r.amount = ''; r.auto = null; }
   igRenderRows();
-  igRecalcTotals(true);
+  igKeepTotal(before);
   if (!p.price) showToast(`${p.name} is ${p.price_text} + VAT: type the agreed amount for this event.`);
   else if (!gbp) showToast(`The brochure price is ${pkgPrice(p)}, in pounds. Type the amount in this deal's currency.`);
 }
@@ -16316,7 +15959,7 @@ function igSyncBrochure() {
   wrap.hidden = !st.id && !st.mixed;
   wrap.querySelector('.deal-brochure-pick').hidden = !st.id;
   if (st.mixed) {
-    note.textContent = 'These events come from different brochures. To pick a package for each one, use Custom package split.';
+    note.textContent = 'These events come from different brochures. To pick a package for each, press Custom package split.';
     wrap.dataset.series = '';
     return;
   }
@@ -16370,11 +16013,10 @@ function igBrochurePrice(p, force) {
       note.innerHTML = `The brochure price is ${esc(pkgPrice(p))} per event${n > 1 ? esc(`, £${igMoney(total)} for ${n} events`) : ''}. The amount you typed is kept. <button type="button" class="dm-link" onclick="igUseBrochurePackage('${esc(p.id)}', true)">Use ${esc('£' + igMoney(total))}</button>`;
     }
   }
-  igRecalcTotals(false);
+  igRecalcTotals();
 }
 
-// Fill the generator's invoice number with the next in sequence,
-// same as the deal modal's Use Next
+// Use next: the invoice number after the last one used
 async function igUseNextInvoice() {
   try {
     const res = await fetch(_igStaff ? '/api/my-deals/next-invoice' : '/api/deals/last-invoice');
@@ -16382,11 +16024,12 @@ async function igUseNextInvoice() {
     if (d.invoice_number && d.next_number) {
       const prefix = d.invoice_number.replace(/\d+$/, '');
       document.getElementById('igInvoiceNum').value = prefix + String(d.next_number).padStart(3, '0');
+      igLiveSoon();
       return;
     }
   } catch { /* fall through to cached value */ }
   const el = !_igStaff && document.getElementById('dealNextInvNum');
-  if (el && el.textContent) document.getElementById('igInvoiceNum').value = el.textContent;
+  if (el && el.textContent) { document.getElementById('igInvoiceNum').value = el.textContent; igLiveSoon(); }
   else showToast('No previous invoice number found', 'error');
 }
 
@@ -16394,27 +16037,23 @@ async function igUseNextInvoice() {
 function igAddVat20() {
   const ex = igParseMoney(document.getElementById('igAmountExVat').value);
   if (!ex) { showToast('Enter the amount first', 'error'); return; }
-  document.getElementById('igVatAmount').value = (Math.round(ex * 0.2 * 100) / 100).toLocaleString('en-GB', { maximumFractionDigits: 2 });
-  igRecalcTotals(false);
+  document.getElementById('igVatAmount').value = planMoney(Math.round(ex * 20) / 100);
+  igRecalcTotals();
 }
 
 function igParseMoney(v) {
   return parseFloat(String(v || '').replace(/[^0-9.\-]/g, '')) || 0;
 }
 
-// Single source of truth for money: per-event amounts sum into Amount (ex VAT),
-// and Total Due is always amount + VAT.
-function igRecalcTotals(fromEvents) {
-  // In a custom split the events' amounts add up to the amount
-  const amts = _igSplit ? igSelected().map(s => String(_igRows[s.key]?.amount ?? '').trim()).filter(Boolean) : [];
-  if (fromEvents && amts.length) {
-    const sum = amts.reduce((s, v) => s + igParseMoney(v), 0);
-    document.getElementById('igAmountExVat').value = sum ? sum.toLocaleString('en-GB', { maximumFractionDigits: 2 }) : '';
-  }
+// The total is always the price and the VAT; a payment split evenly follows it.
+function igRecalcTotals() {
   const ex = igParseMoney(document.getElementById('igAmountExVat').value);
   const vat = igParseMoney(document.getElementById('igVatAmount').value);
-  document.getElementById('igTotalDue').value = (ex || vat) ? (ex + vat).toLocaleString('en-GB', { maximumFractionDigits: 2 }) : '';
+  document.getElementById('igTotalDue').value = (ex || vat) ? planMoney(ex + vat) : '';
+  igAllocText();
+  if (_igPay === 'even') igPlanSpread();
   igPlanCheck();
+  igLiveSoon();
 }
 
 function igCollectEventObjs() {
@@ -16428,16 +16067,28 @@ function igCollectEventObjs() {
   });
 }
 
-// staff: opened from My deals in the staff portal, for one of the seller's own
-// deals (its events come with the page; saving goes through their own routes)
-async function openInvoiceGenModal(dealId, staff) {
-  const deal = staff ? _md.deals.find(d => d.id === dealId) : dealsData.find(d => d.id === dealId);
-  if (!deal) return;
+// ── A deal and its invoice, on one page ─────────────────────────────────────
+// Opened from a deal's name, from Generate invoice and from + Add deal; the
+// staff portal opens it for a seller's own deal (its events come with the page,
+// and saving goes through their own routes).
+function openDealModal(id, defaultStage) { return igOpen(id || null, { stage: defaultStage }); }
+function openInvoiceGenModal(dealId, staff) { return igOpen(dealId, { staff: !!staff, make: true }); }
+
+async function igOpen(dealId, { staff = false, make = false, stage = '' } = {}) {
+  const deal = dealId ? (staff ? _md.deals : dealsData).find(d => d.id === dealId) : null;
+  if (dealId && !deal) return;
+  if (igIsOpen() && !(await igMayLeave())) return;
+  const page = document.getElementById('invoiceGenModal');
+  const set = (id, v) => { document.getElementById(id).value = v == null ? '' : v; };
+  const d = deal || { currency: 'GBP', events: [] };
   _igDeal = deal;
-  _igStaff = !!staff;
-  _igLocked = _igStaff && !!deal.locked;
-  // What an invoiced deal's window made read only last time opens again
-  document.querySelectorAll('#invoiceGenModal [data-ig-lock]').forEach(el => { el.disabled = false; el.removeAttribute('data-ig-lock'); });
+  _igStaff = staff;
+  _igLocked = _igStaff && !!d.locked;
+  _igSnap = null;
+  _dealInv1 = null; _dealInv2 = null;
+  _dealPeriodTouched = false;
+  // What an invoiced deal's page made read only last time opens again
+  page.querySelectorAll('[data-ig-lock]').forEach(el => { el.disabled = false; el.removeAttribute('data-ig-lock'); });
   if (_igStaff) {
     await pkgLoad();
     _igEvents = _md.events.filter(ev => ev && ev.name);
@@ -16448,39 +16099,32 @@ async function openInvoiceGenModal(dealId, staff) {
     const list = r.ok ? await r.json() : null;
     if (Array.isArray(list)) { _igEvents = list.filter(ev => ev && ev.name); _igEventsLoaded = true; }
   } catch { /* the list from last time; the deal's events are not saved from it */ }
-  const sym = { GBP:'£', USD:'$', AED:'AED ', PHP:'₱', EUR:'€' }[deal.currency] || '£';
-  const amtEx = deal.amount || '';
-  const vatAmt = deal.tax_vat ? String(parseFloat(deal.tax_vat).toLocaleString('en-GB', { minimumFractionDigits: 0, maximumFractionDigits: 0 })) : '';
-  const totalDue = (deal.amount && deal.tax_vat)
-    ? (parseFloat(deal.amount) + parseFloat(deal.tax_vat)).toLocaleString('en-GB', { minimumFractionDigits: 0, maximumFractionDigits: 0 })
-    : '';
 
-  document.getElementById('igDealId').value = dealId;
-  // Who the invoice is for: as saved from this window last time
-  document.getElementById('igContact').value = deal.contact_name || '';
-  document.getElementById('igCompany').value = deal.invoice_company || deal.company || deal.title || '';
-  document.getElementById('igAddress').value = deal.contact_address || '';
-  document.getElementById('igEmail').value = deal.contact_email || '';
-  document.getElementById('igInvoiceNum').value = deal.invoice_number || '';
-  document.getElementById('igDate').value = new Date().toLocaleDateString('en-GB');
-  document.getElementById('igPaymentDue').value = dealIso(deal.payment_due);
+  set('igDealId', dealId);
+  // ── What they bought ──
+  set('dealCompany', d.company || d.title);
+  set('dealTitle', d.title);
+  set('dealInitials', d.initials);
+  set('dealStage', d.stage || stage || 'Prospect');
+  set('dealInvSent', d.invoice_agreement_sent ? 'true' : 'false');
+  set('dealSigReceived', d.signature_received ? 'true' : 'false');
+  set('dealCurrency', d.currency || 'GBP');
   // The deal's events come ticked, with its package: one for them all, or a
   // custom split when the deal has one
   _igSplit = false; _igRows = {}; _igOther = 0;
   const checks = document.getElementById('igEventsChecks');
-  checks.dataset.sym = sym;
-  const linked = Array.isArray(deal.events) ? deal.events.filter(e => e.event_name) : [];
+  checks.dataset.sym = igCurSym(d.currency);
+  const linked = Array.isArray(d.events) ? d.events.filter(e => e.event_name) : [];
   const ids = linked.map(e => e.event_id).filter(id => _igEvents.some(ev => ev.id === id));
-  checks.innerHTML = eventChecklistHtml(_igEvents, ids, 'igOnEventCheck');
-  document.getElementById('igEventsSearch').value = '';
+  checks.innerHTML = evBoxesHtml(_igEvents, new Set(ids), () => 'igOnEventCheck(this)');
+  igEventsOpen(false);
   document.getElementById('igOtherEvents').innerHTML = '';
   const keys = linked.map(e => (ids.includes(e.event_id) ? 'e' + e.event_id : igAddOtherEvent(e.event_name)));
-  document.getElementById('igPackageLabel').value = '';
-  document.getElementById('igPackageDetails').value = '';
+  set('igPackageLabel', ''); set('igPackageDetails', '');
   if (linked.some(e => e.package_label || e.package_details)) {
-    if (dealIsSinglePackage(deal)) {
-      document.getElementById('igPackageLabel').value = linked[0].package_label || '';
-      document.getElementById('igPackageDetails').value = linked[0].package_details || '';
+    if (dealIsSinglePackage(d)) {
+      set('igPackageLabel', linked[0].package_label);
+      set('igPackageDetails', linked[0].package_details);
     } else {
       _igSplit = true;
       linked.forEach((e, i) => {
@@ -16489,67 +16133,266 @@ async function openInvoiceGenModal(dealId, staff) {
       });
     }
   }
-  document.getElementById('igAmountExVat').value = amtEx ? Number(amtEx).toLocaleString('en-GB') : '';
+  set('igAmountExVat', parseFloat(d.amount) ? planMoney(d.amount) : '');
   document.getElementById('igAmountExVat').dataset.auto = '';
   document.getElementById('igBrochureNote').textContent = '';
-  document.getElementById('igEventsCount').textContent = keys.length ? `${keys.length} selected` : '';
-  document.getElementById('igVatAmount').value = vatAmt;
-  document.getElementById('igTotalDue').value = totalDue;
-  document.getElementById('igAdditionalNotes').value = deal.invoice_notes || '';
+  set('igVatAmount', parseFloat(d.tax_vat) ? planMoney(d.tax_vat) : '');
+  // ── Invoice details ──
+  set('igInvoiceNum', d.invoice_number);
+  // The date it was invoiced; when making the first one, today
+  set('igDate', dealIso(d.invoice_date) || (make ? dealTodayIso() : ''));
+  setDealPayment(d.bank === 'Stripe' ? 'Stripe' : d.bank ? 'HSBC' : '');
+  if (!_igStaff) {
+    dealFillSoldBy(dealSoldByValue(deal) || null);
+    if (d.office_seen === false) markPortalDealSeen(dealId).then(() => renderDealsTable());
+    // The month it was signed: as saved, else the month of the invoice, else when
+    // the deal was added (this month for a new one). The programme year it is filed
+    // under is kept unless the events linked to it say otherwise.
+    const parsed = parseDealMonth(d.deal_month);
+    const when = new Date(d.invoice_date || d.created_at || Date.now());
+    _dealStoredYear = d.fiscal_year ? parseInt(d.fiscal_year, 10) : null;
+    setDealPeriod(parsed ? parsed.month : when.getMonth() + 1, String(parsed ? parsed.year : when.getFullYear()));
+  }
+  // ── Who to send it to: as saved last time ──
+  set('igContact', d.contact_name);
+  set('igEmail', d.contact_email);
+  set('igCompany', d.invoice_company || d.company || d.title);
+  _igCompanyWas = document.getElementById('dealCompany').value.trim();
+  set('igAddress', d.contact_address);
+  // ── Files and notes ──
+  set('igAdditionalNotes', d.invoice_notes);
+  set('dealNotes', d.notes);
+  set('dealInv1File', ''); set('dealInv2File', '');
+  dmFileRender(1); dmFileRender(2);
+  // ── The document ──
   // A deal with money in starts as a paid copy, dated and sourced from the deal;
   // one paid in instalments only once the last of them is in.
-  const splitLeft = dealPlanState(deal);
-  const paidIn = parseFloat(deal.paid_inc_vat) > 0 && !(splitLeft && splitLeft.next);
+  const splitLeft = dealPlanState(d);
+  const paidIn = parseFloat(d.paid_inc_vat) > 0 && !(splitLeft && splitLeft.next);
   document.getElementById('igPaid').checked = paidIn;
-  document.getElementById('igPaidDate').value = deal.paid_date ? String(deal.paid_date).slice(0, 10) : (paidIn ? today() : '');
-  document.getElementById('igPaidMethod').value = /stripe/i.test(deal.bank || '') ? 'Stripe' : deal.bank ? 'bank transfer' : 'Stripe';
+  set('igPaidDate', d.paid_date ? String(d.paid_date).slice(0, 10) : (paidIn ? today() : ''));
+  set('igPaidMethod', /stripe/i.test(d.bank || '') ? 'Stripe' : d.bank ? 'bank transfer' : 'Stripe');
   // What to make: the invoice and agreement, or for a paid copy the invoice on its own
-  document.querySelector(`input[name="igKind"][value="${paidIn ? 'invoice' : 'both'}"]`).checked = true;
-  // A split payment saved on the deal comes back ticked, with its months
-  const plan = dealPlan(deal);
-  document.getElementById('igPlanOn').checked = plan.length > 1;
+  page.querySelector(`input[name="igKind"][value="${paidIn ? 'invoice' : 'both'}"]`).checked = true;
+  // ── When they pay ──
+  set('igPaymentDue', dealIso(d.payment_due));
+  igApplySplit(true);
+  igRecalcTotals();
+  const plan = dealPlan(d);
+  const total = igPlanTarget(), shares = plan.length > 1 ? igPlanShares(total, plan.length) : [];
+  _igPay = plan.length < 2 ? 'once' : plan.every((r, i) => Math.abs(r.amount - shares[i]) < 0.005) ? 'even' : 'own';
   igPlanRender(plan.length > 1 ? plan.map(r => ({ month: r.month, amount: planMoney(r.amount) })) : []);
-  igPlanShow();
+  igPayShow();
   igKindChanged();
-  igApplySplit();
-  igRecalcTotals(false);
   igStaffMode();
-  document.getElementById('invoiceGenModal').classList.add('open');
+  igEventBoxText();
+  document.getElementById('igBackLbl').textContent = document.getElementById('pageTitle').textContent.trim() || 'Back';
+  page.querySelectorAll('.dg-form, .dg-body, #igLive').forEach(el => { el.scrollTop = 0; });
+  openModal('invoiceGenModal');
+  igFit();
+  igLive();
+  _igSnap = igSnapshot();
+  _igPlanSig = igPlanSig();
+  if (!deal) document.getElementById('dealCompany').focus();
 }
 
-// The window from the staff portal: saving puts the invoice on the seller's
-// deal; once a deal is invoiced it can be previewed and downloaded again, but
-// what it says is the office's to change.
+// The sign written before the deal's amounts on the screen
+const igCurSym = cur => ({ GBP: '£', USD: '$', AED: 'AED ', PHP: '₱', EUR: '€', CHF: 'CHF ' })[cur] || '£';
+
+const igIsOpen = () => document.getElementById('invoiceGenModal').classList.contains('open');
+
+// What the page is showing for this sign-in: the office has the whole deal; a
+// seller has the invoice of their own deal, and once that is invoiced it can be
+// looked at and downloaded again, but what it says is the office's to change.
 function igStaffMode() {
-  const modal = document.getElementById('invoiceGenModal');
-  document.getElementById('igTitle').textContent = _igStaff ? 'Invoice and agreement' : 'Generate invoice';
+  const page = document.getElementById('invoiceGenModal'), saved = !!_igDeal;
+  page.classList.toggle('is-staff-page', _igStaff);
+  page.classList.toggle('ig-is-locked', _igLocked);
+  document.getElementById('dealCompany').readOnly = _igStaff;
   const note = document.getElementById('igStaffNote');
   note.classList.toggle('hidden', !_igStaff);
   note.classList.toggle('is-locked', _igLocked);
   note.textContent = !_igStaff ? ''
-    : _igLocked ? 'This deal has been invoiced. You can preview and download it again; ask the office if something needs changing.'
+    : _igLocked ? 'This deal has been invoiced. You can look at it and download it again; ask the office if something needs changing.'
     : 'Saving with an invoice number marks the deal as invoiced. After that only the office can change it.';
-  // Invoiced: everything but What to make and the paid copy is read only
+  // Invoiced: everything but what to make and the paid copy is read only
   if (_igLocked) {
-    modal.querySelectorAll('.modal input, .modal select, .modal textarea, .modal button').forEach(el => {
-      if (el.disabled || el.closest('.modal-header') || el.closest('#igPaidBox') || el.name === 'igKind'
-          || ['igPreviewBtn', 'igCancelBtn', 'igSaveGenBtn'].includes(el.id)) return;
+    page.querySelectorAll('.dg-form input, .dg-form select, .dg-form textarea, .dg-form button').forEach(el => {
+      if (el.disabled) return;
       el.disabled = true;
       el.setAttribute('data-ig-lock', '');
     });
   }
-  modal.classList.toggle('ig-is-locked', _igLocked);
-  document.getElementById('igSaveBtn').classList.toggle('hidden', _igLocked);
-  document.getElementById('igPreviewSaveBtn').classList.toggle('hidden', _igLocked);
-  const gen = _igLocked ? 'Download' : 'Save &amp; generate';
-  document.getElementById('igSaveGenBtn').innerHTML = gen;
-  document.getElementById('igPreviewGenBtn').innerHTML = gen;
-  document.getElementById('igSaveGenBtn').title = _igLocked ? 'Download what you picked under What to make'
-    : 'Save them on the deal, then download what you picked under What to make';
+  document.getElementById('igWithdrawBtn').classList.toggle('hidden', _igStaff || !saved);
+  // A seller sends out only what is recorded on the deal, so there is no download without saving
+  document.getElementById('igDownloadBtn').classList.toggle('hidden', _igStaff);
+  ['igSaveBtn', 'igPreviewSaveBtn'].forEach(x => document.getElementById(x).classList.toggle('hidden', _igLocked));
+  igSaveLabels();
+}
+// The main button says what it makes
+function igSaveLabels() {
+  const text = _igLocked ? 'Download' : igKind() === 'agreement' ? 'Save and make agreement' : 'Save and make invoice';
+  ['igSaveGenBtn', 'igPreviewGenBtn'].forEach(x => { document.getElementById(x).textContent = text; });
 }
 
+// ── Leaving the page ──
+// Everything typed or picked, as one line of text: different from when the page
+// opened means there is something to save
+let _igSnap = null, _igPlanSig = '', _igCompanyWas = '';
+function igSnapshot() {
+  const out = {};
+  document.querySelectorAll('#invoiceGenModal .dg-head input, #invoiceGenModal .dg-form :is(input, select, textarea)').forEach(el => {
+    if (!el.id || el.type === 'file' || ['igEventsSearch', 'igPlanCount', 'dealBrochurePkg', 'igBrochurePkg', 'dealSoldBy'].includes(el.id)) return;
+    out[el.id] = el.type === 'checkbox' ? el.checked : el.value;
+  });
+  return JSON.stringify([out, igSelected().map(s => [s.key, s.name, _igSplit ? _igRows[s.key] || null : null]), _igSplit, _igPay,
+    igPlanOn() ? igPlanRead() : null, document.getElementById('dealSoldBy').value, !!_dealInv1, !!_dealInv2]);
+}
+const igPlanSig = () => JSON.stringify([igPlanTarget(), igPlanOn() ? igPlanRead() : null]);
+const igDirty = () => !_igLocked && _igSnap !== null && igSnapshot() !== _igSnap;
+let _igAsking = null;
+function igMayLeave() {
+  if (!igIsOpen() || !igDirty()) return Promise.resolve(true);
+  return _igAsking || (_igAsking = showChoice('Leave without saving?', 'What you changed on this deal has not been saved.', 'Leave without saving', 'Keep editing')
+    .finally(() => { _igAsking = null; }));
+}
+async function igClose() {
+  if (await igMayLeave()) closeInvoiceGenModal();
+}
 function closeInvoiceGenModal() {
+  igEventsOpen(false);
+  _igSnap = null;
   document.getElementById('invoiceGenModal').classList.remove('open');
+}
+
+// ── The top line: what the deal is, in a sentence ──
+function igSubText() {
+  const sym = igSym().trim() === 'AED' ? 'AED ' : igSym();
+  const price = igParseMoney(document.getElementById('igAmountExVat').value);
+  const total = igPlanTarget();
+  const names = igSelected().map(s => s.name).filter(Boolean);
+  const what = names.length > 2 ? `${names.length} events` : names.join(' and ');
+  const first = price ? `${sym}${planMoney(price)}${what ? ` for ${what}` : ''}` : what || (_igDeal ? 'No price yet' : 'A new deal: fill in what you know, the rest can wait');
+  const bits = [];
+  if (!_igStaff && _igDeal) { const { month, year } = getDealPeriod(); bits.push(`signed ${DEAL_MONTHS_LONG[month - 1]} ${year}`); }
+  const num = document.getElementById('igInvoiceNum').value.trim(), date = document.getElementById('igDate').value;
+  bits.push(num ? `invoice ${num}${date ? ` of ${igLongDate(date)}` : ''}` : 'no invoice yet');
+  const paid = parseFloat(_igDeal && _igDeal.paid_inc_vat) || 0;
+  if (paid > 0 && total > 0) {
+    const left = total - paid;
+    bits.push(left > 0.005 ? `${sym}${planMoney(left)} still to pay` : left < -0.005 ? `${sym}${planMoney(-left)} overpaid` : 'paid in full');
+  }
+  if (!_igDeal) return `${first}.`;
+  const rest = bits.join(', ');
+  return `${first}. ${rest.charAt(0).toUpperCase()}${rest.slice(1)}.`;
+}
+
+// ── The document beside the deal ──
+// Drawn again a moment after anything changes; only the pages that changed are
+// replaced, so it does not jump while someone is typing.
+let _igLiveTimer = 0;
+function igLiveSoon() {
+  if (!igIsOpen() || _igLiveTimer) return;
+  _igLiveTimer = setTimeout(() => { _igLiveTimer = 0; igLive(); }, 120);
+}
+function igLive() {
+  if (!igIsOpen()) return;
+  document.getElementById('igSub').textContent = igSubText();
+  const total = igPlanTarget(), vat = igParseMoney(document.getElementById('igVatAmount').value);
+  document.getElementById('igTotalLine').textContent = total ? `${igSym()}${planMoney(total)}${vat ? ' with VAT' : ', no VAT'}` : '';
+  const sheet = document.getElementById('igLiveSheet');
+  if (!sheet.offsetParent) return;   // too narrow to show it: the Preview button opens it
+  const parts = igDocPages();
+  while (sheet.children.length > parts.length) sheet.lastElementChild.remove();
+  parts.forEach((html, i) => {
+    let box = sheet.children[i];
+    if (!box) { box = document.createElement('div'); sheet.appendChild(box); }
+    if (box._html !== html) { box._html = html; box.innerHTML = html; }
+  });
+}
+// The paper is drawn 620 wide, then sized to the room there is
+function igFit() {
+  const box = document.getElementById('igLive');
+  if (!box.offsetParent) return;
+  const cs = getComputedStyle(box);
+  const room = box.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  if (room > 0) box.style.setProperty('--ig-zoom', Math.max(0.5, Math.min(1.5, room / 620)).toFixed(4));
+}
+function igPageInit() {
+  const page = document.getElementById('invoiceGenModal');
+  ['input', 'change', 'click'].forEach(t => page.addEventListener(t, igLiveSoon));
+  if (window.ResizeObserver) new ResizeObserver(() => { igFit(); igLiveSoon(); }).observe(document.getElementById('igLive'));
+  // The list of events closes on a click elsewhere, or with Escape
+  document.addEventListener('mousedown', e => {
+    const pop = document.getElementById('igEventPick');
+    if (!pop.hidden && !e.target.closest('.dg-ev')) igEventsOpen(false);
+  });
+  document.getElementById('igEventPick').addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    e.preventDefault(); e.stopPropagation();
+    igEventsOpen(false);
+    document.getElementById('igEventBox').focus();
+  });
+}
+igPageInit();
+
+// ── The Event box: what is ticked, and the list to tick from under it ──
+function igEventsOpen(open) {
+  const pop = document.getElementById('igEventPick'), box = document.getElementById('igEventBox');
+  if (open === undefined) open = pop.hidden;
+  if (open && box.disabled) return;
+  pop.hidden = !open;
+  box.setAttribute('aria-expanded', String(open));
+  if (!open) return;
+  const s = document.getElementById('igEventsSearch');
+  s.value = '';
+  const list = document.getElementById('igEventsChecks');
+  evbSearch(list, '');
+  list.scrollTop = 0;
+  s.focus({ preventScroll: true });
+  pop.scrollIntoView({ block: 'nearest' });
+}
+function igEventBoxText() {
+  const names = igSelected().map(s => s.name).filter(Boolean);
+  const el = document.getElementById('igEventBoxText');
+  el.textContent = !names.length ? 'Choose the event' : names.length === 1 ? names[0] : `${names.length} events`;
+  el.parentElement.classList.toggle('is-empty', !names.length);
+  el.parentElement.title = names.join('\n');
+  document.getElementById('igEventsCount').textContent = names.length > 1 ? names.join(', ') : '';
+  evbCount(document.getElementById('igEventsChecks'));
+  // Under the boxes: what is chosen so far, by its full name, each with a way to take it off
+  document.getElementById('igEvPicked').innerHTML = igSelected().filter(s => s.ev).map(({ ev }) =>
+    `<span class="evb-chip" title="${esc(ev.name)}"><span>${esc(ev.name)}</span><button type="button" aria-label="Take off ${esc(ev.name)}" onclick="igEventOff(${ev.id})">✕</button></span>`).join('')
+    || '<span class="evb-tip">Click every event this deal covers</span>';
+}
+function igEventOff(id) { document.querySelector(`#igEventsChecks input[value="${id}"]`)?.click(); }
+
+// The company at the top is the one on the invoice until that is written differently
+function igCompanyTyped() {
+  const now = document.getElementById('dealCompany').value.trim(), inv = document.getElementById('igCompany');
+  if (inv.value.trim() === _igCompanyWas) inv.value = now;
+  _igCompanyWas = now;
+}
+function igCurrencyChanged() {
+  document.getElementById('igEventsChecks').dataset.sym = igCurSym(document.getElementById('dealCurrency').value);
+  if (_igSplit) igRenderRows();
+  else {
+    const wrap = document.getElementById('igBrochureWrap');
+    const p = !wrap.hidden && wrap.dataset.series ? pkgFind(wrap.dataset.series, document.getElementById('igBrochurePkg').value) : null;
+    if (p && p.name === document.getElementById('igPackageLabel').value.trim()) igBrochurePrice(p);
+  }
+  igPlanRender(igPlanRaw());
+  igRecalcTotals();
+}
+
+// ── Withdraw: the office says why, as a seller does ──
+function igWithdraw() {
+  const d = _igDeal;
+  if (!d) return;
+  wdAsk({ company: d.company || d.title, amount: d.amount, currency: d.currency,
+    what: 'It leaves the Deal Tracker and goes to Withdrawn deals with your reason. You can put it back from there.',
+    url: `/api/deals/${d.id}/withdraw`,
+    done: () => { closeInvoiceGenModal(); showToast('Deal withdrawn. It is under Withdrawn deals, at the bottom of the Deals page', 'success', 6000); loadDeals(); loadPortfolio(); } });
 }
 
 function igCollectPayload() {
@@ -16572,13 +16415,16 @@ function igCollectPayload() {
   const packages = groups.map(g => ({ title: g.bare ? '' : g.pkg || 'Package', events: g.names.filter(Boolean), items: g.benefits }))
     .filter(g => g.title || g.events.length || g.items.length);
 
+  // "12000" still being typed prints as 12,000
+  const money = id => { const v = document.getElementById(id).value.trim(); return igParseMoney(v) > 0 ? planMoney(igParseMoney(v)) : v; };
+
   return {
     contact_name:   document.getElementById('igContact').value.trim(),
     company_name:   document.getElementById('igCompany').value.trim(),
     address:        document.getElementById('igAddress').value.trim(),
     email:          document.getElementById('igEmail').value.trim(),
     invoice_number: document.getElementById('igInvoiceNum').value.trim(),
-    date:           document.getElementById('igDate').value.trim(),
+    date:           igUkDate(document.getElementById('igDate').value),
     event_name:     eventLines.join('\n'),
     // Each picked event's date, for its row on the agreement (an event typed
     // by hand has none; the server looks those up in the event list by name)
@@ -16586,10 +16432,10 @@ function igCollectPayload() {
                       event_date: e.ev.event_date ? String(e.ev.event_date).slice(0, 10) : null,
                       date_tbc: e.ev.date_tbc || '', programme_year: e.ev.programme_year || null })),
     package_name:   '',
-    amount_ex_vat:  document.getElementById('igAmountExVat').value.trim(),
+    amount_ex_vat:  money('igAmountExVat'),
     // With no VAT the invoice leaves the VAT row out.
-    vat_amount:     document.getElementById('igVatAmount').value.trim(),
-    total_due:      document.getElementById('igTotalDue').value.trim() || document.getElementById('igAmountExVat').value.trim(),
+    vat_amount:     money('igVatAmount'),
+    total_due:      document.getElementById('igTotalDue').value.trim() || money('igAmountExVat'),
     // The agreement is signed in the company's name, so the signature line uses it.
     client_name:    document.getElementById('igCompany').value.trim(),
     packages,
@@ -16600,9 +16446,9 @@ function igCollectPayload() {
     paid_method:    document.getElementById('igPaidMethod').value,
     payment_due:    document.getElementById('igPaymentDue').value,
     // Split payment: each month and how much (none on a paid copy, which is paid in full)
-    payment_plan:   igPlanOn() && !(document.getElementById('igPaid').checked && igKind() !== 'agreement') ? igPlanRead() : [],
+    payment_plan:   igPlanOn() && !(document.getElementById('igPaid').checked && igKind() !== 'agreement') ? igPlanRead().filter(r => r.month && r.amount > 0) : [],
     // The deal's own currency, so the document prints its sign (pounds when none is set).
-    currency:       (_igDeal && _igDeal.currency) || 'GBP',
+    currency:       document.getElementById('dealCurrency').value || 'GBP',
   };
 }
 
@@ -16613,31 +16459,25 @@ function igLongDate(iso) {
 }
 // Under the Payment due box: what the invoice will say about when to pay
 function igDueHint() {
-  const el = document.getElementById('igDueHint');
-  if (!el) return;
   const due = document.getElementById('igPaymentDue').value;
-  const split = igPlanOn();
-  document.getElementById('igPaymentDue').disabled = split;
-  el.textContent = split ? 'Split payment: each month below has its own amount'
-    : igKind() === 'agreement' ? 'Only shown on the invoice'
-    : document.getElementById('igPaid').checked ? 'Not shown on a paid copy'
-    : due ? `The invoice will say: due by ${igLongDate(due)}`
-    : 'Empty: the invoice says due within 7 days';
+  document.getElementById('igDueHint').textContent = igPlanOn() ? ''
+    : igPaidCopy() ? 'Not shown on a paid copy'
+    : due ? '' : 'With no date, the invoice says it is due within 7 days';
 }
+const igPaidCopy = () => document.getElementById('igPaid').checked && igKind() !== 'agreement';
 
-// ── Split payment in the invoice window ──────────────────────────────────────
-// Tick Split payment and the total due is paid over several months: a row per
-// month with how much. They start as the total split in two over the next two
-// months; Split the total evenly shares it again after months are added.
-const igPlanOn = () => document.getElementById('igPlanOn').checked;
+// ── When they pay ────────────────────────────────────────────────────────────
+// All at once; split evenly over a number of payments, which follow the total;
+// or their own split, a month and an amount for each.
+let _igPay = 'once';
+const igPlanOn = () => _igPay !== 'once';
 // The total the months should add up to: the total due, or the amount when there is no VAT
 function igPlanTarget() {
   return igParseMoney(document.getElementById('igTotalDue').value) || igParseMoney(document.getElementById('igAmountExVat').value);
 }
 // The month the invoice is dated in ("11/12/2026" → "2026-12"), else this month
 function igPlanStartMonth() {
-  const iso = igIsoDate(document.getElementById('igDate').value) || dealTodayIso();
-  return iso.slice(0, 7);
+  return (document.getElementById('igDate').value || dealTodayIso()).slice(0, 7);
 }
 // The months to pick from: a year back to three years ahead, and any month
 // already chosen. On a phone they are short ("Jan 2027") so they fit.
@@ -16649,14 +16489,22 @@ function igPlanMonthOptions(chosen) {
   if (chosen && !list.includes(chosen)) list.push(chosen);
   return list.sort().map(m => `<option value="${m}"${m === chosen ? ' selected' : ''}>${planMonthName(m, short)}</option>`).join('');
 }
+const IG_NTH = ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth', 'Ninth', 'Tenth', 'Eleventh', 'Twelfth'];
+const igPlanNth = (i, n) => (n > 2 && i === n - 1 ? 'Last' : IG_NTH[i] || `Payment ${i + 1}`);
 function igPlanRender(rows) {
-  const box = document.getElementById('igPlanRows');
+  const box = document.getElementById('igPlanRows'), sym = igSym().trim();
   box.innerHTML = rows.map((r, i) => `<div class="ig-plan-row">
-      <span class="ig-plan-n" aria-hidden="true">${i + 1}</span>
-      <select class="ig-plan-month" aria-label="Month of instalment ${i + 1}" onchange="igPlanCheck()">${r.month ? '' : '<option value="" selected>Pick a month</option>'}${igPlanMonthOptions(r.month)}</select>
-      <span class="ig-plan-amt"><span aria-hidden="true">£</span><input type="text" inputmode="decimal" value="${esc(r.amount ?? '')}" placeholder="0" aria-label="Amount of instalment ${i + 1}" oninput="igPlanCheck()" onblur="igPlanTidy(this)"></span>
-      <button type="button" class="ig-plan-x" onclick="igPlanRemove(${i})" title="Remove this month" aria-label="Remove instalment ${i + 1}"${rows.length <= 2 ? ' disabled' : ''}>✕</button>
+      <span class="ig-plan-n">${igPlanNth(i, rows.length)}</span>
+      <select class="ig-plan-month" aria-label="Month of payment ${i + 1}" onchange="igPlanCheck()">${r.month ? '' : '<option value="" selected>Pick a month</option>'}${igPlanMonthOptions(r.month)}</select>
+      <label class="ig-plan-amt"><span aria-hidden="true">${esc(sym)}</span><input type="text" inputmode="decimal" value="${esc(r.amount ?? '')}" placeholder="0" aria-label="Amount of payment ${i + 1}" oninput="igPlanTyped()" onblur="igPlanTidy(this)"></label>
+      <button type="button" class="ig-plan-x" onclick="igPlanRemove(${i})" title="Remove this payment" aria-label="Remove payment ${i + 1}"${rows.length <= 2 ? ' disabled' : ''}>✕</button>
     </div>`).join('');
+  if (document.activeElement?.id !== 'igPlanCount') document.getElementById('igPlanCount').value = Math.max(2, rows.length);
+  igPlanCheck();
+}
+// An amount typed by hand makes it their own split
+function igPlanTyped() {
+  if (_igPay === 'even') { _igPay = 'own'; igPayShow(); }
   igPlanCheck();
 }
 // The rows as typed: [{ month: '2027-01', amount: 5000 }, …]
@@ -16677,45 +16525,72 @@ function igPlanShares(total, n) {
   const pence = Math.round(total * 100), each = Math.floor(pence / n);
   return Array.from({ length: n }, (_, i) => (i < n - 1 ? each : pence - each * (n - 1)) / 100);
 }
-function igPlanToggle() {
-  if (igPlanOn() && !document.querySelectorAll('#igPlanRows .ig-plan-row').length) {
-    // The two months after the invoice date (or from the due date when there is one)
-    const due = document.getElementById('igPaymentDue').value;
-    const first = due ? due.slice(0, 7) : planMonthAdd(igPlanStartMonth(), 1);
-    const total = igPlanTarget();
-    const shares = total ? igPlanShares(total, 2) : ['', ''];
-    igPlanRender([0, 1].map(i => ({ month: planMonthAdd(first, i), amount: shares[i] === '' ? '' : planMoney(shares[i]) })));
+function igPaySet(how) {
+  if (how === _igPay) return;
+  _igPay = how;
+  if (igPlanOn()) {
+    const rows = igPlanRaw();
+    if (rows.length < 2) igPlanStart(2);
+    else if (how === 'even') igPlanSpread();
   }
-  igPlanShow();
-  if (igPlanOn()) document.querySelector('#igPlanRows input')?.focus();
+  igPayShow();
+  igLiveSoon();
 }
-function igPlanShow() {
+// The first payments: the months after the invoice date (or from the due date when there is one)
+function igPlanStart(n) {
+  const due = document.getElementById('igPaymentDue').value;
+  const first = due ? due.slice(0, 7) : planMonthAdd(igPlanStartMonth(), 1);
+  const total = igPlanTarget(), shares = total ? igPlanShares(total, n) : [];
+  igPlanRender(Array.from({ length: n }, (_, i) => ({ month: planMonthAdd(first, i), amount: total ? planMoney(shares[i]) : '' })));
+}
+// The total shared again over the payments there are, their months kept
+function igPlanSpread() {
+  const inputs = [...document.querySelectorAll('#igPlanRows .ig-plan-row input')];
+  const total = igPlanTarget(), shares = total && inputs.length ? igPlanShares(total, inputs.length) : [];
+  inputs.forEach((el, i) => { el.value = total ? planMoney(shares[i]) : ''; });
+}
+// Payments: how many. More are added a month apart, fewer drop the last ones.
+function igPlanCountSet(v) {
+  const n = parseInt(v, 10);
+  if (!(n >= 2 && n <= 24)) return;
+  const rows = igPlanRaw().slice(0, n);
+  if (!rows.length) { igPlanStart(n); return; }
+  while (rows.length < n) {
+    const last = rows.map(r => r.month).filter(Boolean).sort().pop();
+    rows.push({ month: planMonthAdd(last || igPlanStartMonth(), 1), amount: '' });
+  }
+  igPlanRender(rows);
+  if (_igPay === 'even') igPlanSpread();
+  igPlanCheck();
+}
+function igPlanCountTidy() {
+  document.getElementById('igPlanCount').value = Math.max(2, document.querySelectorAll('#igPlanRows .ig-plan-row').length);
+}
+function igPayShow() {
   const on = igPlanOn();
+  document.querySelectorAll('#igPlanBox [data-pay]').forEach(b => {
+    b.classList.toggle('active', b.dataset.pay === _igPay);
+    b.setAttribute('aria-pressed', String(b.dataset.pay === _igPay));
+  });
+  document.getElementById('igOnceBox').classList.toggle('hidden', on);
   document.getElementById('igPlanBody').classList.toggle('hidden', !on);
-  document.getElementById('igPlanBox').classList.toggle('is-on', on);
+  document.getElementById('igPlanCountBox').classList.toggle('hidden', !on);
   igDueHint();
   igPlanCheck();
 }
 function igPlanAdd() {
   const rows = igPlanRaw();
-  const last = rows.map(r => r.month).filter(Boolean).sort().pop();
-  rows.push({ month: last ? planMonthAdd(last, 1) : planMonthAdd(igPlanStartMonth(), 1), amount: '' });
-  igPlanRender(rows);
+  igPlanCountSet(rows.length + 1);
   const inputs = document.querySelectorAll('#igPlanRows input');
-  inputs[inputs.length - 1]?.focus();
+  if (_igPay === 'own') inputs[inputs.length - 1]?.focus();
 }
 function igPlanRemove(i) {
   const rows = igPlanRaw();
   if (rows.length <= 2) return;
   rows.splice(i, 1);
   igPlanRender(rows);
-}
-function igPlanEven() {
-  const total = igPlanTarget();
-  if (!total) { showToast('Enter the amount first', 'error'); return; }
-  const rows = igPlanRaw();
-  const shares = igPlanShares(total, rows.length);
-  igPlanRender(rows.map((r, i) => ({ month: r.month, amount: planMoney(shares[i]) })));
+  if (_igPay === 'even') { igPlanSpread(); igPlanCheck(); }
+  igLiveSoon();
 }
 // On leaving an amount: "5000" → "5,000"
 function igPlanTidy(input) {
@@ -16725,13 +16600,13 @@ function igPlanTidy(input) {
 // What is wrong with the months, or '' when they can go on the invoice
 function igPlanProblem() {
   if (!igPlanOn()) return '';
-  const rows = igPlanRead();
-  if (rows.length < 2) return 'A split payment needs at least two months';
-  if (rows.some(r => !r.month)) return 'Pick a month for each instalment';
-  if (rows.some(r => !(r.amount > 0))) return 'Enter how much is paid in each month, or remove the empty one';
+  const rows = igPlanRead(), sym = igSym();
+  if (rows.length < 2) return 'A split needs at least two payments';
+  if (rows.some(r => !r.month)) return 'Pick a month for each payment';
+  if (rows.some(r => !(r.amount > 0))) return 'Enter how much each payment is, or remove the empty one';
   const total = igPlanTarget(), sum = rows.reduce((t, r) => t + r.amount, 0);
   if (total && Math.abs(sum - total) > 0.005) {
-    return `The months add up to £${planMoney(sum)} but the total due is £${planMoney(total)}. Change an amount or press Split the total evenly.`;
+    return `The payments add up to ${sym}${planMoney(sum)} but the total is ${sym}${planMoney(total)}. Change an amount or press Split evenly.`;
   }
   return '';
 }
@@ -16739,20 +16614,16 @@ function igPlanProblem() {
 function igPlanCheck() {
   const el = document.getElementById('igPlanSum');
   if (!el || !igPlanOn()) return;
-  const rows = igPlanRead();
+  const rows = igPlanRead(), sym = igSym();
   const sum = rows.reduce((t, r) => t + (r.amount || 0), 0), total = igPlanTarget();
-  const months = [...new Set(rows.map(r => r.month).filter(Boolean))];
-  const repeated = months.length < rows.filter(r => r.month).length;
-  const paidCopy = document.getElementById('igPaid').checked && igKind() !== 'agreement';
-  let text, tone = '';
-  if (paidCopy) text = 'A paid copy says paid in full, so the months are not shown on it';
-  else if (!total) text = `${rows.length} months · £${planMoney(sum)} so far. Enter the amount above to check the total.`;
-  else if (Math.abs(sum - total) <= 0.005) { text = `✓ ${rows.length} months add up to the total due, £${planMoney(total)}`; tone = 'is-ok'; }
-  else if (sum < total) { text = `£${planMoney(total - sum)} short of the total due (£${planMoney(total)})`; tone = 'is-warn'; }
-  else { text = `£${planMoney(sum - total)} more than the total due (£${planMoney(total)})`; tone = 'is-warn'; }
-  if (repeated && !paidCopy) text += ' · two instalments are in the same month';
-  if (igKind() === 'agreement' && !paidCopy) text += ' · only shown on the invoice';
-  el.textContent = text;
+  const months = rows.map(r => r.month).filter(Boolean);
+  const say = [];
+  let tone = '';
+  if (!total) say.push('Enter the price above and the payments follow');
+  else if (Math.abs(sum - total) > 0.005) { say.push(`${sym}${planMoney(Math.abs(total - sum))} ${sum < total ? 'short of' : 'more than'} the total, ${sym}${planMoney(total)}`); tone = 'is-warn'; }
+  if (new Set(months).size < months.length) say.push('Two payments are in the same month');
+  if (igPaidCopy()) say.push('A paid copy says paid in full, so the payments are not shown on it');
+  el.textContent = say.map(t => t + '.').join(' ');
   el.className = `ig-plan-sum ${tone}`.trim();
 }
 
@@ -16790,6 +16661,12 @@ function igAgreementDate(ev) {
 }
 
 function previewInvoice() {
+  document.getElementById('igPreviewSheet').innerHTML = igDocPages().join('');
+  openModal('invoicePreviewModal');
+}
+
+// The pages the document will have, as HTML
+function igDocPages() {
   const p = igCollectPayload();
   const amt = esc(p.amount_ex_vat || '—');
   const hasVat = igParseMoney(p.vat_amount) > 0;
@@ -16801,7 +16678,7 @@ function previewInvoice() {
   const missing = t => `<div class="ig-party-missing">${t}</div>`;
 
   // Each page has the template's header (logo, company) and footer (address, page number)
-  const head = `<div class="ig-head"><img src="/logo-mark.png" alt="LPGP">
+  const head = `<div class="ig-head"><img src="/logo-mark.png" alt="LPGP" decoding="sync">
     <div class="ig-head-co"><b>LPGP CONNECT LIMITED</b>lpgpconnect.com</div></div>`;
   const kind = p.doc_kind, withInv = kind !== 'agreement', withAgr = kind !== 'invoice';
   const pageCount = (withInv ? 1 : 0) + (withAgr ? 2 : 0), first = withInv ? 1 : 0;
@@ -16866,7 +16743,7 @@ function previewInvoice() {
             ? `<p class="ig-terms-main">Paid in full${p.paid_date ? ` on ${esc(p.paid_date)}` : ''}${p.paid_method ? ` by ${esc(p.paid_method)}` : ''}. Thank you.</p><p>This invoice is your receipt.</p>`
             : plan.length
             ? `<p class="ig-terms-main">Payment is due in ${plan.length} instalments</p>
-               <div class="ig-sched">${plan.map(r => `<div><span>${esc(planMonthName(r.month))}</span><b>£${planMoney(r.amount, pence)}</b></div>`).join('')}</div>`
+               <div class="ig-sched">${plan.map(r => `<div><span>${esc(planMonthName(r.month))}</span><b>${igSign(p.currency)}${planMoney(r.amount, pence)}</b></div>`).join('')}</div>`
             : due
             ? `<p class="ig-terms-main">Payment is due by ${esc(due)}</p>`
             : `<p class="ig-terms-main">Payment is due within 7 days from invoice date</p>
@@ -16893,7 +16770,7 @@ function previewInvoice() {
             (b.name || b.items.length ? `<div class="ig-pkg-body">${b.name ? `<div class="ig-pkg-name">${esc(b.name)}</div>` : ''}` +
               (b.items.length ? `<ul class="ig-bul">${b.items.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '') + '</div>' : '') + '</div>').join('')
         : '<div class="ig-pkg-h ig-muted">No events or package picked</div>'}
-      <div class="ig-total-cost"><span>TOTAL COST</span><strong>£${amt}${hasVat ? ' plus VAT' : ''}</strong></div>
+      <div class="ig-total-cost"><span>TOTAL COST</span><strong>${igSign(p.currency)}${amt}${hasVat ? ' plus VAT' : ''}</strong></div>
       ${p.additional_notes
         ? `<div class="ig-notes"><div class="ig-lbl">Additional comments</div><div class="ig-comments">${esc(p.additional_notes)}</div></div>`
         : ''}
@@ -16924,11 +16801,12 @@ function previewInvoice() {
     ${foot(first + 2)}
   </div>`;
 
-  document.getElementById('igPreviewSheet').innerHTML =
-    (withInv ? `<div class="ig-pageno">Page 1 — Invoice</div>${page1}` : '') +
-    (withAgr ? `<div class="ig-pageno">Page ${first + 1} — Sponsorship &amp; Benefits</div>${page2}` +
-               `<div class="ig-pageno">Page ${first + 2} — Terms &amp; Signature</div>${page3}` : '');
-  openModal('invoicePreviewModal');
+  const label = (n, text) => (pageCount > 1 ? `<div class="ig-pageno">Page ${n}: ${text}</div>` : '');
+  return [
+    withInv && label(1, 'invoice') + page1,
+    withAgr && label(first + 1, 'what they get') + page2,
+    withAgr && label(first + 2, 'terms and signature') + page3,
+  ].filter(Boolean);
 }
 
 function igPaidChanged() {
@@ -16938,12 +16816,13 @@ function igPaidChanged() {
   if (on && !document.getElementById('igPaidDate').value) document.getElementById('igPaidDate').value = today();
   igDueHint();
   igPlanCheck();
+  igLiveSoon();
 }
 
 // What to make: 'both' (invoice and agreement), 'invoice' or 'agreement'
 // The sign printed before an amount, as the generator prints it.
 function igSign(cur) {
-  return ({ GBP: '£', USD: '$', EUR: '€', CHF: 'CHF ' })[String(cur || 'GBP').toUpperCase()] || '£';
+  return ({ GBP: '£', USD: '$', EUR: '€', CHF: 'CHF ', AED: 'AED ', PHP: '₱' })[String(cur || 'GBP').toUpperCase()] || '£';
 }
 function igKind() {
   return document.querySelector('input[name="igKind"]:checked')?.value || 'both';
@@ -16952,6 +16831,7 @@ function igKind() {
 function igKindChanged() {
   document.getElementById('igPaidBox').classList.toggle('hidden', igKind() === 'agreement');
   igPaidChanged();
+  igSaveLabels();
 }
 // The file name says which part it is: …680.docx, …680-INVOICE-PAID.docx, …680-AGREEMENT.docx
 function igFileName(p) {
@@ -16964,108 +16844,165 @@ function igUkDate(iso) {
   return m ? `${m[3]}/${m[2]}/${m[1]}` : '';
 }
 
-// "08/12/2026" → "2026-12-08"; '' when it is not a date
-function igIsoDate(uk) {
-  const m = String(uk || '').trim().match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})$/);
-  if (!m) return '';
-  const d = new Date(Date.UTC(+m[3], +m[2] - 1, +m[1]));
-  return d.getUTCMonth() === +m[2] - 1 ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : '';
+// The events and packages as they go on the deal. Events typed in by hand are
+// on the document only (a deal links to events in the list).
+function igEventPackages(amount) {
+  const sel = igSelected().filter(s => s.ev);
+  const label = document.getElementById('igPackageLabel').value.trim();
+  const details = document.getElementById('igPackageDetails').value.trim();
+  return sel.map(s => {
+    const r = _igRows[s.key] || {};
+    return _igSplit
+      ? { event_id: s.ev.id, amount: igParseMoney(r.amount), package_label: String(r.label || '').trim(), package_details: String(r.details || '').trim() }
+      : { event_id: s.ev.id, amount: dealEvenShare(amount, sel.length), package_label: label, package_details: details };
+  });
 }
 
-// Save & generate: what the invoice says goes back on the deal. Events typed
-// in by hand are on the invoice only (the deal links to events in the list).
+// Save the deal with everything on the page. Returns the deal's id, or 0 when it
+// could not be saved (and says why).
 async function igSaveToDeal(p) {
-  const dealId = parseInt(document.getElementById('igDealId').value, 10);
-  const amount = igParseMoney(document.getElementById('igAmountExVat').value);
-  const vat = document.getElementById('igVatAmount').value.trim();
-  const body = { invoice_number: p.invoice_number, amount, tax_vat: vat ? igParseMoney(vat) : null,
+  const id = parseInt(document.getElementById('igDealId').value, 10) || 0;
+  const val = x => document.getElementById(x).value;
+  const amount = igParseMoney(val('igAmountExVat')), vat = val('igVatAmount').trim();
+  const plan = igPlanOn() ? igPlanRead() : [];
+  const body = {
+    invoice_number: p.invoice_number, amount, tax_vat: vat ? igParseMoney(vat) : null,
     contact_name: p.contact_name, contact_email: p.email, contact_address: p.address,
-    invoice_company: p.company_name, invoice_notes: p.additional_notes };
-  // From the staff portal the date goes on only with an invoice number, so
-  // saving the contact details alone leaves the deal open to change
-  if (igIsoDate(p.date) && (!_igStaff || p.invoice_number)) body.invoice_date = igIsoDate(p.date);
-  if (!p.paid) {
+    invoice_company: p.company_name, invoice_notes: p.additional_notes,
     // A split payment is paid in full by the end of its last month
-    const plan = igPlanOn() ? igPlanRead() : [];
-    body.payment_plan = plan.length ? plan : null;
-    body.payment_due = plan.length ? planMonthEnd(plan.map(r => r.month).sort().pop()) : (p.payment_due || null);
-  }
-  if (_igEventsLoaded) {
-    const sel = igSelected().filter(s => s.ev);
-    const label = document.getElementById('igPackageLabel').value.trim();
-    const details = document.getElementById('igPackageDetails').value.trim();
-    body.event_packages = sel.map(s => {
-      const r = _igRows[s.key] || {};
-      return _igSplit
-        ? { event_id: s.ev.id, amount: parseFloat(r.amount) || 0, package_label: String(r.label || '').trim(), package_details: String(r.details || '').trim() }
-        : { event_id: s.ev.id, amount: dealEvenShare(amount, sel.length), package_label: label, package_details: details };
+    payment_plan: plan.length ? plan : null,
+    payment_due: plan.length ? planMonthEnd(plan.map(r => r.month).sort().pop()) : (p.payment_due || null),
+  };
+  if (_igEventsLoaded) body.event_packages = igEventPackages(amount);
+  let url, method;
+  if (_igStaff) {
+    // The date goes on only with an invoice number, so saving the contact
+    // details alone leaves the deal open to change
+    if (val('igDate') && p.invoice_number) body.invoice_date = val('igDate');
+    url = `/api/my-deals/${id}/invoice-details`; method = 'PATCH';
+  } else {
+    const company = val('dealCompany').trim(), was = _igDeal || {}, period = getDealPeriod();
+    Object.assign(body, {
+      company,
+      // A deal's title is its company unless it was given one of its own
+      title: was.title && was.title !== was.company ? was.title : company,
+      initials: val('dealInitials').trim().toUpperCase(),
+      sales_employee_id: parseInt(val('dealSoldBy'), 10) || null,
+      currency: val('dealCurrency'), stage: val('dealStage') || 'Prospect',
+      invoice_date: val('igDate') || null,
+      deal_month: period.deal_month, fiscal_year: period.fiscal_year,
+      bank: val('dealBank'), notes: val('dealNotes').trim(),
+      invoice_agreement_sent: val('dealInvSent') === 'true', signature_received: val('dealSigReceived') === 'true',
     });
+    if (_igEventsLoaded) body.event_ids = body.event_packages.map(e => e.event_id);
+    if (_dealInv1) { body.invoice1_name = _dealInv1.name; body.invoice1_data = _dealInv1.data; }
+    if (_dealInv2) { body.invoice2_name = _dealInv2.name; body.invoice2_data = _dealInv2.data; }
+    url = id ? `/api/deals/${id}` : '/api/deals'; method = id ? 'PUT' : 'POST';
   }
-  const r = await fetch(_igStaff ? `/api/my-deals/${dealId}/invoice-details` : `/api/deals/${dealId}/invoice-details`, {
-    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-  }).catch(() => null);
+  const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
   const out = r ? await r.json().catch(() => ({})) : {};
-  if (!r || !r.ok) { showToast(out.error || 'Could not save to the deal', 'error'); return false; }
-  // Opened again before the list reloads, the window still shows what was saved
-  const deal = _igDeal && _igDeal.id === dealId ? _igDeal : null;
+  if (!r || !r.ok) { showToast(out.error || 'Could not save the deal', 'error'); return 0; }
+  // Opened again before the list reloads, the page still shows what was saved
+  const deal = _igDeal;
   if (deal) {
-    const own = String(deal.company || deal.title || '').trim().toLowerCase();
+    const own = String(body.company || deal.company || deal.title || '').trim().toLowerCase();
     Object.assign(deal, { contact_name: body.contact_name, contact_email: body.contact_email, contact_address: body.contact_address,
-      invoice_notes: body.invoice_notes, invoice_company: body.invoice_company.toLowerCase() === own ? '' : body.invoice_company });
-    if ('payment_plan' in body) Object.assign(deal, { payment_plan: body.payment_plan, payment_due: body.payment_due });
+      invoice_notes: body.invoice_notes, invoice_company: body.invoice_company.toLowerCase() === own ? '' : body.invoice_company,
+      payment_plan: body.payment_plan, payment_due: body.payment_due });
   }
-  return true;
+  // From here a second press saves the same deal rather than adding another
+  const saved = id || out.id || 0;
+  document.getElementById('igDealId').value = saved || '';
+  _igSnap = igSnapshot(); _igPlanSig = igPlanSig();
+  return saved;
 }
 
-// Save: what the invoice says goes on the deal, nothing is downloaded.
-// Save & generate: the same, then what was picked under What to make downloads.
+// The document as it stands on the page, downloaded as a Word file
+async function igMakeDoc(payload) {
+  const res = await fetch(_igStaff ? `/api/my-deals/${_igDeal.id}/document` : '/api/generate-invoice', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+  }).catch(() => null);
+  if (!res || !res.ok) return '';
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileNameOnce(igFileName(payload));
+  a.click();
+  URL.revokeObjectURL(url);
+  return payload.doc_kind === 'agreement' ? 'Agreement downloaded'
+    : payload.doc_kind === 'invoice' ? (payload.paid ? 'Paid invoice downloaded' : 'Invoice downloaded')
+    : (payload.paid ? 'Paid copy downloaded' : 'Invoice and agreement downloaded');
+}
+
+// An invoice made with no date on it is dated today
+function igDateNow() {
+  const el = document.getElementById('igDate');
+  if (el.value || igKind() === 'agreement') return;
+  el.value = dealTodayIso();
+  autofillDealMonth();
+  igLive();
+}
+// Download: the document shown, without saving the deal
+async function igDownloadNow() {
+  igDateNow();
+  const issue = igPaidCopy() ? '' : igPlanProblem();
+  if (issue) { showToast(issue, 'error'); return; }
+  const btn = document.getElementById('igDownloadBtn');
+  btn.disabled = true;
+  try {
+    const made = await igMakeDoc(igCollectPayload());
+    if (!made) showToast('The document could not be made', 'error');
+    else showToast(igDirty() ? `${made}. The changes on this page are not saved to the deal yet.` : made, 'success', igDirty() ? 6000 : 4000);
+  } finally { btn.disabled = false; }
+}
+
+// Save deal: everything on the page goes on the deal, nothing is downloaded.
+// Save and make invoice: the same, then the document shown downloads.
 async function generateInvoice(download) {
-  const paidCopy = document.getElementById('igPaid').checked && igKind() !== 'agreement';
-  const planIssue = paidCopy ? '' : igPlanProblem();
-  if (planIssue) { showToast(planIssue, 'error'); return; }
+  if (download && !_igLocked) igDateNow();
   const payload = igCollectPayload();
+  if (!_igLocked) {
+    if (!_igStaff && !document.getElementById('dealCompany').value.trim()) {
+      showToast('Type the company name first', 'error');
+      document.getElementById('dealCompany').focus();
+      return;
+    }
+    // Payments that no longer add up stop the invoice, and stop a save that changed them;
+    // anything else on the deal can still be saved
+    const issue = igPlanProblem();
+    if (issue && (download && !igPaidCopy() || igPlanSig() !== _igPlanSig)) { showToast(issue, 'error', 6000); return; }
+  }
   // Staff portal: an invoice number makes the deal invoiced, theirs no longer to change
   if (_igStaff && !_igLocked && payload.invoice_number && !(await showConfirm(
     `Save invoice ${payload.invoice_number} on the ${_igDeal.company} deal? It then counts as invoiced, and only the office can change it.`))) return;
-  const btns = ['igSaveBtn', 'igSaveGenBtn'].map(x => document.getElementById(x));
-  const btn = btns[download ? 1 : 0];
-  const label = btn.innerHTML;
+  const btns = ['igSaveBtn', 'igSaveGenBtn', 'igDownloadBtn', 'igWithdrawBtn'].map(x => document.getElementById(x));
+  const btn = btns[download ? 1 : 0], fresh = !_igDeal;
   btns.forEach(b => { b.disabled = true; });
-  btn.textContent = _igLocked ? 'Making…' : 'Saving…';
-  const reload = () => (_igStaff ? loadMyDealsPage() : loadDeals());
-
+  btn.textContent = _igLocked ? 'Making' : 'Saving';
+  const reload = () => { if (_igStaff) loadMyDealsPage(); else { loadDeals(); loadPortfolio(); } };
   try {
     if (!_igLocked && !(await igSaveToDeal(payload))) return;
     if (!download) {
-      showToast('Saved to the deal', 'success');
+      showToast(fresh ? 'Deal added' : 'Deal saved', 'success');
       closeInvoiceGenModal();
       reload();
       return;
     }
-    btn.textContent = 'Generating…';
-    const res = await fetch(_igStaff ? `/api/my-deals/${_igDeal.id}/document` : '/api/generate-invoice', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-    if (!res.ok) { showToast(_igLocked ? 'The document could not be made' : 'Saved to the deal, but the document could not be made', 'error'); if (!_igLocked) reload(); return; }
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileNameOnce(igFileName(payload));
-    a.click();
-    URL.revokeObjectURL(url);
-    const made = payload.doc_kind === 'agreement' ? 'Agreement downloaded'
-      : payload.doc_kind === 'invoice' ? (payload.paid ? 'Paid invoice downloaded' : 'Invoice downloaded')
-      : (payload.paid ? 'Paid copy downloaded' : 'Invoice and agreement downloaded');
-    showToast(_igLocked ? made : `Saved to the deal. ${made}`, 'success');
+    btn.textContent = 'Making';
+    const made = await igMakeDoc(payload);
+    if (!made) {
+      showToast(_igLocked ? 'The document could not be made' : 'The deal is saved, but the document could not be made', 'error');
+      if (!_igLocked) reload();
+      return;
+    }
+    showToast(_igLocked ? made : `Deal saved. ${made}`, 'success');
     closeInvoiceGenModal();
     if (!_igLocked) reload();
-  } catch { showToast(download ? 'Generation failed' : 'Could not save to the deal', 'error'); }
+  } catch { showToast(download ? 'The document could not be made' : 'Could not save the deal', 'error'); }
   finally {
     btns.forEach(b => { b.disabled = false; });
-    btn.innerHTML = label;
+    document.getElementById('igSaveBtn').textContent = 'Save deal';
+    igSaveLabels();
   }
 }
 
@@ -19023,7 +18960,7 @@ function acctOpen(key) {
       ${c ? `<p><b>${esc(c.name || '—')}</b>${c.title ? ` <span class="acct-m-sub">${esc(c.title)}</span>` : ''}${c.primary ? ' <span class="acct-tier">Primary</span>' : ''}</p>
         <p class="acct-m-lines">${c.email ? `<button type="button" class="acct-copy" onclick="acctCopy(${esc(JSON.stringify(c.email))})" title="Copy the email">${esc(c.email)} <span aria-hidden="true">⧉</span></button>` : ''}${c.phone ? `<a class="acct-copy" href="tel:${esc(c.phone.replace(/[^\d+]/g, ''))}">${esc(c.phone)}</a>` : ''}</p>
         ${c.address ? `<p class="acct-m-sub">${esc(c.address).replace(/\n/g, ', ')}</p>` : ''}${c.from === 'sheet' ? '<p class="acct-m-sub">The name the finance sheet gives.</p>' : ''}`
-        : '<p class="acct-none">No contact on file. The invoice window keeps who an invoice is for on the deal.</p>'}
+        : '<p class="acct-none">No contact on file. Who an invoice goes to is kept on the deal.</p>'}
     </div>
     ${chartHtml}
     ${years.filter(y => y === selYear).map(yearBlock).join('')}

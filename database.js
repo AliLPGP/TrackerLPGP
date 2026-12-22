@@ -753,7 +753,7 @@ async function runMigrations() {
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 )`);
 
-  // Deals a seller withdrew from the staff portal, with their reason. The
+  // Deals withdrawn by their seller (staff portal) or the office, with the reason. The
   // deal itself leaves the Deal Tracker; this copy lets the office see what
   // went and why, and put it back. `deal` is the whole deals row as it was.
   await sql(`CREATE TABLE IF NOT EXISTS withdrawn_deals (
@@ -773,6 +773,8 @@ async function runMigrations() {
   withdrawn_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   office_seen BOOLEAN NOT NULL DEFAULT FALSE
 )`);
+  // Set when the office withdrew it from the deal's page: who did ('' = the seller)
+  await sql(`ALTER TABLE withdrawn_deals ADD COLUMN IF NOT EXISTS withdrawn_by TEXT NOT NULL DEFAULT ''`);
 }
 
 module.exports = { sql, initDb };
