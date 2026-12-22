@@ -9,6 +9,7 @@ const PizZip = require('pizzip');
 const Docxtemplater = require('docxtemplater');
 const { sql, initDb } = require('./database');
 const { registerWasteman } = require('./wasteman');
+const { createFxRates } = require('./fx-rates');
 const { createBridgeRouter } = require('./bridge');
 const { createCrmAccounts } = require('./crm-accounts');
 const { createProgrammeRouter, leaveOutProgrammeEntry, applyConfirmedDates } = require('./programme-routes');
@@ -959,8 +960,15 @@ app.get('/api/me', requireAuth, async (req, res) => {
     return res.json({ role: 'employee', employee_id: req.user.employee_id, name: req.user.name, email: req.user.email, employment_type });
   }
   const role = req.user.role || 'admin';
-  // `pages`: which of the pages on offer this sign-in can open (the menu follows it)
-  res.json({ username: req.user.username, role, pages: role === 'admin' ? ROLE_PAGES.map(p => p.key) : [...(req.user.pages || [])] });
+  // `pages`: which of the pages on offer this sign-in can open (the menu follows it).
+  // `fx`: this month's exchange rates, for the figures shown in pounds
+  res.json({ username: req.user.username, role, pages: role === 'admin' ? ROLE_PAGES.map(p => p.key) : [...(req.user.pages || [])], fx: await fxRates() });
+});
+
+// Exchange rates to the pound, checked once a month and kept in the settings (fx-rates.js)
+const fxRates = createFxRates({
+  load: async () => (await q(`SELECT value FROM app_settings WHERE key = 'fx_rates'`)).rows[0]?.value,
+  save: text => q(`INSERT INTO app_settings (key, value) VALUES ('fx_rates', ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [text]),
 });
 
 // What the manager and the accounts sign-in can open: read and changed by the admin only
@@ -2617,8 +2625,6 @@ app.get('/api/hotel-expenses', requireAuth, requirePage('hotels'), async (req, r
 // ── Other costs of an event: staff hotel rooms, flights, printing, anything else ──
 const HOTEL_COST_COLS = 'id, hotel_expense_id, category, description, amount, currency, paid, invoice_name, vat_status, vat_amount, vat_source';
 const { readInvoiceVat } = require('./invoice-vat');
-// Rough pound rates, as the Hotels page uses, to add up an event's payments made in several currencies
-const HOTEL_GBP_RATE = { GBP: 1, USD: 0.787, EUR: 0.855, CHF: 0.885, AED: 0.2141, CAD: 0.58, AUD: 0.52 };
 const HOTEL_COST_CURRENCIES = ['USD', 'GBP', 'EUR', 'CHF', 'AED', 'CAD', 'AUD'];
 // What a cost may be set to, cleaned; an error message when something is wrong
 function hotelCostFields(body = {}) {
@@ -2652,8 +2658,10 @@ async function hotelEventDerive(eventId) {
   const ev = (await q('SELECT id, currency, costs_moved FROM hotel_expenses WHERE id=?', [eventId])).rows[0];
   if (!ev || !ev.costs_moved) return;
   const { rows } = await q('SELECT amount, currency FROM hotel_event_costs WHERE hotel_expense_id=? AND paid', [eventId]);
-  const cur = HOTEL_GBP_RATE[ev.currency] ? ev.currency : 'USD';
-  const paid = rows.reduce((s, r) => s + (parseFloat(r.amount) || 0) * (HOTEL_GBP_RATE[r.currency] || HOTEL_GBP_RATE.USD) / HOTEL_GBP_RATE[cur], 0);
+  const cur = HOTEL_COST_CURRENCIES.includes(ev.currency) ? ev.currency : 'USD';
+  // Payments made in several currencies are added up at this month's rates, as the Hotels page does
+  const { rates } = await fxRates();
+  const paid = rows.reduce((s, r) => s + (parseFloat(r.amount) || 0) * (r.currency === cur ? 1 : (rates[r.currency] || rates.USD) / rates[cur]), 0);
   await q('UPDATE hotel_expenses SET paid_amount=?, paid_currency=? WHERE id=?', [paid ? Math.round(paid * 100) / 100 : null, cur, eventId]);
 }
 // What had been paid so far on an event becomes a paid Hotel expense under it
@@ -5486,7 +5494,7 @@ async function wmSaveMemory(key, value) {
 }
 
 // ── Wasteman AI assistant (admin-only) ────────────────────────────────────
-registerWasteman(app, { requireAuth, requireAdmin, db: {
+registerWasteman(app, { requireAuth, requireAdmin, fxRates, db: {
   q,
   getSalaryOverview:    salaryOverview,
   getPortfolioEvents:   portfolioEventsWithTotals,
