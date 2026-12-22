@@ -4087,8 +4087,16 @@ async function setDealSalesPerson(dealId, empId) {
   await q('UPDATE deals SET sales_employee_id=(SELECT id FROM employees WHERE id=?) WHERE id=?', [id, dealId]);
 }
 
+// A deal's own page saves the deal and its invoice together: who the invoice is
+// for and how it is paid go through the same checks as the invoice details.
+const DEAL_INVOICE_FIELDS = ['contact_name', 'contact_email', 'contact_address', 'invoice_company', 'invoice_notes', 'payment_plan'];
+const dealInvoicePart = b => Object.fromEntries(DEAL_INVOICE_FIELDS.filter(k => k in b).map(k => [k, b[k]]));
+const dealPlanError = b => ('payment_plan' in b ? paymentPlan.cleanPlan(b.payment_plan).error || '' : '');
+
 app.post('/api/deals', requireAuth, requirePage('deals'), async (req, res) => {
   try {
+    const planError = dealPlanError(req.body || {});
+    if (planError) return res.status(400).json({ error: planError });
     const { title, company, contact_name, amount, currency, stage, event_ids, event_packages, notes,
             invoice1_name, invoice1_data, invoice2_name, invoice2_data,
             paid_inc_vat, tax_vat, invoice_date, paid_date, bank, invoice_number,
@@ -4122,11 +4130,15 @@ app.post('/api/deals', requireAuth, requirePage('deals'), async (req, res) => {
       await q('UPDATE deals SET payment_due=? WHERE id=?', [dealDate(req.body.payment_due), deal.id]);
       deal.payment_due = dealDate(req.body.payment_due);
     }
+    const part = dealInvoicePart(req.body);
+    if (Object.keys(part).length) await saveInvoiceDetails(deal.id, part);
     res.json(deal);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 app.put('/api/deals/:id', requireAuth, requirePage('deals'), async (req, res) => {
   try {
+    const planError = dealPlanError(req.body || {});
+    if (planError) return res.status(400).json({ error: planError });
     const { title, company, contact_name, amount, currency, stage, event_ids, event_packages, notes,
             invoice1_name, invoice1_data, invoice2_name, invoice2_data,
             paid_inc_vat, tax_vat, invoice_date, paid_date, bank, invoice_number,
@@ -4148,7 +4160,7 @@ app.put('/api/deals/:id', requireAuth, requirePage('deals'), async (req, res) =>
       [title, company||'', 'contact_name' in req.body, String(contact_name || '').trim().slice(0, 120), parseFloat(amount)||0, currency||'GBP',
        stage||'Prospect', notes||'',
        invoice1_name||null, invoice1_data||null, invoice2_name||null, invoice2_data||null,
-       // Paid so far is recorded in the table; the deal window leaves it as it is
+       // Paid so far is recorded in the table; the deal's page leaves it as it is
        'paid_inc_vat' in req.body, paid_inc_vat != null ? parseFloat(paid_inc_vat) : null,
        tax_vat != null ? parseFloat(tax_vat) : null,
        invoice_date||null, 'paid_date' in req.body, paid_date||null, bank||'', invoice_number||'',
@@ -4163,6 +4175,8 @@ app.put('/api/deals/:id', requireAuth, requirePage('deals'), async (req, res) =>
       await insertDealEvents(req.params.id, amount, event_ids, event_packages, previous);
     }
     if ('sales_employee_id' in req.body) await setDealSalesPerson(req.params.id, req.body.sales_employee_id);
+    const part = dealInvoicePart(req.body);
+    if (Object.keys(part).length) await saveInvoiceDetails(req.params.id, part);
     res.json(rows[0]);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -4255,10 +4269,12 @@ app.post('/api/sellers/aliases', requireAuth, requirePage('deals'), async (req, 
 });
 // The currencies an invoice can be made in, with the sign printed before each amount.
 const INVOICE_CURRENCIES = { GBP: '£', USD: '$', EUR: '€', CHF: 'CHF ' };
-// Save & generate in the invoice window: the invoice number and date, the
+// Every sign a document can print: those, and the other currencies a deal can be in
+const DOCUMENT_SIGNS = { ...INVOICE_CURRENCIES, AED: 'AED ', PHP: '₱' };
+// From the deal's page: the invoice number and date, the
 // amount and VAT, the payment due date or split payment, and the events with
 // their packages go back on the deal. Only what is sent changes.
-// What the invoice window saves on a deal: who it is for, the number, the
+// What the deal's page saves with it: who it is for, the number, the
 // dates, the amount and VAT, the events and packages. The ops panel's own
 // window and the sales CRM (through the bridge) both save through this.
 async function saveInvoiceDetails(id, b) {
@@ -4312,7 +4328,7 @@ async function saveInvoiceDetails(id, b) {
       const previous = await dealPackageDetails(deal.id);
       await q('DELETE FROM deal_events WHERE deal_id=?', [deal.id]);
       await insertDealEvents(deal.id, amount, [], pkgs, previous);
-      // The year tab follows the events, as when the deal window is saved
+      // The year tab follows the events, as when the deal's page is saved
       const fy = await programmeYearForEvents(pkgs.map(p => p.event_id));
       if (Number.isInteger(fy)) await q('UPDATE deals SET fiscal_year=? WHERE id=?', [fy, deal.id]);
     }
@@ -4711,7 +4727,7 @@ function myDealShape(d) {
     tax_vat: d.tax_vat == null ? null : parseFloat(d.tax_vat),
     cancelled: !!d.stage_cancelled, from_portal: !!d.from_portal, created_at: d.created_at,
     events: d.events || [], locked: myDealLocked(d),
-    // What the invoice window fills in from the deal
+    // What the invoice fills in from the deal
     title: d.title || '', contact_email: d.contact_email || '', contact_address: d.contact_address || '',
     invoice_company: d.invoice_company || '', invoice_notes: d.invoice_notes || '',
     payment_due: d.payment_due || null, payment_plan: d.payment_plan || null, bank: d.bank || '',
@@ -4788,7 +4804,7 @@ app.get('/api/my-deals', requireAuth, async (req, res) => {
       isSalesStaff(empId),
       q(`SELECT id, name, event_date, date_tbc, programme_year, location, producer, programme_key FROM portfolio_events
           ORDER BY event_date NULLS LAST, name`),
-      q(`SELECT id, company, amount, currency, deal_month, fiscal_year, events, reason, withdrawn_at
+      q(`SELECT id, company, amount, currency, deal_month, fiscal_year, events, reason, withdrawn_at, withdrawn_by
            FROM withdrawn_deals WHERE sales_employee_id=? ORDER BY withdrawn_at DESC`, [empId]),
     ]);
     // Each event's brochure series, so the seller can pick a package and its price
@@ -4839,9 +4855,34 @@ app.put('/api/my-deals/:id', requireAuth, async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// Withdraw: the seller says why. The deal leaves the Deal Tracker (so no total
-// counts it) and a copy goes to Withdrawn deals, where the office sees what
-// went and why, and can put it back.
+// Withdraw: whoever does it says why. The deal leaves the Deal Tracker (so no
+// total counts it) and a copy goes to Withdrawn deals, where the office sees
+// what went and why, and can put it back.
+async function moveToWithdrawn(deal, events, { reason, sales_name, withdrawn_by = '' }) {
+  await q(`INSERT INTO withdrawn_deals (deal_id, company, amount, currency, tax_vat, deal_month, fiscal_year,
+             sales_employee_id, sales_name, events, deal, reason, withdrawn_by, office_seen)
+           VALUES (?,?,?,?,?,?,?,?,?,?::jsonb,?::jsonb,?,?,?)`,
+    [deal.id, deal.company || deal.title || '', deal.amount, deal.currency || 'GBP', deal.tax_vat, deal.deal_month || '',
+     Number.isInteger(deal.fiscal_year) ? deal.fiscal_year : null, deal.sales_employee_id, sales_name,
+     JSON.stringify(events || []), JSON.stringify(deal), reason, withdrawn_by, !!withdrawn_by]);
+  await q('DELETE FROM deals WHERE id=?', [deal.id]);
+}
+// The office withdraws a deal from its page, invoiced or not: nothing to tell
+// the office about, so it is marked seen, with who did it.
+app.post('/api/deals/:id/withdraw', requireAuth, requirePage('deals'), async (req, res) => {
+  try {
+    const reason = String((req.body && req.body.reason) || '').trim().slice(0, 1000);
+    if (reason.length < 3) return res.status(400).json({ error: 'Say why the deal is being withdrawn' });
+    const { rows: [deal] } = await q('SELECT * FROM deals WHERE id=?', [parseInt(req.params.id, 10) || 0]);
+    if (!deal) return res.status(404).json({ error: 'Not found' });
+    const { rows: events } = await q(`SELECT de.event_id, pe.name AS event_name, de.allocated_amount, de.package_label, de.package_details
+                                        FROM deal_events de LEFT JOIN portfolio_events pe ON pe.id = de.event_id
+                                       WHERE de.deal_id=? ORDER BY pe.event_date, pe.name`, [deal.id]);
+    const { rows: [seller] } = await q('SELECT name FROM employees WHERE id=?', [deal.sales_employee_id]);
+    await moveToWithdrawn(deal, events, { reason, sales_name: (seller && seller.name) || '', withdrawn_by: req.admin.name || req.admin.username || 'the office' });
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 async function withdrawMyDeal(req, res) {
   try {
     const empId = myDealEmployeeId(req);
@@ -4854,13 +4895,7 @@ async function withdrawMyDeal(req, res) {
     const { rows: [deal] } = await q('SELECT * FROM deals WHERE id=? AND sales_employee_id=?', [cur.id, empId]);
     if (!deal) return res.status(404).json({ error: 'Not found' });
     const { rows: [me] } = await q('SELECT name FROM employees WHERE id=?', [empId]);
-    await q(`INSERT INTO withdrawn_deals (deal_id, company, amount, currency, tax_vat, deal_month, fiscal_year,
-               sales_employee_id, sales_name, events, deal, reason)
-             VALUES (?,?,?,?,?,?,?,?,?,?::jsonb,?::jsonb,?)`,
-      [deal.id, cur.company, cur.amount, cur.currency, cur.tax_vat, cur.deal_month || '',
-       Number.isInteger(deal.fiscal_year) ? deal.fiscal_year : null, empId, (me && me.name) || '',
-       JSON.stringify(cur.events || []), JSON.stringify(deal), reason]);
-    await q('DELETE FROM deals WHERE id=? AND sales_employee_id=?', [cur.id, empId]);
+    await moveToWithdrawn(deal, cur.events, { reason, sales_name: (me && me.name) || '' });
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 }
@@ -4873,7 +4908,7 @@ function withdrawnShape(r) {
     currency: r.currency || 'GBP', tax_vat: r.tax_vat == null ? null : parseFloat(r.tax_vat),
     deal_month: r.deal_month || '', fiscal_year: r.fiscal_year, sales_employee_id: r.sales_employee_id,
     sales_name: r.sales_name || '', events: Array.isArray(r.events) ? r.events : [], reason: r.reason || '',
-    withdrawn_at: r.withdrawn_at, office_seen: !!r.office_seen,
+    withdrawn_at: r.withdrawn_at, withdrawn_by: r.withdrawn_by || '', office_seen: !!r.office_seen,
   };
 }
 
@@ -4928,7 +4963,7 @@ app.post('/api/my-deals/:id/document', requireAuth, async (req, res) => {
 app.get('/api/deals/withdrawn', requireAuth, requirePage('deals'), async (_req, res) => {
   try {
     const { rows } = await q(`SELECT id, deal_id, company, amount, currency, tax_vat, deal_month, fiscal_year, sales_employee_id,
-                                     sales_name, events, reason, withdrawn_at, office_seen
+                                     sales_name, events, reason, withdrawn_at, withdrawn_by, office_seen
                                 FROM withdrawn_deals ORDER BY withdrawn_at DESC`);
     res.json(rows.map(withdrawnShape));
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -5355,7 +5390,7 @@ function agreementEventDate(ev) {
   const day = AGREEMENT_DAYS[new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).getUTCDay()];
   return `${day} ${+m[3]} ${month} ${m[1]}`;
 }
-// Each event's date for the agreement. The invoice window sends the dates of
+// Each event's date for the agreement. The deal's page sends the dates of
 // the events it picked (event_info); the CRM sends names only, so any event
 // without one is looked up in the event list by name: the next one to come
 // when the name is on several, else the latest.
@@ -5386,7 +5421,7 @@ async function withEventDates(body = {}) {
   return { ...body, event_info: info };
 }
 
-// The invoice and agreement as a Word file, from what the invoice window
+// The invoice and agreement as a Word file, from what the deal's page
 // collected. The ops panel and the sales CRM (through the bridge) both make
 // their documents here, so the two are the same file.
 function renderInvoiceDoc(body = {}) {
@@ -5445,7 +5480,7 @@ function renderInvoiceDoc(body = {}) {
     const terms_extra = paid ? ['This invoice is your receipt.']
       : schedule.length || due ? [] : ['Immediate payment is due if booking has been made 30 days prior to the start of the conference date.'];
     // The sign before every amount: pounds unless the deal is invoiced in another currency.
-    const currency_symbol = INVOICE_CURRENCIES[String(body.currency || '').trim().toUpperCase()] || '£';
+    const currency_symbol = DOCUMENT_SIGNS[String(body.currency || '').trim().toUpperCase()] || '£';
     doc.render({ currency_symbol, contact_name, company_name, address, email, invoice_number, date,
       events, show_invoice, show_agreement, items_note, boxes,
       package_heading: boxes.length > 1 ? 'Your packages' : boxes.length ? 'Your package' : '',

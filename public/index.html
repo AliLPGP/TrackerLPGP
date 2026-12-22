@@ -174,11 +174,15 @@
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4M12 7v6M9 10l3 3 3-3"/></svg>
           <span>Install app</span>
         </button>
-        <button type="button" class="theme-toggle-btn" id="themeToggleBtn" onclick="toggleTheme()">
+        <button type="button" class="theme-toggle-btn menu-place-btn" id="menuPlaceBtn" title="Put the menu across the top">
+          <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="mp-top" d="M3 3.5h14v13H3zM3 7.5h14"/><path class="mp-left" d="M3 3.5h14v13H3zM8 3.5v13"/></svg>
+          <span id="menuPlaceText">Menu across the top</span>
+        </button>
+        <button type="button" class="theme-toggle-btn" id="themeToggleBtn" title="Light or dark mode" onclick="toggleTheme()">
           <span id="themeToggleIcon" aria-hidden="true"></span>
           <span id="themeToggleLabel">Dark mode</span>
         </button>
-        <button type="button" class="theme-toggle-btn" id="logoutBtn">
+        <button type="button" class="theme-toggle-btn" id="logoutBtn" title="Sign out">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
           <span class="nav-label">Sign out</span>
         </button>
@@ -1732,172 +1736,6 @@
   </div>
 </div>
 
-<!-- ══ MODAL: Deal ══ -->
-<!-- ══ MODAL: Deal ══ -->
-<div class="modal-overlay" id="dealModal">
-  <div class="modal deal-modal-redesign dm">
-    <div class="modal-header dm-head">
-      <div>
-        <h2 id="dealModalTitle">Add deal</h2>
-        <p class="dm-sub">Amounts are in the deal's currency</p>
-      </div>
-      <button class="modal-close" onclick="closeModal('dealModal')" aria-label="Close">✕</button>
-    </div>
-    <input type="hidden" id="dealEditId">
-    <input type="hidden" id="dealTitle">
-    <input type="hidden" id="dealStage" value="Prospect">
-    <input type="hidden" id="dealPaidDate">
-    <input type="hidden" id="dealInvSent" value="false">
-    <input type="hidden" id="dealSigReceived" value="false">
-
-    <div class="dm-body">
-
-      <!-- Who, and when. Two years that are usually the same and sometimes are
-           not: the month the deal was signed, and the programme year it is for.
-           A deal signed in September 2026 for a 2027 event is a 2027 deal. -->
-      <section class="dm-sec">
-        <h3 class="dm-sec-title">Client</h3>
-        <div class="dm-row dm-row--company">
-          <div class="dm-field">
-            <label for="dealCompany">Company</label>
-            <input type="text" id="dealCompany" placeholder="Company name">
-          </div>
-          <div class="dm-field">
-            <label for="dealSoldBy">Sold by</label>
-            <select id="dealSoldBy" data-search="person" onchange="dealSoldByChanged()"><option value="">Not set</option></select>
-            <div class="dm-hint" id="dealSoldByHint"></div>
-          </div>
-        </div>
-        <!-- The initials the table shows: set from whoever is picked in Sold by -->
-        <input type="hidden" id="dealInitials">
-        <div class="dm-row dm-row--2">
-          <div class="dm-field">
-            <label for="dealPeriodMonth">Month signed</label>
-            <div class="deal-period" title="When the deal was signed. Used by the month range filter and shown in the Month column.">
-              <select id="dealPeriodMonth" onchange="onDealPeriodChange()"></select>
-              <select id="dealPeriodYear" onchange="onDealPeriodChange()" aria-label="Year signed"></select>
-            </div>
-            <div class="deal-period-hint" id="dealPeriodHint"></div>
-          </div>
-        </div>
-        <!-- The year tab a deal shows under is worked out, not asked for: the
-             events it is linked to, else the tab open when it was added. -->
-        <select id="dealProgrammeYear" hidden aria-hidden="true" tabindex="-1"></select>
-      </section>
-
-      <section class="dm-sec">
-        <h3 class="dm-sec-title">Money</h3>
-        <div class="dm-row dm-row--money">
-          <div class="dm-field">
-            <label for="dealCurrency">Currency</label>
-            <select id="dealCurrency" onchange="updateDealSplitPreview();updateDealMoneySummary();dealBrochureRecheck()">
-              <option value="GBP">£ GBP</option><option value="USD">$ USD</option>
-              <option value="AED">AED</option><option value="PHP">₱ PHP</option><option value="EUR">€ EUR</option>
-            </select>
-          </div>
-          <div class="dm-field">
-            <label for="dealAmount">Deal value</label>
-            <input type="number" id="dealAmount" min="0" step="0.01" placeholder="0.00" oninput="updateDealSplitPreview();updateDealMoneySummary()">
-          </div>
-          <div class="dm-field">
-            <label for="dealTaxVat">VAT</label>
-            <input type="number" id="dealTaxVat" min="0" step="0.01" placeholder="0.00" oninput="updateDealMoneySummary()">
-          </div>
-        </div>
-        <div class="dm-summary" id="dealMoneySummary"></div>
-      </section>
-
-      <section class="dm-sec deal-edit-only-row">
-        <h3 class="dm-sec-title">Invoice &amp; payment</h3>
-        <div class="dm-row dm-row--2">
-          <div class="dm-field">
-            <label for="dealInvoiceDate">Invoice date</label>
-            <input type="date" id="dealInvoiceDate" onchange="autofillDealMonth()">
-          </div>
-          <div class="dm-field">
-            <div class="dm-label-row">
-              <label for="dealInvoiceNumber">Invoice number</label>
-              <button type="button" class="dm-link" onclick="fillNextInvoiceNumber()">Use next</button>
-            </div>
-            <input type="text" id="dealInvoiceNumber" placeholder="Invoice number">
-          </div>
-        </div>
-        <div class="dm-field">
-          <label>Paid into <span class="dm-opt">optional · click again to clear</span></label>
-          <div class="dm-seg" role="group" aria-label="Paid into">
-            <button type="button" class="deal-pay-btn" id="dealPayBank" onclick="selectDealPayment('HSBC')">HSBC</button>
-            <button type="button" class="deal-pay-btn" id="dealPayStripe" onclick="selectDealPayment('Stripe')">Stripe</button>
-          </div>
-          <input type="hidden" id="dealBank" value="">
-        </div>
-        <div class="dm-row dm-row--2">
-          <div class="dm-field">
-            <label for="dealPaymentDue">Payment due <span class="dm-opt">optional</span></label>
-            <input type="date" id="dealPaymentDue">
-            <div class="dm-hint" id="dealPlanHint"></div>
-          </div>
-        </div>
-      </section>
-
-      <section class="dm-sec">
-        <div class="dm-sec-hd">
-          <h3 class="dm-sec-title">Events <span id="dealEventsCount" class="dm-count"></span></h3>
-          <button type="button" class="dm-link" id="dealPackageToggleBtn" onclick="toggleDealPackageMode()">Custom package split</button>
-        </div>
-        <div class="deal-event-picker">
-          <input type="text" id="dealEventsSearch" class="deal-event-search" placeholder="Search events…" oninput="filterDealEvents()">
-          <div id="dealEventsCheckboxes" class="deal-event-checkboxes"></div>
-        </div>
-        <div id="dealSplitPreview" class="dm-hint"></div>
-        <div id="dealPackageSingle" class="deal-package-single dm-field">
-          <div id="dealBrochureWrap" class="deal-brochure" hidden>
-            <div class="deal-brochure-pick">
-              <label for="dealBrochurePkg">Package from the brochure <span class="dm-opt">fills the package, its details and the price</span></label>
-              <select id="dealBrochurePkg" data-search onchange="dealUseBrochurePackage(this.value)"></select>
-            </div>
-            <div id="dealBrochureNote" class="deal-brochure-note" aria-live="polite"></div>
-          </div>
-          <label for="dealPackageLabel">Package</label>
-          <input type="text" id="dealPackageLabel" placeholder="e.g. Exhibitor, Speaker, Delegate tickets" maxlength="120">
-          <label for="dealPackageDetails" class="deal-package-details-lbl">Package details <span class="dm-opt">one per line · goes on the invoice</span></label>
-          <textarea id="dealPackageDetails" rows="3" placeholder="e.g.&#10;Speaker on a Panel (subject to availability)&#10;2 delegate passes"></textarea>
-          <div class="deal-package-single-hint">The package and details apply to every linked event. For a different package or price per event, press + Add event or use Custom package split.</div>
-        </div>
-        <div id="dealPackageRows" class="hidden dm-package-rows"></div>
-        <button type="button" class="ev-add-btn" id="dealAddEventBtn" onclick="dealAddEvent(this)" title="Another event for this company, with its own package and price">+ Add event</button>
-      </section>
-
-      <section class="dm-sec">
-        <div class="dm-sec-hd">
-          <h3 class="dm-sec-title">Notes <span class="dm-opt">optional</span></h3>
-          <button type="button" class="dm-link" onclick="openDealNotesPopup()" title="Open notes in a larger window">Expand</button>
-        </div>
-        <textarea id="dealNotes" rows="4" placeholder="Anything worth remembering about this deal" ondblclick="openDealNotesPopup()"></textarea>
-      </section>
-
-      <section class="dm-sec deal-edit-only-row">
-        <h3 class="dm-sec-title">Documents</h3>
-        <div class="dm-row dm-row--2">
-          <div class="dm-file" id="dealInv1Slot">
-            <div class="dm-file-body" id="dealInv1Body"></div>
-            <input type="file" id="dealInv1File" accept=".pdf,.doc,.docx" hidden onchange="dealFilePreview(1,this)">
-          </div>
-          <div class="dm-file" id="dealInv2Slot">
-            <div class="dm-file-body" id="dealInv2Body"></div>
-            <input type="file" id="dealInv2File" accept=".pdf,.doc,.docx" hidden onchange="dealFilePreview(2,this)">
-          </div>
-        </div>
-      </section>
-
-    </div>
-
-    <div class="dm-foot">
-      <button class="btn btn-ghost" onclick="closeModal('dealModal')">Cancel</button>
-      <button class="btn btn-primary" onclick="saveDeal()">Save deal</button>
-    </div>
-  </div>
-</div>
-
 <!-- ══ MODAL: Add / edit a deal from the staff portal ══ -->
 <div class="modal-overlay" id="myDealModal">
   <div class="modal dm md-modal">
@@ -1953,9 +1791,9 @@
           <span class="md-split" id="mdSplit"></span>
         </div>
         <div class="md-ev-search">
-          <input type="search" id="mdEvSearch" placeholder="Search events" oninput="mdRenderEventPicker()">
+          <input type="search" id="mdEvSearch" placeholder="Search events" aria-label="Search events" oninput="evbSearch(mdEvList, this.value)" onkeydown="evbSearchKey(event, mdEvList)">
         </div>
-        <div class="md-ev-list" id="mdEvList"></div>
+        <div class="evb md-evb" id="mdEvList"></div>
       </section>
       <!-- The package: from the brochure with its price, as in the Deal Tracker,
            one for all the events or (custom split) one per event -->
@@ -2010,7 +1848,7 @@
       <button class="modal-close" onclick="closeModal('mdWithdrawModal')" aria-label="Close">✕</button>
     </div>
     <div class="dm-body">
-      <p class="md-wd-what">It leaves the Deal Tracker. Your managers see it under Withdrawn deals with your reason, and can put it back.</p>
+      <p class="md-wd-what" id="mdWdWhat">It leaves the Deal Tracker. Your managers see it under Withdrawn deals with your reason, and can put it back.</p>
       <div class="dm-field">
         <label for="mdWdReason">Why is it being withdrawn?</label>
         <div class="md-wd-chips" id="mdWdChips"></div>
@@ -2025,7 +1863,7 @@
   </div>
 </div>
 
-<!-- ══ MODAL: Deal notes pop-out (sits after dealModal so it stacks on top) ══ -->
+<!-- ══ MODAL: Deal notes pop-out ══ -->
 <div class="modal-overlay" id="dealNotesModal" onclick="if(event.target===this)closeDealNotesPopup()">
   <div class="modal deal-notes-modal">
     <div class="modal-header">
@@ -2090,168 +1928,233 @@
   </div>
 </div>
 
-<!-- Invoice Generator Modal -->
-<div class="modal-overlay" id="invoiceGenModal">
-  <div class="modal" style="max-width:560px">
-    <div class="modal-header">
-      <span class="modal-title" id="igTitle">Generate invoice</span>
-      <button class="modal-close" onclick="closeInvoiceGenModal()">✕</button>
-    </div>
+<!-- ══ A DEAL AND ITS INVOICE, ON ONE PAGE ══
+     The deal on the left, the document it makes on the right as you type. Opened from a deal's
+     name, Generate invoice and + Add deal; the staff portal opens the same page for a seller's own
+     deal, without the parts marked dg-office. -->
+<div class="modal-overlay dg-overlay" id="invoiceGenModal">
+  <div class="modal dg" role="dialog" aria-labelledby="igTitle" aria-describedby="igSub">
     <input type="hidden" id="igDealId">
-    <div class="ig-staff-note hidden" id="igStaffNote"></div>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
-      <div class="form-group">
-        <label>Contact name *</label>
-        <input type="text" id="igContact" placeholder="e.g. Alex Kaihau">
+    <input type="hidden" id="dealTitle">
+    <input type="hidden" id="dealStage" value="Prospect">
+    <input type="hidden" id="dealInvSent" value="false">
+    <input type="hidden" id="dealSigReceived" value="false">
+    <!-- The initials the Deals table shows: set from whoever is picked in Sold by -->
+    <input type="hidden" id="dealInitials">
+    <!-- The year tab a deal shows under is worked out, not asked for: the
+         events it is linked to, else the tab open when it was added. -->
+    <select id="dealProgrammeYear" hidden aria-hidden="true" tabindex="-1"></select>
+
+    <header class="dg-head">
+      <div class="dg-who">
+        <button type="button" class="dg-back" id="igCancelBtn" onclick="igClose()">
+          <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16.5 10h-13M8.5 4.5 3 10l5.5 5.5"/></svg><span id="igBackLbl">Deals</span>
+        </button>
+        <h2 class="dg-name" id="igTitle"><input type="text" id="dealCompany" placeholder="Company name" aria-label="Company" maxlength="200" autocomplete="off" spellcheck="false" oninput="igCompanyTyped()"></h2>
+        <p class="dg-sub" id="igSub"></p>
       </div>
-      <div class="form-group">
-        <label>Company name *</label>
-        <input type="text" id="igCompany" placeholder="e.g. Kroll (HK) Limited">
+      <div class="dg-acts">
+        <button type="button" class="btn btn-ghost dg-office" id="igWithdrawBtn" onclick="igWithdraw()">Withdraw deal</button>
+        <button type="button" class="btn btn-ghost dg-narrow" id="igPreviewBtn" onclick="previewInvoice()">Preview</button>
+        <button type="button" class="btn btn-ghost" id="igSaveBtn" onclick="generateInvoice(false)" title="Save everything on this page to the deal, without downloading anything">Save deal</button>
+        <button type="button" class="btn btn-primary" id="igSaveGenBtn" onclick="generateInvoice(true)" title="Save the deal, then download the document shown">Save and make invoice</button>
       </div>
-    </div>
-    <div class="form-group" style="margin-bottom:14px">
-      <label>Address *</label>
-      <input type="text" id="igAddress" placeholder="Full address">
-    </div>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
-      <div class="form-group">
-        <label>Email</label>
-        <input type="email" id="igEmail" placeholder="contact@company.com">
-      </div>
-      <div class="form-group">
-        <label>Invoice number *</label>
-        <div style="display:flex;gap:6px;align-items:center">
-          <input type="text" id="igInvoiceNum" placeholder="e.g. 680" style="flex:1;min-width:0">
-          <button type="button" class="btn btn-ghost" style="padding:6px 10px;font-size:0.75rem;white-space:nowrap;flex-shrink:0" onclick="igUseNextInvoice()">Use next</button>
-        </div>
-      </div>
-    </div>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
-      <div class="form-group">
-        <label>Date *</label>
-        <input type="text" id="igDate" placeholder="DD/MM/YYYY">
-      </div>
-      <div class="form-group">
-        <label for="igPaymentDue">Payment due <span style="font-weight:400;color:var(--muted)">(optional)</span></label>
-        <input type="date" id="igPaymentDue" oninput="igDueHint()">
-        <div class="ig-due-hint" id="igDueHint"></div>
-      </div>
-    </div>
-    <section class="ig-evsec">
-      <div class="dm-sec-hd">
-        <h3 class="dm-sec-title">Events <span id="igEventsCount" class="dm-count"></span></h3>
-        <button type="button" class="dm-link" id="igSplitBtn" onclick="igToggleSplit()">Custom package split</button>
-      </div>
-      <div class="deal-event-picker">
-        <input type="text" id="igEventsSearch" class="deal-event-search" placeholder="Search events…" oninput="filterEventChecks('#igEventsChecks', this.value)">
-        <div id="igEventsChecks" class="deal-event-checkboxes"></div>
-      </div>
-      <div id="igOtherEvents" class="ig-others"></div>
-      <div id="igPackageSingle" class="deal-package-single">
-        <div id="igBrochureWrap" class="deal-brochure" hidden>
-          <div class="deal-brochure-pick">
-            <label for="igBrochurePkg">Package from the brochure <span class="dm-opt">fills the package, its details and the price</span></label>
-            <select id="igBrochurePkg" data-search onchange="igUseBrochurePackage(this.value)"></select>
+    </header>
+
+    <div class="dg-body">
+      <div class="dg-form">
+        <div class="ig-staff-note hidden" id="igStaffNote"></div>
+
+        <section class="dg-sec ig-evsec" aria-labelledby="igBoughtH">
+          <div class="dg-sec-hd">
+            <h3 id="igBoughtH">What they bought</h3>
+            <div class="dg-links">
+              <button type="button" class="dm-link" id="igSplitBtn" onclick="igToggleSplit()">Custom package split</button>
+              <button type="button" class="dm-link" id="igAddEventBtn" onclick="igAddEvent(this)" title="Another event for this company, with its own package and price">Add another event</button>
+            </div>
           </div>
-          <div id="igBrochureNote" class="deal-brochure-note" aria-live="polite"></div>
+          <div class="dg-row dg-row--2">
+            <div class="dm-field dg-ev">
+              <label for="igEventBox">Event <span id="igEventsCount" class="dm-opt"></span></label>
+              <button type="button" class="dg-pick" id="igEventBox" aria-expanded="false" aria-controls="igEventPick" onclick="igEventsOpen()"><span id="igEventBoxText">Choose the event</span></button>
+              <div class="dg-pop" id="igEventPick" hidden>
+                <input type="text" id="igEventsSearch" placeholder="Search events" aria-label="Search events" oninput="evbSearch(igEventsChecks, this.value)" onkeydown="evbSearchKey(event, igEventsChecks)">
+                <div id="igEventsChecks" class="evb"></div>
+                <div class="dg-pop-foot"><div class="evb-picked" id="igEvPicked" aria-live="polite"></div><button type="button" class="btn btn-ghost btn-sm" onclick="igEventsOpen(false)">Done</button></div>
+              </div>
+            </div>
+            <div id="igPackageSingle" class="dg-single">
+              <div id="igBrochureWrap" class="dm-field deal-brochure" hidden>
+                <div class="deal-brochure-pick">
+                  <label for="igBrochurePkg">Package from the brochure</label>
+                  <select id="igBrochurePkg" data-search onchange="igUseBrochurePackage(this.value)"></select>
+                </div>
+                <div id="igBrochureNote" class="deal-brochure-note" aria-live="polite"></div>
+              </div>
+              <div class="dm-field dg-pkgname">
+                <label for="igPackageLabel">Package name</label>
+                <input type="text" id="igPackageLabel" placeholder="e.g. Exhibitor, Speaker, Delegate tickets" maxlength="120">
+              </div>
+              <div class="dm-field dg-full">
+                <label for="igPackageDetails">What it includes <span class="dm-opt">one per line</span></label>
+                <textarea id="igPackageDetails" rows="4" placeholder="e.g.&#10;Speaker on a panel&#10;2 delegate passes"></textarea>
+              </div>
+            </div>
+          </div>
+          <div id="igOtherEvents" class="ig-others"></div>
+          <div id="igPackageRows" class="hidden dm-package-rows"></div>
+          <div class="dg-alloc" id="igAlloc" aria-live="polite"></div>
+          <div class="dg-row dg-row--money">
+            <div class="dm-field dg-office">
+              <label for="dealCurrency">Currency</label>
+              <select id="dealCurrency" onchange="igCurrencyChanged()">
+                <option value="GBP">£ GBP</option><option value="USD">$ USD</option>
+                <option value="AED">AED</option><option value="PHP">₱ PHP</option><option value="EUR">€ EUR</option>
+              </select>
+            </div>
+            <div class="dm-field">
+              <label for="igAmountExVat">Price</label>
+              <input type="text" inputmode="decimal" id="igAmountExVat" placeholder="0" oninput="igRecalcTotals()" onblur="igPlanTidy(this)">
+            </div>
+            <div class="dm-field">
+              <div class="dm-label-row"><label for="igVatAmount">VAT</label><button type="button" class="dm-link" onclick="igAddVat20()">Add 20%</button></div>
+              <input type="text" inputmode="decimal" id="igVatAmount" placeholder="None" oninput="igRecalcTotals()" onblur="igPlanTidy(this)">
+            </div>
+            <div class="dm-field dg-office">
+              <label for="dealSoldBy">Sold by</label>
+              <select id="dealSoldBy" data-search="person" onchange="dealSoldByChanged()"><option value="">Not set</option></select>
+            </div>
+          </div>
+          <div class="dm-hint dg-office" id="dealSoldByHint"></div>
+        </section>
+
+        <section class="dg-sec" id="igPlanBox" aria-labelledby="igPayH">
+          <div class="dg-sec-hd">
+            <h3 id="igPayH">When they pay</h3>
+            <span class="dg-total" id="igTotalLine" aria-live="polite"></span>
+          </div>
+          <input type="hidden" id="igTotalDue">
+          <div class="dg-payrow">
+            <div class="dm-seg" role="group" aria-label="When they pay">
+              <button type="button" class="dg-seg-btn" data-pay="once" onclick="igPaySet('once')">All at once</button>
+              <button type="button" class="dg-seg-btn" data-pay="even" onclick="igPaySet('even')">Split evenly</button>
+              <button type="button" class="dg-seg-btn" data-pay="own" onclick="igPaySet('own')">My own split</button>
+            </div>
+            <label class="dg-count" id="igPlanCountBox" for="igPlanCount">Payments <input type="number" id="igPlanCount" min="2" max="24" step="1" value="2" oninput="igPlanCountSet(this.value)" onblur="igPlanCountTidy()"></label>
+          </div>
+          <div class="dg-row dg-row--2" id="igOnceBox">
+            <div class="dm-field">
+              <label for="igPaymentDue">Payment due <span class="dm-opt">optional</span></label>
+              <input type="date" id="igPaymentDue" oninput="igDueHint()">
+            </div>
+          </div>
+          <div class="ig-due-hint" id="igDueHint"></div>
+          <div class="hidden" id="igPlanBody">
+            <div class="ig-plan-rows" id="igPlanRows"></div>
+            <button type="button" class="dm-link dg-addmonth" id="igPlanAddBtn" onclick="igPlanAdd()">Add another month</button>
+            <div class="ig-plan-sum" id="igPlanSum" aria-live="polite"></div>
+          </div>
+        </section>
+
+        <section class="dg-sec" aria-labelledby="igInvH">
+          <div class="dg-sec-hd"><h3 id="igInvH">Invoice details</h3></div>
+          <div class="dg-row dg-row--2">
+            <div class="dm-field">
+              <div class="dm-label-row"><label for="igInvoiceNum">Invoice number</label><button type="button" class="dm-link" onclick="igUseNextInvoice()">Use next</button></div>
+              <input type="text" id="igInvoiceNum" placeholder="None yet" maxlength="60" autocomplete="off">
+            </div>
+            <div class="dm-field">
+              <label for="igDate">Invoice date</label>
+              <input type="date" id="igDate" onchange="autofillDealMonth()">
+            </div>
+            <div class="dm-field dg-office">
+              <label for="dealPeriodMonth">Month signed</label>
+              <div class="deal-period" title="When the deal was signed. Used by the month range filter and shown in the Month column.">
+                <select id="dealPeriodMonth" onchange="onDealPeriodChange()"></select>
+                <select id="dealPeriodYear" onchange="onDealPeriodChange()" aria-label="Year signed"></select>
+              </div>
+              <div class="deal-period-hint" id="dealPeriodHint"></div>
+            </div>
+            <div class="dm-field dg-office">
+              <label id="dealBankLbl">Paid into <span class="dm-opt">click again to clear</span></label>
+              <div class="dm-seg" role="group" aria-labelledby="dealBankLbl">
+                <button type="button" class="deal-pay-btn dg-seg-btn" id="dealPayBank" onclick="selectDealPayment('HSBC')">HSBC</button>
+                <button type="button" class="deal-pay-btn dg-seg-btn" id="dealPayStripe" onclick="selectDealPayment('Stripe')">Stripe</button>
+              </div>
+              <input type="hidden" id="dealBank" value="">
+            </div>
+          </div>
+        </section>
+
+        <section class="dg-sec" aria-labelledby="igSendH">
+          <div class="dg-sec-hd"><h3 id="igSendH">Who to send it to</h3></div>
+          <div class="dg-row dg-row--2">
+            <div class="dm-field"><label for="igContact">Contact</label><input type="text" id="igContact" placeholder="Their name" maxlength="120" autocomplete="off"></div>
+            <div class="dm-field"><label for="igEmail">Email</label><input type="email" id="igEmail" placeholder="name@company.com" maxlength="200" autocomplete="off"></div>
+            <div class="dm-field dg-full"><label for="igCompany">Company name on the invoice</label><input type="text" id="igCompany" placeholder="Their registered name, if it is different" maxlength="200" autocomplete="off"></div>
+            <div class="dm-field dg-full"><label for="igAddress">Address</label><input type="text" id="igAddress" placeholder="Full address" maxlength="600" autocomplete="off"></div>
+          </div>
+        </section>
+
+        <section class="dg-sec" aria-labelledby="igNotesH">
+          <div class="dg-sec-hd"><h3 id="igNotesH"><span class="dg-office">Files and notes</span><span class="dg-staff">Notes</span></h3></div>
+          <div class="dg-files dg-office">
+            <div class="dg-file" id="dealInv1Slot"><div class="dg-file-body" id="dealInv1Body"></div><input type="file" id="dealInv1File" accept=".pdf,.doc,.docx" hidden aria-label="The invoice or agreement sent" onchange="dealFilePreview(1,this)"></div>
+            <div class="dg-file" id="dealInv2Slot"><div class="dg-file-body" id="dealInv2Body"></div><input type="file" id="dealInv2File" accept=".pdf,.doc,.docx" hidden aria-label="The signed copy" onchange="dealFilePreview(2,this)"></div>
+          </div>
+          <div class="dm-field">
+            <label for="igAdditionalNotes">Note printed on the agreement <span class="dm-opt">optional</span></label>
+            <textarea id="igAdditionalNotes" rows="2" maxlength="2000" placeholder="e.g. Complimentary VIP dinner included"></textarea>
+          </div>
+          <div class="dm-field dg-office">
+            <div class="dm-label-row"><label for="dealNotes">Our own notes <span class="dm-opt">never printed</span></label><button type="button" class="dm-link" onclick="openDealNotesPopup()" title="Open the notes in a larger window">Expand</button></div>
+            <textarea id="dealNotes" rows="3" placeholder="Anything worth remembering about this deal" ondblclick="openDealNotesPopup()"></textarea>
+          </div>
+        </section>
+      </div>
+
+      <aside class="dg-side" aria-label="The document this makes">
+        <div class="dg-side-top">
+          <div class="ig-kind" role="radiogroup" aria-label="What to make">
+            <label><input type="radio" name="igKind" value="invoice" onchange="igKindChanged()"><span>Invoice</span></label>
+            <label><input type="radio" name="igKind" value="agreement" onchange="igKindChanged()"><span>Agreement</span></label>
+            <label><input type="radio" name="igKind" value="both" checked onchange="igKindChanged()"><span>Both</span></label>
+          </div>
+          <button type="button" class="btn btn-ghost" id="igDownloadBtn" onclick="igDownloadNow()" title="Download the document shown, without saving the deal">Download</button>
         </div>
-        <label for="igPackageLabel">Package</label>
-        <input type="text" id="igPackageLabel" placeholder="e.g. Exhibitor, Speaker, Delegate tickets" maxlength="120">
-        <label for="igPackageDetails" class="deal-package-details-lbl">Package details <span class="dm-opt">one per line · goes on the invoice</span></label>
-        <textarea id="igPackageDetails" rows="3" placeholder="e.g.&#10;Speaker on a Panel (subject to availability)&#10;2 delegate passes"></textarea>
-        <div class="deal-package-single-hint">The package and details apply to every event on the invoice. For a different package or price per event, press + Add event or use Custom package split.</div>
-      </div>
-      <div id="igPackageRows" class="hidden dm-package-rows"></div>
-      <button type="button" class="ev-add-btn" id="igAddEventBtn" onclick="igAddEvent(this)" title="Another event for this company, with its own package and price">+ Add event</button>
-    </section>
-    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin-bottom:14px">
-      <div class="form-group">
-        <label>Amount (ex VAT) *</label>
-        <input type="text" id="igAmountExVat" placeholder="8,550" oninput="igRecalcTotals(false)">
-      </div>
-      <div class="form-group">
-        <label style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">VAT Amount <button type="button" class="dm-link" onclick="igAddVat20()">Add 20%</button></label>
-        <input type="text" id="igVatAmount" placeholder="Leave empty if no VAT" oninput="igRecalcTotals(false)">
-      </div>
-      <div class="form-group">
-        <label>Total due <span style="font-weight:400;color:var(--muted)">(auto)</span></label>
-        <input type="text" id="igTotalDue" placeholder="10,260" oninput="igPlanCheck()">
-      </div>
-    </div>
-    <div class="ig-plan" id="igPlanBox">
-      <label class="ig-plan-toggle">
-        <input type="checkbox" id="igPlanOn" onchange="igPlanToggle()">
-        <span><strong>Split payment</strong><small>The client pays in instalments. Pick each month and how much; the invoice lists them under Payment terms.</small></span>
-      </label>
-      <div class="ig-plan-body hidden" id="igPlanBody">
-        <div class="ig-plan-head" aria-hidden="true"><span></span><span>Month</span><span>Amount</span><span></span></div>
-        <div class="ig-plan-rows" id="igPlanRows"></div>
-        <div class="ig-plan-foot">
-          <button type="button" class="dm-link" onclick="igPlanAdd()">+ Add month</button>
-          <button type="button" class="dm-link" onclick="igPlanEven()" title="Share the total due equally across the months">Split the total evenly</button>
+        <div class="dg-paid" id="igPaidBox">
+          <label class="dg-paid-tick"><input type="checkbox" id="igPaid" onchange="igPaidChanged()"><span>Mark it paid, as a receipt</span></label>
+          <div class="dg-paid-fields hidden" id="igPaidFields">
+            <label for="igPaidDate">Paid on</label><input type="date" id="igPaidDate">
+            <label for="igPaidMethod">by</label>
+            <select id="igPaidMethod">
+              <option value="Stripe">Stripe</option>
+              <option value="bank transfer">Bank transfer</option>
+              <option value="card">Card</option>
+              <option value="">Don't say</option>
+            </select>
+          </div>
         </div>
-        <div class="ig-plan-sum" id="igPlanSum" aria-live="polite"></div>
-      </div>
-    </div>
-    <div class="form-group" style="margin-bottom:20px">
-      <label>Additional notes <span style="font-weight:400;color:var(--muted)">(optional)</span></label>
-      <textarea id="igAdditionalNotes" rows="3" style="width:100%;resize:vertical;font-family:var(--font-mono);font-size:0.82rem" placeholder="e.g. Complimentary VIP dinner included"></textarea>
-    </div>
-    <div class="ig-kind-wrap">
-      <span class="ig-kind-lbl" id="igKindLbl">What to make</span>
-      <div class="ig-kind" role="radiogroup" aria-labelledby="igKindLbl">
-        <label><input type="radio" name="igKind" value="both" checked onchange="igKindChanged()"><span>Invoice + agreement<small>3 pages</small></span></label>
-        <label><input type="radio" name="igKind" value="invoice" onchange="igKindChanged()"><span>Invoice only<small>1 page</small></span></label>
-        <label><input type="radio" name="igKind" value="agreement" onchange="igKindChanged()"><span>Agreement only<small>2 pages</small></span></label>
-      </div>
-    </div>
-    <div class="ig-paid" id="igPaidBox">
-      <label class="ig-paid-toggle">
-        <input type="checkbox" id="igPaid" onchange="igPaidChanged()">
-        <span><strong>Paid copy</strong><small>The same invoice marked <b class="ig-paid-word">PAID</b> — a receipt for clients who have paid (e.g. Stripe bookings)</small></span>
-      </label>
-      <div class="ig-paid-fields hidden" id="igPaidFields">
-        <div class="form-group">
-          <label for="igPaidDate">Paid on</label>
-          <input type="date" id="igPaidDate">
-        </div>
-        <div class="form-group">
-          <label for="igPaidMethod">Paid by</label>
-          <select id="igPaidMethod">
-            <option value="Stripe">Stripe</option>
-            <option value="bank transfer">Bank transfer</option>
-            <option value="card">Card</option>
-            <option value="">Don't say</option>
-          </select>
-        </div>
-      </div>
-    </div>
-    <div style="display:flex;gap:10px;justify-content:flex-end">
-      <button class="btn btn-ghost" id="igCancelBtn" onclick="closeInvoiceGenModal()">Cancel</button>
-      <button class="btn btn-ghost" id="igPreviewBtn" onclick="previewInvoice()">Preview</button>
-      <button class="btn btn-ghost" id="igSaveBtn" onclick="generateInvoice(false)" title="Save the contact details, invoice number, date, amounts, due date, events and package on the deal, without downloading anything">Save</button>
-      <button class="btn btn-primary" id="igSaveGenBtn" onclick="generateInvoice(true)" title="Save them on the deal, then download what you picked under What to make">Save &amp; generate</button>
+        <div class="dg-paper" id="igLive"><div class="ig-sheet" id="igLiveSheet"></div></div>
+      </aside>
     </div>
   </div>
 </div>
 
-<!-- ══ MODAL: Invoice Preview ══ -->
+<!-- ══ MODAL: Invoice Preview (where the window is too narrow to show the document beside the deal) ══ -->
 <div class="modal-overlay" id="invoicePreviewModal">
-  <div class="modal" style="max-width:740px;padding:0;overflow:hidden">
-    <div class="modal-header" style="padding:16px 20px;margin:0;border-bottom:1px solid var(--border)">
-      <span class="modal-title">Invoice preview</span>
-      <button class="modal-close" onclick="closeModal('invoicePreviewModal')">✕</button>
+  <div class="modal ig-preview-modal" role="dialog" aria-labelledby="igPreviewTitle">
+    <div class="modal-header">
+      <span class="modal-title" id="igPreviewTitle">Preview</span>
+      <button class="modal-close" onclick="closeModal('invoicePreviewModal')" aria-label="Close">✕</button>
     </div>
     <div class="ig-preview-scroll">
       <div class="ig-sheet" id="igPreviewSheet"></div>
     </div>
     <div class="ig-preview-footer">
-      <span class="ig-preview-note">Preview mirrors the Word template — check every detail before generating</span>
-      <div style="display:flex;gap:10px;flex-shrink:0;flex-wrap:wrap">
-        <button class="btn btn-ghost" onclick="closeModal('invoicePreviewModal')">Back to edit</button>
-        <button class="btn btn-ghost" id="igPreviewSaveBtn" onclick="closeModal('invoicePreviewModal');generateInvoice(false)">Save</button>
-        <button class="btn btn-primary" id="igPreviewGenBtn" onclick="closeModal('invoicePreviewModal');generateInvoice(true)">Save &amp; generate</button>
-      </div>
+      <button class="btn btn-ghost" onclick="closeModal('invoicePreviewModal')">Back to the deal</button>
+      <button class="btn btn-ghost" id="igPreviewSaveBtn" onclick="closeModal('invoicePreviewModal');generateInvoice(false)">Save deal</button>
+      <button class="btn btn-primary" id="igPreviewGenBtn" onclick="closeModal('invoicePreviewModal');generateInvoice(true)">Save and make invoice</button>
     </div>
   </div>
 </div>
