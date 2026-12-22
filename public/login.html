@@ -13,51 +13,54 @@
   <link rel="apple-touch-icon" href="/lpgp-icon-192.png">
   <title>LPGP Tracker – Sign In</title>
   <link rel="stylesheet" href="style.css">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap">
+  <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
   <style>
-    .login-tabs { display:flex; gap:0; margin-bottom:24px; border:1px solid var(--border); border-radius:4px; overflow:hidden; }
-    .login-tab { flex:1; padding:10px; text-align:center; font:600 13px/1 var(--font-sans); color:var(--muted); cursor:pointer; background:transparent; border:none; transition:all .2s; }
-    .login-tab.active { background: var(--accent); color:#fff; }
-    .login-tab-panel { display:none; }
-    .login-tab-panel.active { display:block; }
-    .login-help { margin: 14px 0 0; font: 400 13px/1.5 var(--font-sans); color: var(--muted); text-align: center; }
-    /* On a phone: fields and buttons big enough for a thumb, and writing at a size that stops an iPhone zooming in */
-    @media (max-width: 768px) {
-      .login-tab { padding: 14px 10px; font-size: 14.5px; }
-      .login-card input { min-height: 48px; font-size: 16px; }
-      .login-card label { font-size: 14px; }
-      .login-submit { min-height: 50px; font-size: 16px; }
-      .login-security-note { font-size: 13px; }
-      /* the light/dark button sits above the card, not on its corner */
-      :root .login-wrap { padding-top: 68px; }
+    /* Sign in: the form on one side, the mark on a blue field on the other. On a phone, the form alone. */
+    body.login-body { min-height: 100vh; min-height: 100dvh; margin: 0; background: var(--bg); color: var(--text); overflow-x: hidden; }
+    .login-wrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 100vh; min-height: 100dvh; }
+    .login-side { display: grid; place-items: center; background: var(--field); }
+    .login-side img { width: min(34%, 240px); height: auto; filter: brightness(0) invert(1); }
+    .login-card { align-self: center; justify-self: center; width: 100%; max-width: 420px; padding: 40px 32px; }
+    .login-logo { display: flex; align-items: center; gap: 12px; margin-bottom: 40px; }
+    .login-logo img { height: 28px; width: auto; }
+    :root:not([data-theme="dark"]) .login-logo img { filter: brightness(0.12); }
+    .login-logo span { font: 600 16px/1 var(--font-sans); letter-spacing: -0.01em; }
+    .login-card h1 { margin: 0 0 22px; font: 600 32px/1.15 var(--font-sans); letter-spacing: -0.03em; }
+    .login-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 2px; margin-bottom: 26px; border-radius: 5px; background: var(--surface-2); }
+    .login-tab { min-height: 40px; padding: 0 12px; border: 0; border-radius: 4px; background: none; color: var(--text); font: 500 15px/1 var(--font-sans); cursor: pointer; }
+    .login-tab:not(.active):hover { background: var(--surface-3); }
+    .login-tab.active { background: var(--btn); color: var(--btn-ink); }
+    .login-tab-panel { display: none; }
+    .login-tab-panel.active { display: block; }
+    .login-field { margin-bottom: 18px; }
+    .login-field label { display: block; margin-bottom: 7px; font: 500 14px/1.3 var(--font-sans); color: var(--text); }
+    .login-field input { display: block; width: 100%; min-height: 46px; padding: 0 14px; border: 1px solid var(--border-bright); border-radius: 4px; background: transparent; color: var(--text); font: 400 16px/1.3 var(--font-sans); }
+    .login-field input::placeholder { color: var(--dim); }
+    .login-submit { display: block; width: 100%; min-height: 48px; margin-top: 26px; border: 0; border-radius: 4px; background: var(--btn); color: var(--btn-ink); font: 600 16px/1 var(--font-sans); cursor: pointer; }
+    .login-submit:hover { background: var(--btn-hover); }
+    .login-submit:disabled { opacity: .6; cursor: default; }
+    .login-body :is(button, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .login-card .alert { margin-bottom: 18px; padding: 12px 14px; border: 0; border-radius: 4px; background: var(--negative-soft); color: var(--late); font: 500 14px/1.45 var(--font-sans); }
+    .login-help, .login-security-note { margin: 18px 0 0; font: 400 14px/1.5 var(--font-sans); color: var(--muted); }
+    .login-theme-btn { position: fixed; top: calc(14px + env(safe-area-inset-top, 0px)); left: 14px; z-index: 2; display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; }
+    .login-theme-btn:hover { background: var(--surface-2); color: var(--text); }
+    @media (max-width: 860px) {
+      .login-wrap { grid-template-columns: minmax(0, 1fr); }
+      .login-side { display: none; }
+      .login-card { align-self: start; max-width: 460px; padding: calc(84px + env(safe-area-inset-top, 0px)) 20px 32px; }
+      .login-tab { min-height: 46px; }
+      .login-field input { min-height: 50px; }
+      .login-submit { min-height: 52px; }
+      .login-theme-btn { left: auto; right: 10px; }
     }
   </style>
 </head>
 <body class="login-body">
-  <!-- Background: dot field that lights up around the pointer, slow blue
-       glows, and a few LPGP marks floating behind the card. -->
-  <canvas id="loginBg" aria-hidden="true"></canvas>
-  <div class="login-glows" aria-hidden="true"><i></i><i></i><i></i></div>
-  <div class="login-marks" aria-hidden="true">
-    <span style="--x:12%;--y:22%;--s:64px;--d:0s;--depth:28"><img src="logo-mark.png" alt=""></span>
-    <span style="--x:82%;--y:16%;--s:44px;--d:-4s;--depth:18"><img src="logo-mark.png" alt=""></span>
-    <span style="--x:74%;--y:72%;--s:84px;--d:-8s;--depth:36"><img src="logo-mark.png" alt=""></span>
-    <span style="--x:20%;--y:78%;--s:38px;--d:-2s;--depth:14"><img src="logo-mark.png" alt=""></span>
-    <span style="--x:48%;--y:8%;--s:30px;--d:-6s;--depth:10"><img src="logo-mark.png" alt=""></span>
-    <span style="--x:92%;--y:46%;--s:34px;--d:-10s;--depth:12"><img src="logo-mark.png" alt=""></span>
-  </div>
-  <button class="login-theme-btn" onclick="loginToggleTheme()" title="Toggle theme" id="loginThemeBtn">🌙</button>
+  <button type="button" class="login-theme-btn" onclick="loginToggleTheme()" title="Light or dark" aria-label="Light or dark" id="loginThemeBtn"></button>
   <div class="login-wrap">
-    <div class="login-card">
-      <div class="login-logo">
-        <img class="login-logo-img" src="logo-lpgp.png" alt="LPGP">
-        <div class="login-logo-text">
-          <div class="login-logo-name">Tracker</div>
-          <div class="login-logo-sub">Employee Management</div>
-        </div>
-      </div>
+    <main class="login-card">
+      <div class="login-logo"><img src="logo-lpgp.png" alt="LPGP"><span>Tracker</span></div>
+      <h1>Sign in</h1>
 
       <div class="login-tabs">
         <button type="button" class="login-tab active" onclick="switchTab('admin')">Admin</button>
@@ -69,11 +72,11 @@
       <!-- Admin login -->
       <div id="tab-admin" class="login-tab-panel active">
         <form id="adminForm">
-          <div class="form-group" style="margin-bottom:14px">
+          <div class="login-field">
             <label for="username">Username</label>
             <input type="text" id="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Enter username" required>
           </div>
-          <div class="form-group" style="margin-bottom:20px">
+          <div class="login-field">
             <label for="password">Password</label>
             <input type="password" id="password" autocomplete="current-password" placeholder="Enter password" required>
           </div>
@@ -84,11 +87,11 @@
       <!-- Staff / Employee login -->
       <div id="tab-staff" class="login-tab-panel">
         <form id="staffForm">
-          <div class="form-group" style="margin-bottom:14px">
+          <div class="login-field">
             <label for="empEmail">Work email</label>
             <input type="email" id="empEmail" inputmode="email" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="you@company.com" required>
           </div>
-          <div class="form-group" style="margin-bottom:20px">
+          <div class="login-field">
             <label for="empPin">PIN</label>
             <input type="password" id="empPin" autocomplete="current-password" placeholder="Your PIN" required>
           </div>
@@ -97,11 +100,14 @@
         <p class="login-help">Your PIN comes from the office. If you have forgotten it, ask them to set a new one.</p>
       </div>
 
-      <p class="login-security-note" id="loginStays" style="margin-top:20px">You stay signed in on this device for 8 hours.</p>
-    </div>
+      <p class="login-security-note" id="loginStays">You stay signed in on this device for 8 hours.</p>
+    </main>
+    <div class="login-side" aria-hidden="true"><img src="logo-mark.png" alt=""></div>
   </div>
 
   <script>
+    const SUN = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5V5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3 7 7M17 17l1.7 1.7M5.3 18.7 7 17M17 7l1.7-1.7"/></svg>';
+    const MOON = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a7 7 0 0 0 11 11z"/></svg>';
     // Apply saved theme immediately — dark is the default brand experience
     (function() {
       const saved = localStorage.getItem('emptracker-theme');
@@ -110,7 +116,7 @@
       }
       document.addEventListener('DOMContentLoaded', function() {
         const btn = document.getElementById('loginThemeBtn');
-        if (btn) btn.textContent = saved !== 'light' ? '☀️' : '🌙';
+        if (btn) btn.innerHTML = saved !== 'light' ? SUN : MOON;
       });
     })();
 
@@ -124,7 +130,7 @@
       }
       localStorage.setItem('emptracker-theme', next);
       const btn = document.getElementById('loginThemeBtn');
-      if (btn) btn.textContent = next === 'dark' ? '☀️' : '🌙';
+      if (btn) btn.innerHTML = next === 'dark' ? SUN : MOON;
     }
 
     function switchTab(tab) {
@@ -166,6 +172,5 @@
       navigator.serviceWorker.register('/sw.js').catch(() => {});
     }
   </script>
-  <script src="login-bg.js" defer></script>
 </body>
 </html>

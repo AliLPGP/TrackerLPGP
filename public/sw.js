@@ -1,4 +1,4 @@
-const CACHE = 'lpgp-v263';
+const CACHE = 'lpgp-v264';
 const STATIC = [
   '/',
   '/style.css',
@@ -7,7 +7,7 @@ const STATIC = [
   '/manifest.json',
   '/lpgp-icon-192.png',
   '/lpgp-icon-512.png',
-  'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap'
+  '/fonts/geist.woff2'
 ];
 
 self.addEventListener('install', e => {
