@@ -1346,8 +1346,9 @@
       <button class="modal-close" onclick="closeModal('expModal')">✕</button>
     </div>
     <input type="hidden" id="expEditId" />
+    <div class="form-group" id="expTodayRow"><label>Did you pay it today?</label><div class="deal-q-filters" role="group" aria-label="Did you pay it today?"><button type="button" class="deal-q-btn" data-v="1" onclick="expPaidToday(true)">Yes, today</button><button type="button" class="deal-q-btn" data-v="0" onclick="expPaidToday(false, true)">No, another day</button></div></div>
     <div class="form-row hm-2col">
-      <div class="form-group">
+      <div class="form-group" id="expDateRow">
         <label id="expDateLbl">Date *</label>
         <input type="date" id="expDate" />
       </div>

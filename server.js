@@ -2666,9 +2666,16 @@ app.get('/api/hotel-expenses', requireAuth, requirePage('hotels'), async (req, r
 });
 
 // ── Other costs of an event: staff hotel rooms, flights, printing, anything else ──
-const HOTEL_COST_COLS = 'id, hotel_expense_id, category, description, amount, currency, paid, invoice_name, vat_status, vat_amount, vat_source';
+const HOTEL_COST_COLS = 'id, hotel_expense_id, category, description, amount, currency, paid, invoice_name, vat_status, vat_amount, vat_source, paid_on::TEXT AS paid_on';
 const { readInvoiceVat } = require('./invoice-vat');
 const HOTEL_COST_CURRENCIES = ['USD', 'GBP', 'EUR', 'CHF', 'AED', 'CAD', 'AUD'];
+// The day something was paid: a real date, not one still to come (a day's grace for time zones)
+function paidDay(v) {
+  const day = String(v || '').slice(0, 10), at = Date.parse(day);
+  if (!/^20\d{2}-\d{2}-\d{2}$/.test(day) || isNaN(at) || new Date(at).toISOString().slice(0, 10) !== day) return { error: 'That is not a date' };
+  if (at > Date.now() + 864e5) return { error: 'The day it was paid cannot be in the future' };
+  return { day };
+}
 // What a cost may be set to, cleaned; an error message when something is wrong
 function hotelCostFields(body = {}) {
   const out = {};
@@ -2684,6 +2691,11 @@ function hotelCostFields(body = {}) {
     if (!HOTEL_COST_CURRENCIES.includes(out.currency)) return { error: 'Choose a currency from the list' };
   }
   if ('paid' in body) out.paid = body.paid === true || body.paid === 'true';
+  if (body.paid_on) {
+    const { day, error } = paidDay(body.paid_on);
+    if (error) return { error };
+    out.paid_on = day; out.paid = true;
+  } else if (out.paid === false) out.paid_on = null;
   if ('vat_status' in body) out.vat_status = body.vat_status === 'vat' ? 'vat' : 'non_vat';
   // VAT set by hand is left alone by the pound rule and the invoice reader
   if ('vat_status' in body || 'vat_amount' in body) out.vat_source = 'manual';
@@ -2790,7 +2802,7 @@ async function hotelCostsResync(eventId) {
 // An expense with no amount has no entry there.
 async function hotelCostSync(costId) {
   const { rows } = await q(`SELECT c.id, c.hotel_expense_id, c.category, c.description, c.amount, c.currency, c.paid, c.invoice_name, c.invoice_data,
-      c.vat_status, c.vat_amount, c.vat_source, h.event_name, h.event_year FROM hotel_event_costs c JOIN hotel_expenses h ON h.id = c.hotel_expense_id WHERE c.id=?`, [costId]);
+      c.vat_status, c.vat_amount, c.vat_source, c.paid_on::TEXT AS paid_on, h.event_name, h.event_year FROM hotel_event_costs c JOIN hotel_expenses h ON h.id = c.hotel_expense_id WHERE c.id=?`, [costId]);
   const c = rows[0];
   // The pound rule, while the VAT has not been set by hand or read off an invoice:
   // a bill in pounds is a UK one with VAT in it, estimated at 20% (a sixth of the
@@ -2815,18 +2827,18 @@ async function hotelCostSync(costId) {
   if (!cur.rows.length) {
     await q(`INSERT INTO company_expenses (category, description, vat_status, vat_amount, amount, currency, expense_date, notes, status, due_date, receipt_name, receipt_data, hotel_cost_id)
              VALUES ('event', ?, ?, ?, ?, ?, ?, 'Added from the Hotels page', ?, ?, ?, ?, ?)`,
-      [description, isVat ? 'vat' : 'non_vat', vatAmount, amount, c.currency || 'GBP', today, c.paid ? 'paid' : 'pending', c.paid ? null : today, c.invoice_name, c.invoice_data, costId]);
+      [description, isVat ? 'vat' : 'non_vat', vatAmount, amount, c.currency || 'GBP', c.paid && c.paid_on ? c.paid_on : today, c.paid ? 'paid' : 'pending', c.paid ? null : today, c.invoice_name, c.invoice_data, costId]);
     return;
   }
   const e = cur.rows[0];
-  // Ticked Paid: dated today, as the Expenses page does. Unticked: pending again.
+  // Paid: dated the day it was paid (today when nobody said). Unticked: pending again.
   const nowPaid = c.paid && e.status !== 'paid', nowPending = !c.paid && e.status === 'paid';
   await q(`UPDATE company_expenses SET description=?, vat_status=?, vat_amount=?, amount=?, currency=?, receipt_name=?, receipt_data=?,
              status=?, expense_date=CASE WHEN ? THEN ?::date ELSE expense_date END,
              due_date=CASE WHEN ? THEN NULL WHEN ? THEN ?::date ELSE due_date END
            WHERE id=?`,
     [description, isVat ? 'vat' : 'non_vat', vatAmount, amount, c.currency || 'GBP', c.invoice_name, c.invoice_data,
-     c.paid ? 'paid' : 'pending', nowPaid, today, c.paid, nowPending, today, e.id]);
+     c.paid ? 'paid' : 'pending', nowPaid || (c.paid && !!c.paid_on), c.paid_on || today, c.paid, nowPending, today, e.id]);
 }
 // Expenses added before the two pages were joined get their entry the first time the page loads
 let hotelCostsBackfilled = false;
@@ -2847,10 +2859,11 @@ app.post('/api/hotel-expenses/:id/costs', requireAuth, requirePage('hotels'), as
     const ev = await q('SELECT id, currency FROM hotel_expenses WHERE id=?', [req.params.id]);
     if (!ev.rows.length) return res.status(404).json({ error: 'Event not found' });
     const { rows } = await q(
-      `INSERT INTO hotel_event_costs (hotel_expense_id, category, description, amount, currency, paid, vat_status, vat_amount, vat_source, created_by)
-       VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING ${HOTEL_COST_COLS}`,
+      `INSERT INTO hotel_event_costs (hotel_expense_id, category, description, amount, currency, paid, vat_status, vat_amount, vat_source, created_by, paid_on)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING ${HOTEL_COST_COLS}`,
       [ev.rows[0].id, fields.category || 'Other', fields.description || '', fields.amount ?? null,
-       fields.currency || 'GBP', !!fields.paid, fields.vat_status || 'non_vat', fields.vat_amount ?? null, fields.vat_source || 'auto', req.user?.id || null]);
+       fields.currency || 'GBP', !!fields.paid, fields.vat_status || 'non_vat', fields.vat_amount ?? null, fields.vat_source || 'auto', req.user?.id || null,
+       fields.paid ? fields.paid_on || new Date().toISOString().slice(0, 10) : null]);
     await hotelCostSync(rows[0].id);
     res.json(await hotelCostRow(rows[0].id));
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -2874,6 +2887,16 @@ app.put('/api/hotel-expenses/:id/paid', requireAuth, requirePage('hotels'), asyn
     const paid = (await q(`SELECT id, category, description, amount, currency FROM hotel_event_costs WHERE hotel_expense_id=? AND paid AND amount > 0 ORDER BY id`, [h.id])).rows;
     if (new Set(paid.map(c => c.currency)).size > 1) return res.status(400).json({ error: 'This event was paid in more than one currency. Change the amounts in its expenses.' });
     const hotel = paid.find(c => c.category === 'Hotel' && /paid so far$/.test(c.description || '')) || paid.find(c => c.category === 'Hotel');
+    const { day, error: dayError } = b.paid_on ? paidDay(b.paid_on) : {};
+    if (dayError) return res.status(400).json({ error: dayError });
+    // More was paid, on a day they gave: the extra is a payment of its own, so each stays in its own month
+    const extra = Math.round((amount - paid.reduce((t, c) => t + parseFloat(c.amount), 0)) * 100) / 100;
+    if (day && hotel && extra > 0 && paid[0].currency === b.currency) {
+      const made = await q(`INSERT INTO hotel_event_costs (hotel_expense_id, category, description, amount, currency, paid, created_by, paid_on) VALUES (?,'Hotel',?,?,?,TRUE,?,?) RETURNING id`,
+        [h.id, [h.hotel, 'payment'].filter(Boolean).join(' · ').slice(0, 300), extra, b.currency, req.user?.id || null, day]);
+      await hotelCostSync(made.rows[0].id);
+      return res.json({ costs: (await q(`SELECT ${HOTEL_COST_COLS} FROM hotel_event_costs WHERE hotel_expense_id=? ORDER BY id`, [h.id])).rows });
+    }
     const others = paid.filter(c => c !== hotel).reduce((t, c) => t + parseFloat(c.amount), 0);
     const left = Math.round((amount - others) * 100) / 100;
     if (left < 0) return res.status(400).json({ error: `The other paid expenses already come to ${others.toFixed(2)}. Change or untick those in the event's expenses first.` });
@@ -2881,11 +2904,11 @@ app.put('/api/hotel-expenses/:id/paid', requireAuth, requirePage('hotels'), asyn
     for (const c of paid) if (c !== hotel && c.currency !== b.currency) { await q('UPDATE hotel_event_costs SET currency=? WHERE id=?', [b.currency, c.id]); touched.push(c.id); }
     if (hotel) {
       if (left > 0) await q('UPDATE hotel_event_costs SET amount=?, currency=? WHERE id=?', [left, b.currency, hotel.id]);
-      else await q('UPDATE hotel_event_costs SET amount=NULL, paid=FALSE, currency=? WHERE id=?', [b.currency, hotel.id]);
+      else await q('UPDATE hotel_event_costs SET amount=NULL, paid=FALSE, paid_on=NULL, currency=? WHERE id=?', [b.currency, hotel.id]);
       touched.push(hotel.id);
     } else if (left > 0) {
-      touched.push((await q(`INSERT INTO hotel_event_costs (hotel_expense_id, category, description, amount, currency, paid, created_by) VALUES (?,?,?,?,?,TRUE,?) RETURNING id`,
-        [h.id, 'Hotel', [h.hotel, 'paid so far'].filter(Boolean).join(' · ').slice(0, 300), left, b.currency, req.user?.id || null])).rows[0].id);
+      touched.push((await q(`INSERT INTO hotel_event_costs (hotel_expense_id, category, description, amount, currency, paid, created_by, paid_on) VALUES (?,?,?,?,?,TRUE,?,?) RETURNING id`,
+        [h.id, 'Hotel', [h.hotel, 'paid so far'].filter(Boolean).join(' · ').slice(0, 300), left, b.currency, req.user?.id || null, day || new Date().toISOString().slice(0, 10)])).rows[0].id);
     }
     for (const id of touched) await hotelCostSync(id);
     if (!touched.length) await hotelEventDerive(h.id);
@@ -2903,12 +2926,12 @@ app.post('/api/hotel-expenses/:id/av-row', requireAuth, requirePage('hotels'), a
       return res.status(409).json({ error: 'This event already has an AV expense' });
     }
     // Paid so far covers the hotel and the AV: the AV comes off the hotel payment
-    const hotel = (await q(`SELECT id, currency FROM hotel_event_costs WHERE hotel_expense_id=? AND category='Hotel' AND paid AND amount >= ?
+    const hotel = (await q(`SELECT id, currency, paid_on::TEXT AS paid_on FROM hotel_event_costs WHERE hotel_expense_id=? AND category='Hotel' AND paid AND amount >= ?
         ORDER BY amount DESC, id LIMIT 1`, [h.id, av])).rows[0];
     if (hotel) await q('UPDATE hotel_event_costs SET amount = amount - ? WHERE id=?', [av, hotel.id]);
     const cur = hotel ? hotel.currency : HOTEL_COST_CURRENCIES.includes(h.currency) ? h.currency : 'USD';
-    const made = await q(`INSERT INTO hotel_event_costs (hotel_expense_id, category, description, amount, currency, paid, created_by) VALUES (?,?,?,?,?,?,?) RETURNING id`,
-      [h.id, 'AV', '', av, cur, !!hotel || h.status === 'paid', req.user?.id || null]);
+    const made = await q(`INSERT INTO hotel_event_costs (hotel_expense_id, category, description, amount, currency, paid, created_by, paid_on) VALUES (?,?,?,?,?,?,?,?) RETURNING id`,
+      [h.id, 'AV', '', av, cur, !!hotel || h.status === 'paid', req.user?.id || null, hotel ? hotel.paid_on : null]);
     if (hotel) await hotelCostSync(hotel.id);
     await hotelCostSync(made.rows[0].id);
     const costs = (await q(`SELECT ${HOTEL_COST_COLS} FROM hotel_event_costs WHERE hotel_expense_id=? ORDER BY id`, [h.id])).rows;
@@ -2919,6 +2942,8 @@ app.patch('/api/hotel-costs/:id', requireAuth, requirePage('hotels'), async (req
   try {
     const { fields, error } = hotelCostFields(req.body || {});
     if (error) return res.status(400).json({ error });
+    // Ticked paid without a day: today
+    if (fields.paid && !fields.paid_on && (await q('SELECT 1 FROM hotel_event_costs WHERE id=? AND NOT paid', [req.params.id])).rows.length) fields.paid_on = new Date().toISOString().slice(0, 10);
     const keys = Object.keys(fields);
     if (!keys.length) return res.status(400).json({ error: 'Nothing to change' });
     const { rows } = await q(`UPDATE hotel_event_costs SET ${keys.map(k => `${k}=?`).join(', ')} WHERE id=? RETURNING ${HOTEL_COST_COLS}`,
@@ -3081,7 +3106,7 @@ app.patch('/api/hotel-expenses/:id', requireAuth, requirePage('hotels'), async (
 
 app.get('/api/expenses', requireAuth, requirePage('expenses'), async (req, res) => {
   try {
-    const { rows } = await q('SELECT id, category, description, vat_status, amount, vat_amount, currency, expense_date, notes, status, due_date, receipt_name, (receipt_data IS NOT NULL) AS has_receipt, created_at, hotel_cost_id FROM company_expenses ORDER BY expense_date DESC, id DESC');
+    const { rows } = await q('SELECT id, category, description, vat_status, amount, vat_amount, currency, expense_date, notes, status, due_date, receipt_name, (receipt_data IS NOT NULL) AS has_receipt, created_at, hotel_cost_id,\n      (status = \'paid\' AND EXISTS (SELECT 1 FROM hotel_event_costs c WHERE c.id = hotel_cost_id AND c.paid AND c.paid_on IS NULL)) AS day_unknown\n      FROM company_expenses ORDER BY expense_date DESC, id DESC');
     res.json(rows);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -3109,6 +3134,7 @@ app.put('/api/expenses/:id', requireAuth, requirePage('expenses'), async (req, r
     const { category, description, vat_status, amount, vat_amount, currency, expense_date, notes, status, due_date } = req.body;
     const isVat = vat_status === 'vat';
     const isPending = status === 'pending';
+    const was = (await q('SELECT expense_date::TEXT AS day FROM company_expenses WHERE id=?', [req.params.id])).rows[0];
     const { rows } = await q(
       `UPDATE company_expenses SET category=?, description=?, vat_status=?, amount=?, vat_amount=?, currency=?, expense_date=?, notes=?, status=?, due_date=?
        WHERE id=? RETURNING id, category, description, vat_status, amount, vat_amount, currency, expense_date, notes, status, due_date, receipt_name, (receipt_data IS NOT NULL) AS has_receipt, created_at`,
@@ -3118,9 +3144,10 @@ app.put('/api/expenses/:id', requireAuth, requirePage('expenses'), async (req, r
     );
     if (!rows.length) return res.status(404).json({ error: 'Not found' });
     // An event expense edited here: its row on the Hotels page takes the same amount, currency, VAT and paid tick
-    const back = await q(`UPDATE hotel_event_costs c SET paid=?, amount=e.amount, currency=e.currency, vat_status=e.vat_status, vat_amount=e.vat_amount,
+    const back = await q(`UPDATE hotel_event_costs c SET paid=?,
+          paid_on = CASE WHEN e.status <> 'paid' THEN NULL WHEN c.paid AND c.paid_on IS NULL AND e.expense_date = ?::date THEN NULL ELSE e.expense_date END, amount=e.amount, currency=e.currency, vat_status=e.vat_status, vat_amount=e.vat_amount,
           vat_source = CASE WHEN c.vat_status IS DISTINCT FROM e.vat_status OR c.vat_amount IS DISTINCT FROM e.vat_amount THEN 'manual' ELSE c.vat_source END
-        FROM company_expenses e WHERE e.id=? AND c.id = e.hotel_cost_id RETURNING c.id`, [!isPending, req.params.id]);
+        FROM company_expenses e WHERE e.id=? AND c.id = e.hotel_cost_id RETURNING c.id`, [!isPending, was ? was.day : null, req.params.id]);
     if (back.rows.length) await hotelCostSync(back.rows[0].id);
     res.json(rows[0]);
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -3130,7 +3157,8 @@ app.put('/api/expenses/:id', requireAuth, requirePage('expenses'), async (req, r
 // allocated to the right month/quarter alongside regular expenses
 app.patch('/api/expenses/:id/paid', requireAuth, requirePage('expenses'), async (req, res) => {
   try {
-    const paidDate = req.body?.paid_date || new Date().toISOString().slice(0, 10);
+    const { day: paidDate, error } = paidDay(req.body?.paid_date || new Date().toISOString());
+    if (error) return res.status(400).json({ error });
     const { rows } = await q(
       `UPDATE company_expenses SET status='paid', expense_date=? WHERE id=? AND status='pending'
        RETURNING id, expense_date, status, hotel_cost_id`,
@@ -3139,7 +3167,7 @@ app.patch('/api/expenses/:id/paid', requireAuth, requirePage('expenses'), async 
     if (!rows.length) return res.status(404).json({ error: 'Not found or already paid' });
     // An event expense paid here is ticked Paid on the Hotels page too
     if (rows[0].hotel_cost_id) {
-      const c = await q('UPDATE hotel_event_costs SET paid=TRUE WHERE id=? RETURNING hotel_expense_id', [rows[0].hotel_cost_id]);
+      const c = await q('UPDATE hotel_event_costs SET paid=TRUE, paid_on=? WHERE id=? RETURNING hotel_expense_id', [paidDate, rows[0].hotel_cost_id]);
       if (c.rows.length) await hotelEventDerive(c.rows[0].hotel_expense_id);
     }
     res.json(rows[0]);

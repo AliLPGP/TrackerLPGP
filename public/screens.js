@@ -109,14 +109,22 @@ function dealRemind(id) {
   if (!d) return;
   const m = acctDealMoney(d, dealTodayIso()), plan = dealPlanState(d, m.paid), amount = plan && plan.late > 0.5 ? plan.late : m.out;
   const first = String(d.contact_name || '').trim().split(/\s+/)[0] || '', ev = dealEvents(d);
-  const subject = `Payment reminder${d.invoice_number ? `: invoice ${d.invoice_number}` : ''}`;
-  const text = `Hello${first ? ' ' + first : ''},\n\nThis is a reminder that ${dealCurrencySymbol(d.currency)}${fmt(amount)}${ev.length ? ` for ${ev.join(', ')}` : ''}${m.due ? ` was due on ${sxDate(m.due).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}` : ' is still to be paid'}.${d.invoice_number ? ` The invoice number is ${d.invoice_number}.` : ''}\n\nPlease could you let me know when we can expect the payment? If it has already been sent, please ignore this message.\n\nKind regards,`;
+  const due = m.due ? sxDate(m.due).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : '', late = m.due && m.due < dealTodayIso();
+  const subject = `Payment reminder${d.invoice_number ? `: invoice ${d.invoice_number}` : ''}${late ? ' (overdue)' : ''}`;
+  const facts = [d.invoice_number && `Invoice number: ${d.invoice_number}`, `Amount due: ${dealCurrencySymbol(d.currency)}${fmt(amount)}`, due && `Due date: ${due}`].filter(Boolean);
+  const text = [`Hello${first ? ' ' + first : ''},`,
+    `I hope you are well. This is a friendly reminder that the payment below ${late ? 'is now overdue' : 'is still to be paid'}.`,
+    'PAYMENT DETAILS\n' + facts.map(x => `• ${x}`).join('\n'),
+    ev.length ? `${ev.length > 1 ? 'EVENTS' : 'EVENT'} COVERED\n` + ev.map(x => `• ${x}`).join('\n') : '',
+    'Could you please let me know when we can expect the payment? If you have already sent it, please ignore this message.',
+    'If you need a copy of the invoice or have any questions, just reply to this email.',
+    'Kind regards,'].filter(Boolean).join('\n\n');
   payDialog('remindModal', `
     <div class="modal-header"><h2>Remind ${esc(dealWho(d))}</h2><button class="modal-close" onclick="closeModal('remindModal')" aria-label="Close">✕</button></div>
     <p class="sx-note">${d.reminded_on ? `Last reminded on ${sxDayY(dealIso(d.reminded_on))}. ` : ''}The tracker does not send emails itself. Open this in your email, or copy it, then mark it as sent.</p>
     <div class="form-group"><label for="rmTo">To</label><input class="form-control" id="rmTo" type="email" value="${esc(d.contact_email || '')}" placeholder="No email on this deal yet"></div>
     <div class="form-group"><label for="rmSubject">Subject</label><input class="form-control" id="rmSubject" value="${esc(subject)}"></div>
-    <div class="form-group"><label for="rmText">Message</label><textarea class="form-control" id="rmText" rows="11">${esc(text)}</textarea></div>
+    <div class="form-group"><label for="rmText">Message</label><textarea class="form-control" id="rmText" rows="18">${esc(text)}</textarea></div>
     <div class="modal-footer sx-acts"><button class="btn btn-ghost" onclick="dealRemindCopy()">Copy the message</button><button class="btn btn-ghost" onclick="dealRemindMail()">Open in my email</button><button class="btn btn-primary" onclick="dealRemindDone(${d.id})">Mark as sent</button></div>`, 600);
 }
 const rmVal = id => document.getElementById(id).value;
@@ -269,7 +277,46 @@ async function loadSeason() {
   }
   if (sxOn('season')) drawSeason();
 }
+// Pointing at a block (or reaching it with the keyboard) shows the event's full name and figures
+function seasonCardHtml(e) {
+  const sold = evSold(e), tg = evTarget(e), deals = parseInt(e.deal_count, 10) || 0, paid = parseFloat(e.total_won) || 0, iso = evIso(e), days = iso ? sxDays(iso) : null;
+  const rows = [['Sold', tg ? `${sxP(sold)} of ${sxP(tg)}` : sxP(sold)], ['Target', tg ? (tg > sold ? `${sxP(tg - sold)} still to sell` : 'Reached') : 'Not set yet'],
+    ['Deals', deals ? sxPl(deals, 'deal') : 'None yet'], ['Paid by sponsors', paid ? `${sxP(paid)} inc VAT` : 'Nothing yet']];
+  if (_season.data.hotels) {
+    const mine = evHotels(e, _season.data.hotels), c = evCosts(mine), h = mine.find(x => String(x.hotel || '').trim());
+    rows.push(['Venue', h ? esc(h.hotel) : 'None yet'], ['Costs so far', c.agreed ? `${sxP(c.agreed)}, ${sxP(c.paid)} paid` : 'None yet']);
+  }
+  const when = iso && e.date_tbc !== 'day' ? `${sxDayY(iso)}${days >= 0 ? `, ${sxIn(days)}` : ''}` : 'Day to confirm';
+  return `<b>${esc(e.name)}</b><small>${[esc(e.location || ''), when].filter(Boolean).join(' · ')}</small>${tg ? sxBar(sold / tg * 100) : ''}<dl>${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
+}
+function seasonCardHide() { document.getElementById('seasonCard')?.remove(); }
+// The page moved or was drawn again under a still pointer: the card of the block it is on comes back
+function seasonCardAgain() {
+  const el = sxOn('season') && _season.at && !document.querySelector('.modal-overlay.open') && document.elementFromPoint(..._season.at)?.closest?.('.sx-block');
+  if (el) seasonCardShow(el);
+}
+function seasonCardShow(el) {
+  const e = _season.data?.events.find(x => x.id === Number(el.dataset.ev));
+  if (!e) return;
+  seasonCardHide();
+  const c = document.createElement('div'); c.id = 'seasonCard'; c.className = 'sx-card'; c.setAttribute('role', 'tooltip'); c.innerHTML = seasonCardHtml(e); document.body.append(c);
+  // Beside the block, on the side with room, and never off the screen
+  const b = el.getBoundingClientRect(), w = c.offsetWidth, h = c.offsetHeight, right = b.right + 10 + w <= innerWidth - 8;
+  c.style.left = `${Math.max(8, right ? b.right + 10 : b.left - 10 - w)}px`; c.style.top = `${Math.max(8, Math.min(b.top, innerHeight - h - 8))}px`;
+}
+{
+  const block = e => e.target.closest?.('#seasonBody .sx-block');
+  document.addEventListener('pointerover', e => { const el = e.pointerType !== 'touch' && block(e); if (el && !el.contains(e.relatedTarget)) seasonCardShow(el); });
+  document.addEventListener('pointerout', e => { const el = block(e); if (el && !el.contains(e.relatedTarget)) seasonCardHide(); });
+  document.addEventListener('focusin', e => { const el = block(e); if (el && el.matches(':focus-visible')) seasonCardShow(el); });
+  document.addEventListener('focusout', e => { if (block(e)) seasonCardHide(); });
+  document.addEventListener('click', seasonCardHide, true);
+  document.addEventListener('scroll', () => { if (!document.getElementById('seasonCard')) return; seasonCardHide(); clearTimeout(_season.t); _season.t = setTimeout(seasonCardAgain, 120); }, true);
+  document.addEventListener('pointermove', e => { _season.at = e.pointerType === 'touch' ? null : [e.clientX, e.clientY]; }, { passive: true });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') seasonCardHide(); });
+}
 function drawSeason() {
+  seasonCardHide();
   const box = document.getElementById('seasonBody'), { events, hotels, teams } = _season.data, y = _season.year, t = dealTodayIso();
   const list = events.filter(e => portRowYear(e) === y).sort(evInOrder), years = [...new Set([...events.map(portRowYear).filter(Boolean), y])].sort();
   const sold = sxSum(list, evSold), target = sxSum(list, evTarget), next = list.find(e => evIso(e) >= t), noTarget = list.filter(e => !evTarget(e)).length;
@@ -277,7 +324,7 @@ function drawSeason() {
   const top = Math.max(1, ...list.map(e => Math.max(evTarget(e), evSold(e)))), H = 120;
   const place = e => String(e.location || '').split(',')[0].trim() || e.name;
   const block = e => { const tg = evTarget(e), s = evSold(e), size = Math.max(tg, s), h = Math.max(26, Math.round(size / top * H)), pct = size ? Math.round(s / size * 100) : 0;
-    return `<button type="button" class="sx-block${e === next ? ' is-next' : ''}${tg ? '' : ' no-target'}" onclick="openEventPage(${e.id})" title="${esc(e.name)}: ${sxP(s)} sold${tg ? ` of ${sxP(tg)}` : ', no target set'}"><b>${esc(place(e))}</b><small>${e.date_tbc === 'day' ? 'Day to confirm' : sxDayS(evIso(e))}</small><i style="height:${h}px"><u style="height:${pct}%"></u></i></button>`; };
+    return `<button type="button" class="sx-block${e === next ? ' is-next' : ''}${tg ? '' : ' no-target'}" onclick="openEventPage(${e.id})" data-ev="${e.id}" aria-label="${esc(e.name)}: ${sxP(s)} sold${tg ? ` of ${sxP(tg)}` : ', no target set'}"><b>${esc(place(e))}</b><small>${e.date_tbc === 'day' ? 'Day to confirm' : sxDayS(evIso(e))}</small><i style="height:${h}px"><u style="height:${pct}%"></u></i></button>`; };
   const months = Array.from({ length: 12 }, (_, i) => { const k = `${y}-${String(i + 1).padStart(2, '0')}`, mine = list.filter(e => evIso(e).slice(0, 7) === k); return `<div class="sx-month${mine.length ? '' : ' is-empty'}"><span>${sxMonthName(k)}</span><div>${mine.map(block).join('')}</div></div>`; }).join('');
   const venue = e => { const r = evHotels(e, hotels), h = r.find(x => String(x.hotel || '').trim()); if (!h) return '<span class="sx-red">No venue yet</span>'; const s = r.map(hotelEventStatus); return `<span class="sx-dim" title="${esc(h.hotel)}">${s.every(x => x === 'paid') ? 'Paid' : s.some(x => x !== 'pending') || evCosts(r).paid > 0 ? 'Part paid' : 'Booked'}</span>`; };
   const lead = e => { const team = teams.find(x => x.key === portGroupKey(e.producer)); return esc((team && team.producer || '').split(' ')[0] || e.producer || ''); };
@@ -286,6 +333,7 @@ function drawSeason() {
     ${sxBox('The year', target ? `${Math.round(sold / target * 100)}% of the target` : '', list.length ? `<div class="sx-scroll"><div class="sx-months">${months}</div></div><p class="sx-note">Each block is an event. Its height is the sales target, and the filled part is what is sold.${noTarget ? ` A dashed block has no target yet (${noTarget}).` : ''}${undated ? ` ${sxNum(undated)} without a date ${undated === 1 ? 'is' : 'are'} only in the list below.` : ''}</p>` : sxEmpty('No events in this year yet.'))}
     ${list.length ? sxBox('Every event', sxPl(list.length, 'event'), `<div class="sx-scroll"><table class="sx-t"><thead><tr><th>Event</th><th>Date</th><th class="sx-wide">Led by</th><th class="sx-wide">Sold</th><th class="r">Still to sell</th>${hotels ? '<th class="r">Venue</th>' : ''}</tr></thead><tbody>
       ${list.map(e => { const tg = evTarget(e), rest = tg - evSold(e); return `<tr class="${evIso(e) && evIso(e) < t ? 'is-past' : ''}"><td>${eventLink(e.id, e.name)}</td><td class="sx-dim nw">${evIso(e) && e.date_tbc !== 'day' ? sxDayS(evIso(e)) : 'To confirm'}</td><td class="sx-wide">${lead(e)}</td><td class="sx-wide">${soldBarHtml(e)}</td><td class="r">${tg ? (rest > 0 ? sxK(rest) : 'Target reached') : sxCanEdit() ? `<button type="button" class="sx-a" onclick="seasonTarget(${e.id})">Set a target</button>` : '<span class="sx-dim">No target</span>'}</td>${hotels ? `<td class="r nw">${venue(e)}</td>` : ''}</tr>`; }).join('')}</tbody></table></div>`) : ''}`;
+  seasonCardAgain();
 }
 async function seasonTarget(id) { const e = portfolioData.find(x => x.id === id); await pfSetTarget(id, e.name, evTarget(e)); if (sxOn('season')) loadSeason(); }
 
@@ -297,14 +345,14 @@ async function sxMoneyLoad() {
   const now = dealTodayIso().slice(0, 7), first = sxAddMonth(now, -3), last = sxAddMonth(now, 3);
   const [deals, exps, hotels, subs, vats, events] = await Promise.all([sxGet(['deals'], '/api/deals'), sxGet(['expenses'], '/api/expenses'), sxGet(['hotels'], '/api/hotel-expenses'),
     sxGet(['subscriptions'], '/api/subscriptions'), sxGet(['vat'], '/api/vat-returns'), sxGet([], '/api/portfolio-events'), payLoadYears([Number(first.slice(0, 4))]).catch(() => null)]);
-  _sx.deals = deals;
+  _sx.deals = deals; _sx.exps = exps;
   return sxMoneyBuild({ now, first, last, deals, exps, hotels, subs: subs.filter(s => s.active), vats, events, pay: _pay.data });
 }
 function sxMoneyBuild({ now, first, last, deals, exps, hotels, subs, vats, events, pay }) {
   const t = dealTodayIso(), months = [], by = {};
   for (let k = first; k <= last; k = sxAddMonth(k, 1)) months.push(by[k] = { key: k, future: k > now, now: k === now, in: 0, out: 0, inExp: 0, outExp: 0, items: [] });
   const put = (iso, side, amount, what, o = {}) => { const m = by[String(iso || '').slice(0, 7)]; if (!m || !(amount > 0.005)) return; const exp = !!o.exp; m[side + (exp ? 'Exp' : '')] += amount; m.items.push({ date: String(iso).slice(0, 10), side, amount, what, exp, ...o }); };
-  const note = { undatedIn: 0, late: 0, noDue: 0 }, next = [];
+  const note = { undatedIn: 0, late: 0, noDue: 0, noDay: [] }, next = [];
   for (const d of deals.filter(x => !x.stage_cancelled)) {
     const m = acctDealMoney(d, t), cur = d.currency, plan = dealPlan(d), who = dealWho(d), o = { deal: d.id, kind: 'Sponsor' };
     if (m.paid > 0) {
@@ -319,7 +367,8 @@ function sxMoneyBuild({ now, first, last, deals, exps, hotels, subs, vats, event
   }
   for (const e of exps) {
     const a = sxGBP(e.amount, e.currency), o = { exp_id: e.id, kind: 'Expense', row: e };
-    if (e.status !== 'pending') put(dealIso(e.expense_date), 'out', a, e.description, o);
+    if (e.day_unknown) note.noDay.push({ id: e.hotel_cost_id, what: e.description, amount: a, own: sxCur(e.amount, e.currency) });   // paid, but nobody has said when: in no month
+    else if (e.status !== 'pending') put(dealIso(e.expense_date), 'out', a, e.description, o);
     else { const due = dealIso(e.due_date) || t, day = due < t ? t : due; put(day, 'out', a, e.description, { ...o, exp: true }); if (a > 0) next.push({ date: due, what: e.description, amount: a, pay: e.id }); }
   }
   for (const h of hotels) {
@@ -368,15 +417,25 @@ function drawMoneyPage() {
     ${sxBox('Month by month', `<span class="sx-key"><i class="is-in"></i>In<i class="is-out"></i>Out<i class="is-exp"></i>Expected</span>`, `<div class="sx-scroll"><div class="sx-money">${months.map(col).join('')}</div></div><p class="sx-note">Pick a month to see what is in it. All in pounds, with VAT.${notes.length ? ` Not in the chart: ${notes.join(', ')}.` : ''} Yearly costs typed on the Spending page have no dates, so they are not here.</p>`)}
     ${vat ? `<section class="sx-hero sx-vat is-field"><p>VAT to ${vat.net < 0 ? 'claim back' : 'pay'}, ${esc(vatPeriodLabel(vat.end))}</p><strong>${sxP(Math.abs(vat.net))}</strong><p>So far. Due by ${sxDayY(vat.due)}</p><dl><div><dt>Charged to sponsors</dt><dd>${sxP(vat.b1)}</dd></div><div><dt>Claimed back on costs</dt><dd>${sxP(vat.b4)}</dd></div><div><dt>Receipts missing</dt><dd>${vat.missing.length}</dd></div></dl><button class="btn btn-primary" onclick="navigate('vat')">Open VAT returns</button></section>` : ''}
     </div>
+    ${note.noDay.length ? sxBox('Paid, but on which day?', sxP(sxSum(note.noDay, x => x.amount)), `<p class="sx-note sx-days-note">These were brought into the tracker without the day they were paid, so they are not in any month above. Put the day in and each one moves to its month.</p><div class="sx-scroll sx-tall"><table class="sx-t sx-days"><thead><tr><th>What</th><th class="r">Amount</th><th class="r">Day paid</th></tr></thead><tbody>${[...note.noDay].sort((a, b) => b.amount - a.amount).map(x => `<tr><td><b>${esc(x.what.replace(/ · paid so far$/, ''))}</b></td><td class="r nw">${x.own}</td><td class="r nw"><input type="date" class="form-control" max="${dealTodayIso()}" aria-label="Day paid: ${esc(x.what)}" onchange="moneySetDay(${x.id}, this)"></td></tr>`).join('')}</tbody></table></div>`) : ''}
     <div class="sx-three">
     ${sxBox(`${pick.future ? 'Expected in' : 'In during'} ${name}`, sxP(pick.in + pick.inExp), table(io('in'), pick.future ? 'Nothing due this month.' : 'Nothing came in.'))}
     ${sxBox(`${pick.future ? 'Expected out in' : 'Out during'} ${name}`, sxP(pick.out + pick.outExp), table(io('out'), 'Nothing went out.'))}
     ${sxBox('Next to go out', '', next.length ? `<ul class="sx-next">${next.slice(0, 10).map(n => { const late = n.date < dealTodayIso(); return `<li><span class="${late ? 'sx-red' : 'sx-dim'}">${sxDayS(n.date)}</span><span>${esc(n.what)}${late ? '<small class="sx-red">Late</small>' : ''}</span><b>${sxP(n.amount)}</b>${n.pay ? `<button class="btn btn-ghost btn-sm" onclick="sxPaid(${n.pay})">Mark paid</button>` : ''}</li>`; }).join('')}</ul>` : sxEmpty('Nothing waiting to be paid.'))}
     </div>`;
 }
+// Each date saves as it is picked; the row goes once the page is drawn again, when the list is left
+async function moneySetDay(costId, el) {
+  const v = el.value;
+  if (!v || v < '2000-01-01') return;   // (still typing the year)
+  if (v > dealTodayIso()) { showToast('That day has not come yet', 'error'); return; }
+  if (!await sxSend('PATCH', `/api/hotel-costs/${costId}`, { paid_on: v })) return;
+  el.closest('tr').classList.add('is-past'); showToast(`Saved in ${sxMonthName(v.slice(0, 7), true)}`, 'success');
+  clearTimeout(_money.t); _money.t = setTimeout(function again() { if (document.activeElement?.closest?.('.sx-days')) { _money.t = setTimeout(again, 1500); return; } if (sxOn('money')) sxReload(); }, 1500);
+}
 async function sxPaid(id) {
-  if (!await showConfirm('Mark this as paid today?')) return;
-  if (await sxSend('PATCH', `/api/expenses/${id}/paid`, { paid_date: dealTodayIso() })) { showToast('Marked as paid', 'success'); sxReload(); }
+  const e = (_sx.exps || []).find(x => x.id === id), day = await askPaidDay(e ? `${sxCur(e.amount, e.currency)}, ${e.description}` : 'This invoice');
+  if (day && await sxSend('PATCH', `/api/expenses/${id}/paid`, { paid_date: day })) { showToast('Marked as paid', 'success'); sxReload(); }
 }
 
 // ─── VAT: the quarter in hand, added up from invoices and expenses ───────────
@@ -385,7 +444,7 @@ function vatQuarterSums(rows, deals, exps) {
   const t = dealTodayIso(), ends = (rows || []).map(r => String(r.period_end).slice(0, 10)).sort(), mod = ends.length ? +ends[0].slice(5, 7) % 3 : 1;   // quarters end in Jan, Apr, Jul and Oct unless the stored ones say otherwise
   let y = +t.slice(0, 4), m = +t.slice(5, 7); while (m % 3 !== mod) m++;
   const end = vatMonthEnd(y, m), from = vatAddMonths(end, -3), within = iso => iso > from && iso <= end;
-  const inv = deals.filter(d => !d.stage_cancelled && d.invoice_date && within(dealIso(d.invoice_date))), cost = exps.filter(e => e.status !== 'pending' && within(dealIso(e.expense_date)));
+  const inv = deals.filter(d => !d.stage_cancelled && d.invoice_date && within(dealIso(d.invoice_date))), cost = exps.filter(e => e.status !== 'pending' && !e.day_unknown && within(dealIso(e.expense_date)));
   const dv = d => sxGBP(d.tax_vat, d.currency), ev = e => (e.vat_status === 'vat' ? sxGBP(e.vat_amount, e.currency) : 0);
   const b1 = sxSum(inv, dv), b4 = sxSum(cost, ev);
   return { end, due: vatDue(end), b1, b4, net: b1 - b4, b6: sxSum(inv, d => sxGBP(d.amount, d.currency)), b7: sxSum(cost, e => sxGBP(e.amount, e.currency) - ev(e)), inv,
@@ -437,7 +496,7 @@ async function loadNeedsYou() {
     sxGet(['deals'], '/api/deals'), sxGet(['expenses'], '/api/expenses'), sxGet(['hotels'], '/api/hotel-expenses', null), sxGet([], '/api/portfolio-events'), sxGet(['portfolio'], '/api/event-jobs'),
     admin ? sxGet([], '/api/day-off-requests') : [], admin ? sxGet([], '/api/day-off-changes') : [], admin ? sxGet([], '/api/companies') : [], admin ? sxGet([], '/api/contracts/expiring?days=30') : [],
     mo(t), week.slice(0, 7) !== t.slice(0, 7) ? mo(week) : [], canOpen('calendar') ? calLoadHolidays(+t.slice(0, 4)) : [], admin ? sxMoneyLoad().catch(() => null) : null]);
-  _sx.deals = deals; if (deals.length) dealsData = deals; if (canOpen('portfolio')) portfolioData = events;
+  _sx.deals = deals; _sx.exps = exps; if (deals.length) dealsData = deals; if (canOpen('portfolio')) portfolioData = events;
   if (!sxOn('needsyou')) return;
   const { late, noInv } = dealSort(deals), now = payNow();
   const btn = (label, js, main) => `<button class="btn ${main ? 'btn-primary' : 'btn-ghost'} btn-sm" onclick="${js}">${label}</button>`;

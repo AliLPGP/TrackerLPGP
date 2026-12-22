@@ -319,6 +319,20 @@ async function runMigrations() {
   await sql(`ALTER TABLE hotel_event_costs ADD COLUMN IF NOT EXISTS vat_source TEXT`);
   await sql(`UPDATE hotel_event_costs SET vat_source = CASE WHEN vat_status = 'vat' THEN 'manual' ELSE 'auto' END WHERE vat_source IS NULL`);
   await sql(`ALTER TABLE hotel_event_costs ALTER COLUMN vat_source SET DEFAULT 'auto'`);
+  // The day an event expense was paid. Empty on a paid one means nobody has said: what was
+  // brought over in one go carried the day it was brought over, which is not when it was
+  // paid. Filled in once, as the column is made, for the ones people added or ticked.
+  await sql(`DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'hotel_event_costs' AND column_name = 'paid_on') THEN
+      ALTER TABLE hotel_event_costs ADD COLUMN paid_on DATE;
+      IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'company_expenses' AND column_name = 'hotel_cost_id') THEN
+        UPDATE hotel_event_costs c SET paid_on = e.expense_date FROM company_expenses e
+          WHERE e.hotel_cost_id = c.id AND c.paid AND e.status = 'paid'
+            AND NOT ((c.created_by IS NULL OR c.description LIKE '%paid so far' OR (c.category = 'AV' AND c.description = ''))
+                     AND e.expense_date BETWEEN c.created_at::date AND c.created_at::date + 1);
+      END IF;
+    END IF;
+  END $$`);
   // Set once an event's own hotel, AV and paid figures have become expense rows
   await sql(`ALTER TABLE hotel_expenses ADD COLUMN IF NOT EXISTS costs_moved BOOLEAN NOT NULL DEFAULT FALSE`);
   // Set once an event's "included" AV has been checked for its own expense row

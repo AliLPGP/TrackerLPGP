@@ -6918,7 +6918,7 @@ function hotelCostsPanelHtml(r) {
         <option value="vat"${c.vat_status === 'vat' ? ' selected' : ''}>VAT</option>
       </select>
       <span class="hc-vatwrap${c.vat_status === 'vat' && (c.vat_source || 'auto') !== 'manual' ? ' has-tag' : ''}"><input type="number" class="hc-vatamt" aria-label="VAT amount included${c.vat_status === 'vat' && (c.vat_source || 'auto') === 'auto' ? ' (estimated at 20%)' : ''}" title="${c.vat_status !== 'vat' ? 'How much of the amount is VAT' : (c.vat_source || 'auto') === 'auto' ? 'Estimated at 20% because this bill is in pounds. Upload the PDF invoice to read the real figure, or type it.' : c.vat_source === 'invoice' ? 'Read from the uploaded invoice. Type over it if it is wrong.' : 'How much of the amount is VAT'}" placeholder="VAT amount" step="0.01" min="0" value="${c.vat_amount != null ? esc(String(parseFloat(c.vat_amount))) : ''}"${c.vat_status === 'vat' ? '' : ' disabled'} onchange="hotelCostSet(${r.id},${c.id},'vat_amount',this.value)">${c.vat_status === 'vat' && (c.vat_source || 'auto') === 'auto' ? '<small class="hc-vattag is-est">estimated</small>' : c.vat_status === 'vat' && c.vat_source === 'invoice' ? '<small class="hc-vattag">from invoice</small>' : ''}</span>
-      <label class="hc-paid"><input type="checkbox"${c.paid ? ' checked' : ''} onchange="hotelCostSet(${r.id},${c.id},'paid',this.checked)"> Paid</label>
+      <span class="hc-paidwrap"><label class="hc-paid"><input type="checkbox"${c.paid ? ' checked' : ''} onchange="hotelCostPaid(${r.id},${c.id},this)"> Paid</label>${c.paid ? `<button type="button" class="hc-day${c.paid_on ? '' : ' is-unknown'}" onclick="hotelCostDay(${r.id},${c.id})" title="Change the day it was paid">${c.paid_on ? dealShortDate(c.paid_on) : 'Add the day'}</button>` : ''}</span>
       <span class="hc-inv">${invoice}</span>
       <button type="button" class="btn btn-danger btn-sm hc-del" onclick="hotelCostDelete(${r.id},${c.id})" title="Delete this cost" aria-label="Delete this cost">×</button>
     </div>`;
@@ -6974,6 +6974,48 @@ async function hotelCostAdd(eventId, category) {
   (r.costs = r.costs || []).push(cost);
   hotelCostsRefresh(eventId, cost.id);
 }
+// Did you pay it today? Asked wherever a cost is put in or marked as paid, so it lands in the
+// month the money went out. Answers the day, 'later' (not paid yet), 'fix' (a correction to
+// what was typed before), or null when closed.
+function askPaidDay(what, { later = false, fix = false, day = '' } = {}) {
+  if (document.getElementById('paidDayModal')?.classList.contains('open')) return Promise.resolve(null);   // already being asked
+  return new Promise(resolve => {
+    const m = payDialog('paidDayModal', `
+      <div class="modal-header"><h2>${day ? 'When was it paid?' : 'Did you pay it today?'}</h2><button class="modal-close" data-a="" aria-label="Close">✕</button></div>
+      <div class="pd-body"><p class="pd-what">${esc(what)}</p>
+        <div class="pd-acts"${day ? ' hidden' : ''}><button class="btn btn-primary" data-a="today">Yes, today</button><button class="btn btn-ghost" data-a="other">No, another day</button>${later ? '<button class="btn btn-ghost" data-a="later">Not paid yet</button>' : ''}${fix ? '<button class="btn btn-ghost" data-a="fix">Just a correction</button>' : ''}</div>
+        <div class="pd-when"${day ? '' : ' hidden'}><label for="pdDay">The day it was paid</label><div><input type="date" class="form-control" id="pdDay" max="${dealTodayIso()}" value="${day}"><button class="btn btn-primary" data-a="save">Save</button></div><p class="pd-err" role="alert"></p></div></div>`, 440);
+    let done = false;
+    const end = v => { if (done) return; done = true; watch.disconnect(); m.removeEventListener('click', onClick); closeModal('paidDayModal'); resolve(v); };
+    const save = () => { const v = document.getElementById('pdDay').value; if (!v || v < '2000-01-01' || v > dealTodayIso()) { m.querySelector('.pd-err').textContent = v > dealTodayIso() ? 'That day has not come yet.' : 'Pick the day it was paid.'; document.getElementById('pdDay').focus(); return; } end(v); };
+    const onClick = e => {
+      const a = e.target.closest('[data-a]')?.dataset.a;
+      if (a === undefined) return;
+      if (a === 'other') { m.querySelector('.pd-acts').hidden = true; m.querySelector('.pd-when').hidden = false; document.getElementById('pdDay').focus(); }
+      else if (a === 'save') save(); else end(a === 'today' ? dealTodayIso() : a || null);
+    };
+    // Esc, or a click outside, closes the window: nothing was answered
+    const watch = new MutationObserver(() => { if (!m.classList.contains('open')) end(null); });
+    watch.observe(m, { attributes: true, attributeFilter: ['class'] });
+    m.addEventListener('click', onClick);
+    document.getElementById('pdDay').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); save(); } });
+    m.querySelector(day ? '#pdDay' : '[data-a="today"]').focus();
+  });
+}
+const hotelCostWhat = (r, c, amount = c.amount) => `${parseFloat(amount) > 0 ? `${hotelCurrencySymbol(c.currency || 'GBP')}${fmtHotelNum(parseFloat(amount))}, ` : ''}${[c.category, c.description].filter(Boolean).join(': ')}, ${r.event_name}`;
+async function hotelCostPaid(eventId, costId, box) {
+  const r = hotelData.find(h => h.id === eventId), c = r && (r.costs || []).find(x => x.id === costId);
+  if (!c) return;
+  if (!box.checked) return hotelCostSet(eventId, costId, 'paid', false);
+  const day = await askPaidDay(hotelCostWhat(r, c));
+  if (day) hotelCostSet(eventId, costId, 'paid_on', day); else box.checked = false;
+}
+async function hotelCostDay(eventId, costId) {
+  const r = hotelData.find(h => h.id === eventId), c = r && (r.costs || []).find(x => x.id === costId);
+  if (!c) return;
+  const day = await askPaidDay(hotelCostWhat(r, c), { day: c.paid_on || '' });
+  if (day && day !== c.paid_on) hotelCostSet(eventId, costId, 'paid_on', day);
+}
 async function hotelCostSet(eventId, costId, field, value) {
   const r = hotelData.find(h => h.id === eventId);
   const was = r && (r.costs || []).find(c => c.id === costId);
@@ -6992,6 +7034,11 @@ async function hotelCostSet(eventId, costId, field, value) {
   const next = inRow && /^hc-[a-z]+$/.test(el.classList[0] || '') ? [inRow.dataset.cost, el.classList[0]] : null;
   hotelCostsRefresh(eventId);
   if (next) document.querySelector(`#hotel-costs-panel-${eventId} .hc-row[data-cost="${next[0]}"] .${next[1]}`)?.focus();
+  // An amount put in for the first time: was it paid, and when?
+  if (field === 'amount' && cost && !cost.paid && parseFloat(cost.amount) > 0 && !(parseFloat(was?.amount) > 0)) {
+    const day = await askPaidDay(hotelCostWhat(r, cost), { later: true });
+    if (day && day !== 'later') hotelCostSet(eventId, costId, 'paid_on', day);
+  }
 }
 async function hotelCostDelete(eventId, costId) {
   const r = hotelData.find(h => h.id === eventId);
@@ -7175,7 +7222,10 @@ function htEditPaid(id) {
     if (done) return; done = true;
     const next = parseFloat(input.value.replace(/[,\s]/g, '')) || 0;
     if (save && (Math.abs(next - amt) > 0.004 || sel.value !== cur)) {
-      const out = await hotelCostCall(`/api/hotel-expenses/${id}/paid`, 'PUT', { amount: next, currency: sel.value });
+      // More has been paid: when? (a new payment, or only putting right what was typed before)
+      const more = next > amt + 0.004 && sel.value === cur ? next - amt : 0;
+      const day = more || !totals.length ? await askPaidDay(`${hotelCurrencySymbol(sel.value)}${fmtHotelNum(more || next)}${amt ? ' more' : ''}, ${r.event_name}`, { fix: amt > 0 }) : 'fix';
+      const out = day ? await hotelCostCall(`/api/hotel-expenses/${id}/paid`, 'PUT', { amount: next, currency: sel.value, paid_on: day === 'fix' ? undefined : day }) : null;
       if (out) { r.costs = out.costs; showToast('Paid so far saved', 'success', 2000); }
     }
     td.innerHTML = hotelRowFigures(r).paid;
@@ -7557,13 +7607,14 @@ function renderExpPending() {
 async function markExpensePaid(id) {
   const r = expData.find(x => x.id === id);
   if (!r) return;
-  if (!confirm(`Mark "${r.description}" as paid today? It will move into your expenses under today's date and quarter.`)) return;
+  const day = await askPaidDay(`${expCurSymbol(r.currency)}${fmtHotelNum(parseFloat(r.amount) || 0)}, ${r.description}`);
+  if (!day) return;
   const res = await fetch(`/api/expenses/${id}/paid`, {
     method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ paid_date: new Date().toISOString().slice(0, 10) })
+    body: JSON.stringify({ paid_date: day })
   });
   if (!res.ok) { showToast('Failed to mark paid', 'error'); return; }
-  showToast('Paid — allocated to today\'s expenses', 'success');
+  showToast(`Paid, dated ${dealShortDate(day)}`, 'success');
   loadExpenses();
 }
 
@@ -7584,7 +7635,7 @@ function setExpVat(btn, v) {
 function expFiltered() {
   return expData.filter(r => {
     if (r.status === 'pending') return false; // unpaid invoices live in their own section
-    if (_expQuarter !== 'all' && expQuarterOf(r.expense_date) !== _expQuarter) return false;
+    if (_expQuarter !== 'all' && (r.day_unknown || expQuarterOf(r.expense_date) !== _expQuarter)) return false;   // no known day: in no quarter
     if (_expVat !== 'all' && r.vat_status !== _expVat) return false;
     return true;
   });
@@ -7644,7 +7695,7 @@ function renderExpTable() {
   empty.classList.add('hidden');
   tbody.innerHTML = rows.map(r => `
     <tr>
-      <td>${r.expense_date ? r.expense_date.slice(0,10) : '—'}</td>
+      <td>${r.day_unknown ? '<span class="exp-noday" title="The day this was paid has not been entered">Day not known</span>' : r.expense_date ? r.expense_date.slice(0,10) : '—'}</td>
       <td><span class="badge badge-grey">${esc(EXP_CATEGORY_LABEL[r.category] || r.category)}</span></td>
       <td>${esc(r.description)}${r.hotel_cost_id ? ' <span class="badge badge-blue" style="font-size:0.62rem" title="Added from an event on the Hotels page; it follows what is entered there">From Hotels</span>' : ''}</td>
       <td>${r.vat_status === 'vat'
@@ -7676,12 +7727,15 @@ function openExpModal(id, mode) {
   document.getElementById('expModalTitle').textContent = isPending
     ? (r ? 'Edit Invoice to Pay' : 'Add Invoice to Pay')
     : (r ? 'Edit Expense' : 'Add Expense');
-  document.getElementById('expDateLbl').textContent = isPending ? 'Due date *' : 'Date *';
+  document.getElementById('expDateLbl').textContent = isPending ? 'Due date *' : 'The day it was paid *';
   document.getElementById('expReceiptLbl').textContent = isPending ? 'Invoice file' : 'Receipt';
   document.getElementById('expEditId').value = r ? r.id : '';
   document.getElementById('expDate').value = r
     ? ((isPending ? r.due_date : r.expense_date) || r.expense_date || '').slice(0,10)
     : today();
+  // Paid costs: was it today? If not, the day is asked for
+  document.getElementById('expTodayRow').classList.toggle('hidden', isPending);
+  expPaidToday(isPending ? null : !r || document.getElementById('expDate').value === today());
   document.getElementById('expCategory').value = r ? r.category : 'other';
   document.getElementById('expDescription').value = r ? r.description : '';
   document.getElementById('expAmount').value = r ? r.amount : '';
@@ -7703,6 +7757,13 @@ function openExpModal(id, mode) {
   openModal('expModal');
 }
 
+// Yes: dated today. No: the date is shown to fill in. (null: an invoice still to pay, which has its due date)
+function expPaidToday(yes, asked) {
+  document.getElementById('expDateRow').classList.toggle('hidden', yes === true);
+  document.querySelectorAll('#expTodayRow button').forEach(b => { const on = (b.dataset.v === '1') === yes; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on); });
+  const el = document.getElementById('expDate');
+  if (yes) el.value = today(); else if (asked) { if (el.value === today()) el.value = ''; el.focus(); }
+}
 function expReceiptPreview(input) {
   const file = input.files[0];
   if (!file) return;
@@ -7745,7 +7806,8 @@ async function saveExpense() {
     due_date: isPending ? dateVal : null,
     notes: document.getElementById('expNotes').value.trim()
   };
-  if (!payload.expense_date) { showToast('Date is required', 'error'); return; }
+  if (!payload.expense_date) { showToast(isPending ? 'Date is required' : 'Pick the day it was paid', 'error'); return; }
+  if (!isPending && payload.expense_date > dealTodayIso() && !id) { showToast('The day it was paid cannot be in the future', 'error'); return; }
   if (!payload.description) { showToast('Description is required', 'error'); return; }
   if (isVat && !payload.vat_amount) { showToast('Enter the VAT amount included in the total', 'error'); return; }
   if (isVat && payload.vat_amount >= payload.amount) { showToast('VAT amount must be less than the total (the total should include VAT)', 'error'); return; }
