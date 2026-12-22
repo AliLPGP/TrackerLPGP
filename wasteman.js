@@ -216,8 +216,8 @@ const compactOverview = rows => rows.map(r => ({
 }));
 
 // ── Route registration ────────────────────────────────────────────────────────
-function registerWasteman(app, { requireAuth, requireAdmin, db }) {
-  const localAnswer = createLocalWasteman(db);
+function registerWasteman(app, { requireAuth, requireAdmin, db, fxRates }) {
+  const localAnswer = createLocalWasteman(db, { fxRates });
 
   app.post('/api/wasteman', requireAuth, requireAdmin, async (req, res) => {
     const history  = Array.isArray(req.body?.messages) ? req.body.messages : null;

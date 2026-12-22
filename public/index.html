@@ -16,16 +16,14 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/lpgp-favicon-32.png">
   <link rel="icon" type="image/png" sizes="192x192" href="/lpgp-icon-192.png">
   <title>LPGP Tracker</title>
+  <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap">
   <style>
     /* Page head improvements */
     .page-head { display:flex; align-items:flex-start; justify-content:space-between; margin-bottom:20px; gap:12px; flex-wrap:wrap; }
     .page-head h1 { font:600 22px/1.1 var(--font-sans); color:var(--text); letter-spacing:-0.5px; display:flex; align-items:center; gap:10px; margin-bottom:4px; }
-    .page-head .tag { display:inline-flex; align-items:center; padding:2px 8px; background:var(--accent-soft); border:1px solid var(--accent-line); border-radius:3px; font:600 10px/1 var(--font-mono); text-transform:uppercase; letter-spacing:0.6px; color:var(--accent); }
-    .page-head .sub { font:500 11.5px/1 var(--font-mono); color:var(--muted); }
+    .page-head .tag { display:inline-flex; align-items:center; padding:2px 8px; background:var(--accent-soft); border:1px solid var(--accent-line); border-radius:3px; font:600 12px/1 var(--font-mono); text-transform:uppercase; letter-spacing:0.6px; color:var(--accent); }
+    .page-head .sub { font:500 12.5px/1 var(--font-mono); color:var(--muted); }
     .page-head .actions { display:flex; gap:8px; align-items:center; flex-shrink:0; }
     /* Dash 3-col */
     .dash-3col { display:grid; grid-template-columns:1fr 1fr 1fr; gap:16px; margin-bottom:16px; }
@@ -35,97 +33,156 @@
 <body>
 <div class="app" id="app">
 
-  <!-- SIDEBAR -->
-  <nav class="sidebar">
-    <div class="sidebar-logo">
-      <div class="sidebar-logo-row">
-        <img class="sidebar-logo-icon" src="logo-mark.png" alt="">
-        <h2 class="sidebar-logo-text">LPGP<span> Tracker</span></h2>
-        <button id="sidebarCollapseBtn" class="sidebar-collapse-btn" title="Collapse sidebar">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
-        </button>
-      </div>
-      <div class="sidebar-logo-sub">Tracker · ops</div>
-      <div id="userLabel"></div>
+  <!-- THE MENU: six areas down the left, each with its pages under it (initMenu in app.js).
+       Staff see their own few pages in one plain list. On a phone it slides in. -->
+  <nav class="sidebar" aria-label="Main menu">
+    <div class="sidebar-logo-row">
+      <img class="sidebar-logo-icon" src="logo-mark.png" alt="">
+      <h2 class="sidebar-logo-text">LPGP Tracker</h2>
+      <button type="button" id="sidebarCollapseBtn" class="sidebar-collapse-btn" title="Make the menu smaller" aria-label="Make the menu smaller">
+        <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3.5h14v13H3zM8 3.5v13"/><path class="nav-small-arrow" d="m13.5 8-2 2 2 2"/></svg>
+      </button>
     </div>
+    <button type="button" class="nav-find" id="navFind" onclick="qsOpen()" title="Search pages, people and things to do">
+      <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="9" r="5.2"/><path d="m13 13 4 4"/></svg>
+      <span class="nav-find-text">Search</span><kbd class="qs-keys">Ctrl K</kbd>
+    </button>
     <div class="sidebar-nav">
-      <div class="nav-section-label">Main</div>
-      <div class="nav-item active" data-page="dashboard">
-        <span class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/></svg></span>
-        <span class="nav-label">Dashboard</span>
+      <div class="nav-area is-open" data-area="today">
+        <button type="button" class="nav-area-head" aria-expanded="true" aria-controls="nav-today">
+          <span class="icon"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9.5 10 3l7 6.5V17h-4.5v-4.5h-5V17H3z"/></svg></span><span class="nav-area-name">Today</span><span class="nav-badge nav-area-badge hidden"></span>
+        </button>
+        <div class="nav-sub" id="nav-today">
+          <button type="button" class="nav-item active" data-page="dashboard">
+            <span class="icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/></svg></span>
+            <span class="nav-label">Dashboard</span>
+          </button>
+          <button type="button" class="nav-item" data-page="calendar">
+            <span class="icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg></span>
+            <span class="nav-label">Calendar</span><span id="calNavBadge" class="nav-badge hidden"></span>
+          </button>
+        </div>
       </div>
-      <div class="nav-item" data-page="calendar" style="position:relative">
-        <span class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg></span>
-        <span class="nav-label">Calendar</span><span id="calNavBadge" class="nav-badge hidden"></span>
+      <div class="nav-area" data-area="events">
+        <button type="button" class="nav-area-head" aria-expanded="false" aria-controls="nav-events">
+          <span class="icon"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h14v12H3zM3 8.5h14M7 3v3.5M13 3v3.5"/></svg></span><span class="nav-area-name">Events</span><span class="nav-badge nav-area-badge hidden"></span>
+        </button>
+        <div class="nav-sub" id="nav-events">
+          <button type="button" class="nav-item admin-manager-only hidden" data-page="portfolio">
+            <span class="icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg></span>
+            <span class="nav-label">Portfolio</span>
+          </button>
+          <button type="button" class="nav-item" data-page="hotels">
+            <span class="icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 22V12a9 9 0 0 1 18 0v10"/><path d="M3 22h18"/><path d="M9 22v-4h6v4"/></svg></span>
+            <span class="nav-label">Hotels</span>
+          </button>
+        </div>
       </div>
-      <div class="nav-item employee-only hidden" data-page="profile">
-        <span class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span>
-        <span class="nav-label">My profile</span>
+      <div class="nav-area" data-area="sales">
+        <button type="button" class="nav-area-head" aria-expanded="false" aria-controls="nav-sales">
+          <span class="icon"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 16.5V11M8 16.5V7M13 16.5v-4M17.5 16.5V3.5"/></svg></span><span class="nav-area-name">Sales</span><span class="nav-badge nav-area-badge hidden"></span>
+        </button>
+        <div class="nav-sub" id="nav-sales">
+          <button type="button" class="nav-item admin-manager-only hidden" data-page="deals">
+            <span class="icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></span>
+            <span class="nav-label">Deals</span>
+          </button>
+          <button type="button" class="nav-item admin-manager-only hidden" data-page="accounts">
+            <span class="icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>
+            <span class="nav-label">Accounts</span>
+          </button>
+        </div>
       </div>
-      <div class="nav-item employee-only hidden" data-page="payslips">
-        <span class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="15" y2="17"/></svg></span>
-        <span class="nav-label">Payslips</span>
+      <div class="nav-area" data-area="people">
+        <button type="button" class="nav-area-head" aria-expanded="false" aria-controls="nav-people">
+          <span class="icon"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="7" r="3"/><path d="M2 17c0-3 2.4-5 5.5-5s5.5 2 5.5 5M13 4.4a3 3 0 0 1 0 5.2M15 12.6c1.8.7 3 2.3 3 4.4"/></svg></span><span class="nav-area-name">People</span><span class="nav-badge nav-area-badge hidden"></span>
+        </button>
+        <div class="nav-sub" id="nav-people">
+          <button type="button" class="nav-item admin-only hidden" data-page="salary">
+            <span class="icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2"/><path d="M6 12h.01M18 12h.01"/></svg></span>
+            <span class="nav-label">Salary</span><span id="salaryNavBadge" class="nav-badge hidden"></span>
+          </button>
+          <button type="button" class="nav-item admin-only hidden" data-page="employees">
+            <span class="icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>
+            <span class="nav-label">Employees</span>
+          </button>
+        </div>
       </div>
-      <div class="nav-item employee-only hidden" data-page="directory">
-        <span class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>
-        <span class="nav-label">Team</span>
+      <div class="nav-area" data-area="money">
+        <button type="button" class="nav-area-head" aria-expanded="false" aria-controls="nav-money">
+          <span class="icon"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5h15v9.5h-15z"/><circle cx="10" cy="10.2" r="2.2"/></svg></span><span class="nav-area-name">Money</span><span class="nav-badge nav-area-badge hidden"></span>
+        </button>
+        <div class="nav-sub" id="nav-money">
+          <button type="button" class="nav-item admin-manager-only hidden" data-page="expenses">
+            <span class="icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v16H4z"/><path d="M9 9h6M9 13h6M9 17h3"/></svg></span>
+            <span class="nav-label">Expenses</span>
+          </button>
+          <button type="button" class="nav-item admin-manager-only hidden" data-page="subscriptions">
+            <span class="icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg></span>
+            <span class="nav-label">Subscriptions</span>
+          </button>
+          <button type="button" class="nav-item admin-manager-only hidden" data-page="vat">
+            <span class="icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><polyline points="9 15 11 17 15 13"/></svg></span>
+            <span class="nav-label">VAT returns</span>
+          </button>
+          <button type="button" class="nav-item admin-only hidden" data-page="spending">
+            <span class="icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="20" x2="4" y2="10"/><line x1="10" y1="20" x2="10" y2="4"/><line x1="16" y1="20" x2="16" y2="13"/><line x1="22" y1="20" x2="2" y2="20"/></svg></span>
+            <span class="nav-label">Spending</span>
+          </button>
+        </div>
       </div>
-      <div class="nav-section-label">Management</div>
-      <div class="nav-item admin-only hidden" data-page="salary">
-        <span class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2"/><path d="M6 12h.01M18 12h.01"/></svg></span>
-        <span class="nav-label">Salary</span><span id="salaryNavBadge" class="nav-badge hidden"></span>
+      <div class="nav-area" data-area="company">
+        <button type="button" class="nav-area-head" aria-expanded="false" aria-controls="nav-company">
+          <span class="icon"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17V3.5h8V17M12 8h4v9M2.5 17h15M7 7h2M7 10h2M7 13h2"/></svg></span><span class="nav-area-name">Company</span><span class="nav-badge nav-area-badge hidden"></span>
+        </button>
+        <div class="nav-sub" id="nav-company">
+          <button type="button" class="nav-item admin-only hidden" data-page="companies">
+            <span class="icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18M5 21V5l7-2v18M12 9l7 2v10M8 9h1M8 13h1M8 17h1M15 14h1M15 17h1"/></svg></span>
+            <span class="nav-label">Companies</span><span id="companiesNavBadge" class="nav-badge hidden"></span>
+          </button>
+          <button type="button" class="nav-item admin-only hidden" data-page="admins">
+            <span class="icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
+            <span class="nav-label">Admin</span>
+          </button>
+        </div>
       </div>
-      <div class="nav-item admin-only hidden" data-page="employees">
-        <span class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>
-        <span class="nav-label">Employees</span>
-      </div>
-      <div class="nav-item sales-only hidden" data-page="mydeals">
-        <span class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></span>
-        <span class="nav-label">My deals</span>
-      </div>
-      <div class="nav-item" data-page="hotels">
-        <span class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 22V12a9 9 0 0 1 18 0v10"/><path d="M3 22h18"/><path d="M9 22v-4h6v4"/></svg></span>
-        <span class="nav-label">Hotels</span>
-      </div>
-      <div class="nav-section-label admin-manager-only hidden">Business</div>
-      <div class="nav-item admin-manager-only hidden" data-page="deals">
-        <span class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></span>
-        <span class="nav-label">Deals</span>
-      </div>
-      <div class="nav-item admin-manager-only hidden" data-page="accounts">
-        <span class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>
-        <span class="nav-label">Accounts</span>
-      </div>
-      <div class="nav-item admin-manager-only hidden" data-page="portfolio">
-        <span class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg></span>
-        <span class="nav-label">Portfolio</span>
-      </div>
-      <div class="nav-item admin-manager-only hidden" data-page="expenses">
-        <span class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v16H4z"/><path d="M9 9h6M9 13h6M9 17h3"/></svg></span>
-        <span class="nav-label">Expenses</span>
-      </div>
-      <div class="nav-item admin-only hidden" data-page="companies">
-        <span class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18M5 21V5l7-2v18M12 9l7 2v10M8 9h1M8 13h1M8 17h1M15 14h1M15 17h1"/></svg></span>
-        <span class="nav-label">Companies</span><span id="companiesNavBadge" class="nav-badge hidden"></span>
-      </div>
-      <div class="nav-item admin-only hidden" data-page="admins">
-        <span class="icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
-        <span class="nav-label">Admin</span>
+      <div class="nav-area nav-area--staff" data-area="staff">
+        <div class="nav-sub">
+          <button type="button" class="nav-item sales-only hidden" data-page="mydeals">
+            <span class="icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></span>
+            <span class="nav-label">My deals</span>
+          </button>
+          <button type="button" class="nav-item employee-only hidden" data-page="payslips">
+            <span class="icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="15" y2="17"/></svg></span>
+            <span class="nav-label">Payslips</span>
+          </button>
+          <button type="button" class="nav-item employee-only hidden" data-page="directory">
+            <span class="icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>
+            <span class="nav-label">Team</span>
+          </button>
+          <button type="button" class="nav-item employee-only hidden" data-page="profile">
+            <span class="icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span>
+            <span class="nav-label">My profile</span>
+          </button>
+        </div>
       </div>
     </div>
     <div class="sidebar-footer">
-      <button class="theme-toggle-btn hidden" id="installAppBtn" onclick="installApp()" title="Install LPGP Tracker as an app on this computer">
-        <span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4M12 7v6M9 10l3 3 3-3"/></svg></span>
-        <span>Install app</span>
-      </button>
-      <button class="theme-toggle-btn" id="themeToggleBtn" onclick="toggleTheme()">
-        <span id="themeToggleIcon">🌙</span>
-        <span id="themeToggleLabel">Dark mode</span>
-      </button>
-      <button class="btn btn-ghost btn-sm" id="logoutBtn" style="width:100%;justify-content:center">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
-        <span class="nav-label">Sign out</span>
-      </button>
+      <div id="userLabel"></div>
+      <div class="sidebar-acts">
+        <button type="button" class="theme-toggle-btn hidden" id="installAppBtn" onclick="installApp()" title="Install LPGP Tracker as an app on this computer">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4M12 7v6M9 10l3 3 3-3"/></svg>
+          <span>Install app</span>
+        </button>
+        <button type="button" class="theme-toggle-btn" id="themeToggleBtn" onclick="toggleTheme()">
+          <span id="themeToggleIcon" aria-hidden="true"></span>
+          <span id="themeToggleLabel">Dark mode</span>
+        </button>
+        <button type="button" class="theme-toggle-btn" id="logoutBtn">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          <span class="nav-label">Sign out</span>
+        </button>
+      </div>
     </div>
   </nav>
 
@@ -143,15 +200,14 @@
       <div class="topbar-right">
         <button type="button" class="qs-btn" id="qsBtn" onclick="qsOpen()" aria-label="Quick search" title="Search pages, people and things to do">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          <span class="qs-btn-text">Search</span><kbd id="qsBtnKeys">Ctrl K</kbd>
+          <span class="qs-btn-text">Search</span><kbd class="qs-keys">Ctrl K</kbd>
         </button>
         <div class="topbar-date">
-          <span class="topbar-pulse"></span>
           <span id="todayDate"></span>
         </div>
         <div class="notif-bell-wrap" id="notifBellWrap" style="display:none">
           <button class="notif-bell-btn" id="notifBellBtn" onclick="toggleNotifPanel()" aria-label="Notifications">
-            🔔<span class="notif-badge hidden" id="notifBadge">0</span>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9.5a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15.5 6 9.5z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/></svg><span class="notif-badge hidden" id="notifBadge">0</span>
           </button>
           <div class="notif-panel hidden" id="notifPanel">
             <div class="notif-panel-header">
@@ -250,7 +306,7 @@
             </table>
           </div>
           <div id="trackEmpty" class="empty-state hidden">
-            <div class="icon">📅</div>
+            
             <div>No records found. Select an employee and load records.</div>
           </div>
         </div>
@@ -397,7 +453,7 @@
         <div id="hotelSummary" style="margin-bottom:20px"></div>
 
         <div class="card" style="padding:0;overflow:hidden">
-          <div class="card-header" style="padding:16px 20px;margin:0;border-radius:var(--radius) var(--radius) 0 0">
+          <div class="card-header">
             <span class="card-title">Hotels and event costs</span>
             <span id="hotelRowCount" style="font-size:0.78rem;color:var(--muted)"></span>
           </div>
@@ -405,16 +461,16 @@
             <table id="hotelTable">
               <thead>
                 <tr>
-                  <th style="width:170px">Event</th>
-                  <th style="width:170px">Hotel</th>
-                  <th style="width:170px">Estimate</th>
-                  <th style="width:120px;text-align:right" title="What the hotel's bill comes to, when you know it. Separate from what has been paid so far.">Hotel cost</th>
-                  <th style="width:96px">Status</th>
-                  <th style="width:190px;text-align:right">Paid so far</th>
-                  <th style="width:120px;text-align:right">Still to pay</th>
-                  <th style="width:128px">Event expenses</th>
-                  <th style="width:44px" aria-label="Notes"></th>
-                  <th style="width:48px" aria-label="Delete"></th>
+                  <th style="width:15%">Event</th>
+                  <th style="width:13%">Hotel</th>
+                  <th style="width:9%">Estimate</th>
+                  <th style="width:104px;text-align:right" title="What the hotel's bill comes to, when you know it. Separate from what has been paid so far.">Hotel cost</th>
+                  <th style="width:92px">Status</th>
+                  <th style="width:17%;text-align:right">Paid so far</th>
+                  <th style="width:104px;text-align:right">Still to pay</th>
+                  <th style="width:132px">Event expenses</th>
+                  <th style="width:40px" aria-label="Notes"></th>
+                  <th style="width:40px" aria-label="Delete"></th>
                 </tr>
               </thead>
               <tbody id="hotelTableBody"></tbody>
@@ -459,7 +515,7 @@
         <div id="expSummary" style="margin-bottom:20px"></div>
 
         <div class="card" style="padding:0;overflow:hidden">
-          <div class="card-header" style="padding:16px 20px;margin:0;border-radius:var(--radius) var(--radius) 0 0">
+          <div class="card-header">
             <span class="card-title">Company expenses</span>
             <span id="expRowCount" style="font-size:0.78rem;color:var(--muted)"></span>
           </div>
@@ -508,14 +564,14 @@
             <button class="deal-q-btn" data-cycle="one_off" onclick="setSubFilter('one_off')">One-off</button>
           </div>
           <div class="deal-q-sep"></div>
-          <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);cursor:pointer">
+          <label style="display:flex;align-items:center;gap:6px;font-size:14px;color:var(--muted);cursor:pointer">
             <input type="checkbox" id="subActiveOnly" onchange="renderSubTable()" checked> Active only
           </label>
           <button class="btn btn-primary deal-add-btn" onclick="openSubModal()">+ Add subscription</button>
         </div>
         <div id="subTotals" style="margin-bottom:20px"></div>
         <div class="card" style="padding:0;overflow:hidden">
-          <div class="card-header" style="padding:14px 20px;margin:0;border-radius:var(--radius) var(--radius) 0 0">
+          <div class="card-header">
             <span class="card-title">Subscriptions</span>
             <span id="subCount" style="font-size:0.78rem;color:var(--muted)"></span>
           </div>
@@ -628,21 +684,21 @@
   <div class="card deal-table-card">
     <table id="dealsTable" class="deal-ledger">
       <colgroup>
-        <col style="width:44px">   <!-- Flag + select -->
-        <col style="width:80px">   <!-- Month -->
+        <col style="width:42px">   <!-- Flag + select -->
+        <col style="width:70px">   <!-- Month -->
         <col>                      <!-- Company (takes the spare width) -->
-        <col style="width:104px">  <!-- Deal -->
-        <col style="width:104px">  <!-- Paid -->
-        <col style="width:92px">   <!-- VAT -->
-        <col style="width:88px">   <!-- Invoiced -->
-        <col style="width:92px">   <!-- Paid on, or when payment is due -->
-        <col style="width:66px">   <!-- Bank -->
-        <col style="width:94px">   <!-- Inv # -->
-        <col style="width:46px">   <!-- Files -->
-        <col style="width:40px">   <!-- Signed -->
+        <col style="width:96px">   <!-- Deal -->
+        <col style="width:96px">   <!-- Paid -->
+        <col style="width:88px">   <!-- VAT -->
+        <col style="width:80px">   <!-- Invoiced -->
+        <col style="width:80px">   <!-- Paid on, or when payment is due -->
+        <col style="width:56px">   <!-- Bank -->
+        <col style="width:104px">  <!-- Inv # -->
+        <col style="width:32px">   <!-- Files -->
+        <col style="width:32px">   <!-- Signed -->
         <col style="width:66px">   <!-- Sold by -->
         <col class="dl-col-notes">  <!-- Notes: a set share, so Company gets the rest -->
-        <col style="width:64px">   <!-- Actions, on hover -->
+        <col class="dl-col-act">   <!-- Actions, on hover -->
       </colgroup>
       <thead><tr>
         <th></th>
@@ -1004,7 +1060,7 @@
       <button class="modal-close" onclick="closeModal('terminateModal')">✕</button>
     </div>
     <input type="hidden" id="termEmpId">
-    <p id="termEmpName" style="font-weight:700;font-size:1rem;margin-bottom:16px;color:var(--text)"></p>
+    <p id="termEmpName" style="font-weight:600;font-size:1rem;margin-bottom:16px;color:var(--text)"></p>
     <div style="background:var(--danger-light);border:1px solid rgba(220,38,38,0.35);border-radius:3px;padding:12px 14px;margin-bottom:16px;font-size:0.84rem;color:var(--danger)">
       Records will be kept. Salary will be calculated up to the termination date.
     </div>
@@ -1206,11 +1262,11 @@
       <div class="form-group">
         <label>Category</label>
         <select id="crCategory">
-          <option value="rent">🏠 Rent</option>
-          <option value="subscription">📦 Subscription</option>
-          <option value="deposit">💳 Deposit</option>
-          <option value="utility">⚡ Utility</option>
-          <option value="other" selected>📌 Other</option>
+          <option value="rent">Rent</option>
+          <option value="subscription">Subscription</option>
+          <option value="deposit">Deposit</option>
+          <option value="utility">Utility</option>
+          <option value="other" selected>Other</option>
         </select>
       </div>
     </div>
@@ -1317,7 +1373,7 @@
     <div class="form-group">
       <label id="expReceiptLbl">Receipt</label>
       <div id="expReceiptCurrent" class="hidden" style="display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--surface);border:1px solid var(--border);border-radius:3px;margin-bottom:8px">
-        <span style="font-size:18px">🧾</span>
+        
         <a id="expReceiptLink" href="#" target="_blank" style="font-weight:600;color:var(--accent);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></a>
         <button class="btn btn-ghost btn-sm" onclick="expRemoveReceipt()">Remove</button>
       </div>
@@ -1416,15 +1472,15 @@
 
 <!-- Mobile bottom tab bar -->
 <nav class="bottom-nav" id="bottomNav">
-  <div class="bottom-nav-item active" data-page="dashboard"><span class="bottom-nav-icon">📊</span><span class="bottom-nav-label">Dashboard</span></div>
-  <div class="bottom-nav-item" data-page="calendar"><span class="bottom-nav-icon">📅</span><span class="bottom-nav-label">Calendar</span></div>
-  <div class="bottom-nav-item admin-only hidden" data-page="salary" style="position:relative"><span class="bottom-nav-icon">💰</span><span class="bottom-nav-label">Salary</span><span id="salaryBottomBadge" class="nav-badge nav-badge-bottom hidden"></span></div>
-  <div class="bottom-nav-item admin-only hidden" data-page="employees"><span class="bottom-nav-icon">👥</span><span class="bottom-nav-label">Staff</span></div>
-  <div class="bottom-nav-item" id="bottomMore" role="button" aria-label="More pages: Deals, Hotels, Expenses and the rest"><span class="bottom-nav-icon">☰</span><span class="bottom-nav-label">More</span></div>
-  <div class="bottom-nav-item sales-only hidden" data-page="mydeals"><span class="bottom-nav-icon">💷</span><span class="bottom-nav-label">Deals</span></div>
-  <div class="bottom-nav-item employee-only hidden" data-page="profile"><span class="bottom-nav-icon">👤</span><span class="bottom-nav-label">Profile</span></div>
-  <div class="bottom-nav-item employee-only hidden" data-page="payslips"><span class="bottom-nav-icon">🧾</span><span class="bottom-nav-label">Payslips</span></div>
-  <div class="bottom-nav-item employee-only hidden" data-page="directory"><span class="bottom-nav-icon">👥</span><span class="bottom-nav-label">Team</span></div>
+  <div class="bottom-nav-item active" data-page="dashboard"><span class="bottom-nav-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/></svg></span><span class="bottom-nav-label">Dashboard</span></div>
+  <div class="bottom-nav-item" data-page="calendar"><span class="bottom-nav-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg></span><span class="bottom-nav-label">Calendar</span></div>
+  <div class="bottom-nav-item admin-only hidden" data-page="salary" style="position:relative"><span class="bottom-nav-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2"/><path d="M6 12h.01M18 12h.01"/></svg></span><span class="bottom-nav-label">Salary</span><span id="salaryBottomBadge" class="nav-badge nav-badge-bottom hidden"></span></div>
+  <div class="bottom-nav-item admin-only hidden" data-page="employees"><span class="bottom-nav-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span><span class="bottom-nav-label">Staff</span></div>
+  <div class="bottom-nav-item" id="bottomMore" role="button" aria-label="More pages: Deals, Hotels, Expenses and the rest"><span class="bottom-nav-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 6.5h16M4 12h16M4 17.5h16"/></svg></span><span class="bottom-nav-label">More</span></div>
+  <div class="bottom-nav-item sales-only hidden" data-page="mydeals"><span class="bottom-nav-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></span><span class="bottom-nav-label">Deals</span></div>
+  <div class="bottom-nav-item employee-only hidden" data-page="profile"><span class="bottom-nav-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span><span class="bottom-nav-label">Profile</span></div>
+  <div class="bottom-nav-item employee-only hidden" data-page="payslips"><span class="bottom-nav-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="15" y2="17"/></svg></span><span class="bottom-nav-label">Payslips</span></div>
+  <div class="bottom-nav-item employee-only hidden" data-page="directory"><span class="bottom-nav-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span><span class="bottom-nav-label">Team</span></div>
 </nav>
 
 <!-- Toast container -->
@@ -1445,9 +1501,9 @@
       </div>
     </div>
     <div class="wm-head-actions">
-      <button class="wm-icon-btn" id="wmSpeakToggle" onclick="wmToggleSpeak()" title="Read answers aloud" aria-label="Read answers aloud">🔇</button>
-      <button class="wm-icon-btn" onclick="wmToggleVoiceMenu()" title="Choose the voice" aria-label="Choose the voice">🗣</button>
-      <button class="wm-icon-btn" onclick="wmClear()" title="Clear conversation" aria-label="Clear conversation">🗑</button>
+      <button class="wm-icon-btn" id="wmSpeakToggle" onclick="wmToggleSpeak()" title="Read answers aloud" aria-label="Read answers aloud"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM16 9.5l5 5M21 9.5l-5 5"/></svg></button>
+      <button class="wm-icon-btn" onclick="wmToggleVoiceMenu()" title="Choose the voice" aria-label="Choose the voice"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M4 12h6M4 18h8M17 5v14M20.5 9v6"/></svg></button>
+      <button class="wm-icon-btn" onclick="wmClear()" title="Clear conversation" aria-label="Clear conversation"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5h16M9 6.5V4h6v2.5M6 6.5 7 21h10l1-14.5M10 11v6M14 11v6"/></svg></button>
       <button class="wm-icon-btn" onclick="wmToggle()" title="Close" aria-label="Close">✕</button>
     </div>
   </div>
@@ -1465,7 +1521,7 @@
   </div>
   <div class="wm-body" id="wmBody">
     <div class="wm-empty" id="wmEmpty">
-      <div class="wm-empty-icon">💬</div>
+      
       <p>Hi, I'm <strong>Wasteman</strong>. Type, or tap the mic and just talk. Try:</p>
       <button class="wm-chip" onclick="wmAsk(this.textContent)">Who hasn't been paid this month?</button>
       <button class="wm-chip" onclick="wmAsk(this.textContent)">Who still owes us on deals?</button>
@@ -1474,7 +1530,7 @@
     </div>
   </div>
   <div class="wm-input-row">
-    <button class="wm-mic" id="wmMic" onclick="wmToggleMic()" title="Voice chat: tap and talk, tap again to stop" aria-label="Voice chat">🎤</button>
+    <button class="wm-mic" id="wmMic" onclick="wmToggleMic()" title="Voice chat: tap and talk, tap again to stop" aria-label="Voice chat"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5v4"/></svg></button>
     <input type="text" id="wmInput" placeholder="Ask Wasteman…" autocomplete="off"
            onkeydown="if(event.key==='Enter'){wmSend();}" />
     <button class="wm-send" id="wmSend" onclick="wmSend()" title="Send" aria-label="Send">
@@ -1529,8 +1585,8 @@
 
 <!-- ══ Cell context menu ══ -->
 <div id="dealCellMenu" style="display:none;position:fixed;z-index:9999;background:var(--surface);border:1px solid var(--border);border-radius:3px;box-shadow:0 4px 20px rgba(0,0,0,.15);padding:4px;min-width:180px">
-  <button id="dealCellMenuHL" onclick="dealCellMenuAction('hl')" style="display:block;width:100%;text-align:left;padding:8px 12px;background:none;border:none;cursor:pointer;border-radius:3px;font-size:13px;color:var(--text)">🟠 Highlight orange</button>
-  <button id="dealCellMenuClear" onclick="dealCellMenuAction('clear')" style="display:block;width:100%;text-align:left;padding:8px 12px;background:none;border:none;cursor:pointer;border-radius:3px;font-size:13px;color:var(--muted)">✕ Clear highlight</button>
+  <button id="dealCellMenuHL" onclick="dealCellMenuAction('hl')" style="display:block;width:100%;text-align:left;padding:8px 12px;background:none;border:none;cursor:pointer;border-radius:3px;font-size:14px;color:var(--text)">Highlight orange</button>
+  <button id="dealCellMenuClear" onclick="dealCellMenuAction('clear')" style="display:block;width:100%;text-align:left;padding:8px 12px;background:none;border:none;cursor:pointer;border-radius:3px;font-size:14px;color:var(--muted)">✕ Clear highlight</button>
 </div>
 
 <!-- ══ PANEL: Deal Invoice Upload ══ -->
@@ -1975,12 +2031,12 @@
 <div class="modal-overlay" id="dealNotesModal" onclick="if(event.target===this)closeDealNotesPopup()">
   <div class="modal deal-notes-modal">
     <div class="modal-header">
-      <h2 id="dealNotesPopupTitle" style="font:800 18px/1.2 var(--font-sans);margin:0">Deal notes</h2>
+      <h2 id="dealNotesPopupTitle" style="font:600 18px/1.2 var(--font-sans);margin:0">Deal notes</h2>
       <button class="modal-close" onclick="closeDealNotesPopup()">✕</button>
     </div>
     <div class="form-group" style="margin:0 20px"><textarea id="dealNotesPopupText" class="deal-notes-popup-text" placeholder="Deal notes…" oninput="syncDealNotesPopup()"></textarea></div>
     <div style="display:flex;gap:10px;justify-content:space-between;align-items:center;border-top:1px solid var(--border);padding-top:14px;margin:0 20px">
-      <span style="font:500 11px/1 var(--font-mono);color:var(--muted)">Saved with the deal when you save the deal</span>
+      <span style="font:500 12.5px/1 var(--font-mono);color:var(--muted)">Saved with the deal when you save the deal</span>
       <button class="btn btn-primary" onclick="closeDealNotesPopup()">Done</button>
     </div>
   </div>
@@ -2174,7 +2230,7 @@
     </div>
     <div style="display:flex;gap:10px;justify-content:flex-end">
       <button class="btn btn-ghost" id="igCancelBtn" onclick="closeInvoiceGenModal()">Cancel</button>
-      <button class="btn btn-ghost" id="igPreviewBtn" onclick="previewInvoice()" style="border-color:var(--accent);color:var(--accent)">Preview</button>
+      <button class="btn btn-ghost" id="igPreviewBtn" onclick="previewInvoice()">Preview</button>
       <button class="btn btn-ghost" id="igSaveBtn" onclick="generateInvoice(false)" title="Save the contact details, invoice number, date, amounts, due date, events and package on the deal, without downloading anything">Save</button>
       <button class="btn btn-primary" id="igSaveGenBtn" onclick="generateInvoice(true)" title="Save them on the deal, then download what you picked under What to make">Save &amp; generate</button>
     </div>

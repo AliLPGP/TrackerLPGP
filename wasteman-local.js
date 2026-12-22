@@ -1,4 +1,5 @@
 'use strict';
+const { BUILT_IN } = require('./fx-rates');
 // Wasteman's built-in brain: answers questions from the tracker's own data, with no AI
 // service and no key. It works out what a question is about (pay, days off, staff, deals,
 // events, hotels, subscriptions, expenses, spending), who or what it names and which
@@ -9,12 +10,9 @@
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const SYM = { GBP: '£', USD: '$', EUR: '€', AED: 'AED ', PHP: '₱', CHF: 'CHF ' };
 const CUR_WORD = { GBP: 'pounds', AED: 'dirhams', PHP: 'pesos', USD: 'dollars', EUR: 'euros' };
-// The same rates the pages use (public/app.js: SAL_FX, HOTEL_TO_GBP, SUB_FX), so totals match them
-const FX = {
-  salary: { GBP: 1, AED: 1 / 4.67, PHP: 0.0138 },
-  hotel: { GBP: 1, USD: 0.787, EUR: 0.855, CHF: 0.885, AED: 0.2141, PHP: 0.0138 },
-  subscription: { GBP: 1, USD: 0.79, AED: 1 / 4.67, PHP: 0.014 },
-};
+// What one of each is worth in pounds: the month's rates the pages use too, put in before each
+// answer, so totals match them
+const FX = { ...BUILT_IN };
 const CYCLE_MONTHS = { monthly: 1, quarterly: 3, annually: 12, one_off: 0 };
 
 // ── Text ──────────────────────────────────────────────────────────────────────
@@ -254,7 +252,7 @@ function understand(raw, world) {
 }
 
 // ── Answers ───────────────────────────────────────────────────────────────────
-const gbpOf = (v, cur) => num(v) * (FX.salary[cur] || 1);
+const gbpOf = (v, cur) => num(v) * (FX[cur] || 1);
 const typeOf = r => (r.employment_type === 'self_employed' ? 'self-employed' : 'payroll');
 const activeRows = rows => rows.filter(r => r.active && !r.is_terminated);
 // What is still owed on a deal includes VAT: the deal plus its VAT, less what has been paid
@@ -535,7 +533,7 @@ const ANSWER = {
     const { rows } = await d.q(`SELECT event_name, hotel, paid_amount, COALESCE(paid_currency, currency, 'USD') AS cur, status, event_year FROM hotel_expenses ORDER BY sort_order, id`);
     const mine = rows.filter(r => Number(r.event_year) === q.year);
     if (!mine.length) return `There are no hotel bookings filed under ${q.year}.`;
-    const paid = mine.reduce((a, r) => a + num(r.paid_amount) * (FX.hotel[r.cur] || FX.hotel.USD), 0), open = mine.filter(r => r.status !== 'paid');
+    const paid = mine.reduce((a, r) => a + num(r.paid_amount) * (FX[r.cur] || FX.USD), 0), open = mine.filter(r => r.status !== 'paid');
     const head = `Hotels for ${q.year}: ${plural(mine.length, 'event')}, about ${pounds(paid)} paid so far.`;
     return open.length ? `${head} ${plural(open.length, 'event is', 'events are')} still to pay:\n` + open.slice(0, 10).map(r => `${r.event_name}${r.hotel ? ` (${r.hotel})` : ''}: ${r.status === 'partial' ? 'part paid' : 'not paid'}`).join('\n') + say.quip('hotelsDue', 0.4)
       : `${head} Every one is settled.` + say.quip('hotelsClear', 0.8);
@@ -544,7 +542,7 @@ const ANSWER = {
   async subscriptions(q, d, say) {
     const { rows } = await d.q(`SELECT name, amount, currency, billing_cycle, COALESCE(quantity, 1) AS quantity FROM subscriptions WHERE active ORDER BY name`);
     if (!rows.length) return 'There are no active subscriptions.';
-    const yearly = s => { const once = num(s.amount) * Math.max(1, Number(s.quantity) || 1) * (FX.subscription[s.currency] || 1), m = CYCLE_MONTHS[s.billing_cycle]; return m ? once * 12 / m : once; };
+    const yearly = s => { const once = num(s.amount) * Math.max(1, Number(s.quantity) || 1) * (FX[s.currency] || 1), m = CYCLE_MONTHS[s.billing_cycle]; return m ? once * 12 / m : once; };
     const total = rows.reduce((a, s) => a + yearly(s), 0), top = [...rows].sort((a, b) => yearly(b) - yearly(a)).slice(0, 5);
     return `${plural(rows.length, 'active subscription')}: about ${pounds(total)} a year, ${pounds(total / 12)} a month.\nThe biggest: ${listOf(top.map(s => `${s.name} (${pounds(yearly(s))} a year)`))}.` + say.quip('subs', 0.4);
   },
@@ -565,8 +563,8 @@ const ANSWER = {
       d.q(`SELECT paid_amount, COALESCE(paid_currency, currency, 'USD') AS cur FROM hotel_expenses WHERE event_year = ?`, [q.year]),
       d.q(`SELECT amount, currency, billing_cycle, COALESCE(quantity, 1) AS quantity FROM subscriptions WHERE active`),
       d.q(`SELECT name, annual_amount FROM spending_items ORDER BY annual_amount DESC`).catch(() => ({ rows: [] }))]);
-    const hotel = hotels.reduce((a, r) => a + num(r.paid_amount) * (FX.hotel[r.cur] || FX.hotel.USD), 0);
-    const sub = subs.reduce((a, s) => { const once = num(s.amount) * Math.max(1, Number(s.quantity) || 1) * (FX.subscription[s.currency] || 1), m = CYCLE_MONTHS[s.billing_cycle]; return a + (m ? once * 12 / m : once); }, 0);
+    const hotel = hotels.reduce((a, r) => a + num(r.paid_amount) * (FX[r.cur] || FX.USD), 0);
+    const sub = subs.reduce((a, s) => { const once = num(s.amount) * Math.max(1, Number(s.quantity) || 1) * (FX[s.currency] || 1), m = CYCLE_MONTHS[s.billing_cycle]; return a + (m ? once * 12 / m : once); }, 0);
     const lines = [['Staff salaries', salaries], [`Hotels paid for ${q.year}`, hotel], ['Subscriptions', sub], ...items.map(i => [i.name, num(i.annual_amount)])].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
     const total = lines.reduce((a, [, v]) => a + v, 0);
     return `Total annual spending: about ${pounds(total)}, which is ${pounds(total / 12)} a month.\n` + lines.slice(0, 10).map(([k, v]) => `${k}: ${pounds(v)}`).join('\n') + say.quip('spending', 0.5);
@@ -630,8 +628,9 @@ function sums(raw) {
  * The built-in Wasteman. `db`: q (SQL), getSalaryOverview(year), getPortfolioEvents().
  * Returns answer(messages) where messages is the chat so far ([{role, content}]).
  */
-function createLocalWasteman(db, { rng = Math.random, now = () => new Date() } = {}) {
+function createLocalWasteman(db, { rng = Math.random, now = () => new Date(), fxRates } = {}) {
   return async function answer(messages) {
+    if (fxRates) Object.assign(FX, (await fxRates()).rates);
     const asked = (messages || []).filter(m => m && m.role === 'user' && m.content).map(m => String(m.content));
     const question = asked[asked.length - 1] || '';
     const today = now().toISOString().slice(0, 10);

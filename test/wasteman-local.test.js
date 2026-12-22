@@ -51,7 +51,7 @@ const db = {
     : [] }),
 };
 // rng fixed high: no openers, no quips, so the wording is the same every run
-const ask = createLocalWasteman(db, { rng: () => 0.99, now: () => new Date('2026-11-11T10:00:00Z') });
+const ask = createLocalWasteman(db, { rng: () => 0.99, now: () => new Date('2026-11-11T10:00:00Z'), fxRates: async () => ({ rates: { AED: 1 / 4.67 } }) });
 const chat = async (...questions) => {
   const history = [], answers = [];
   for (const question of questions) { history.push({ role: 'user', content: question }); const a = await ask(history); history.push({ role: 'assistant', content: a }); answers.push(a); }

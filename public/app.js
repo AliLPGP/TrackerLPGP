@@ -3,7 +3,6 @@
   const saved = localStorage.getItem('emptracker-theme');
   if (saved !== 'light') {
     document.documentElement.setAttribute('data-theme', 'dark');
-    document.addEventListener('DOMContentLoaded', () => _updateThemeBtn('dark'));
   }
 })();
 let currentUser = null;
@@ -41,10 +40,26 @@ function fmtEventDate(ev, opts = {}) {
   return opts.long ? `${day} ${mon} ${y}` : `${mon} ${y.slice(2)}`;
 }
 
-// Salary FX. One table, used by both the overview band and the summary table
-// below it, so the two can never quote different rates for the same money.
-const SAL_FX = { GBP: 1, AED: 1 / 4.67, PHP: 0.0138 };
-const salFxToGBP = (v, c) => v * (SAL_FX[c] || 1);
+// What one of each currency is worth in pounds: one table for salaries, hotels and
+// subscriptions, so no two pages quote different rates. The server checks the rates once a
+// month and sends them at sign-in; the figures here only stand in until they arrive.
+const FX = { GBP: 1, USD: 0.7821, EUR: 0.8361, CHF: 0.9042, AED: 0.21296, PHP: 0.012177, CAD: 0.5439, AUD: 0.5076 };
+let fxChecked = null;   // the day this month's rates were read
+function applyFx(fx) {
+  if (!fx || !fx.rates) return;
+  Object.assign(FX, fx.rates);
+  fxChecked = fx.checked || null;
+}
+// "Pounds at ₱82.12 and AED 4.70 to £1, checked 1 Dec 2026", for the currencies on show
+function fxNote(codes) {
+  const list = [...new Set(codes)].filter(c => c && c !== 'GBP' && FX[c]);
+  if (!list.length) return '';
+  const sign = { USD: '$', EUR: '€', PHP: '₱' };
+  const each = list.map(c => `${sign[c] || c + ' '}${(1 / FX[c]).toFixed(2)}`);
+  return `Pounds at ${each.length > 1 ? each.slice(0, -1).join(', ') + ' and ' + each[each.length - 1] : each[0]} to £1` +
+    (fxChecked ? `, checked ${new Date(fxChecked + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}` : '');
+}
+const salFxToGBP = (v, c) => v * (FX[c] || 1);
 const poundsWhole = v => '£' + Math.round(v || 0).toLocaleString('en-GB');
 
 function fmtMoney(amount, currency) { return currencySymbol(currency) + Number(amount || 0).toLocaleString('en-GB', {minimumFractionDigits:2}); }
@@ -55,9 +70,8 @@ function fmt(n) { return Number(n||0).toLocaleString('en-GB', {minimumFractionDi
   const saved = localStorage.getItem('emptracker-theme');
   if (saved !== 'light') {
     document.documentElement.setAttribute('data-theme', 'dark');
-    // update button once DOM is ready
-    document.addEventListener('DOMContentLoaded', () => _updateThemeBtn('dark'));
   }
+  document.addEventListener('DOMContentLoaded', () => _updateThemeBtn(saved === 'light' ? 'light' : 'dark'));
 })();
 
 function toggleTheme() {
@@ -77,24 +91,13 @@ function _updateThemeBtn(theme) {
   const label = document.getElementById('themeToggleLabel');
   if (!icon || !label) return;
   if (theme === 'dark') {
-    icon.textContent  = '☀️';
+    icon.innerHTML    = SP_ICON.sun;
     label.textContent = 'Light mode';
   } else {
-    icon.textContent  = '🌙';
+    icon.innerHTML    = SP_ICON.moon;
     label.textContent = 'Dark mode';
   }
 }
-
-// ─── SIDEBAR COLLAPSE ─────────────────────────────────────────────────────────
-function toggleSidebar() {
-  const collapsed = document.body.classList.toggle('sidebar-collapsed');
-  localStorage.setItem('sidebar-collapsed', collapsed ? '1' : '0');
-}
-(function applySidebarState() {
-  if (localStorage.getItem('sidebar-collapsed') === '1') {
-    document.body.classList.add('sidebar-collapsed');
-  }
-})();
 
 // ─── INIT ─────────────────────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', async () => {
@@ -102,6 +105,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (!res.ok) { window.location.href = '/login.html'; return; }
   currentUser = await res.json();
   window.currentUser = currentUser;
+  applyFx(currentUser.fx);
 
   // Check user role before initializing
   if (currentUser.role === 'employee') {
@@ -110,7 +114,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
   const initials = currentUser.username.slice(0,2).toUpperCase();
   document.getElementById('userLabel').innerHTML = `<div class="sidebar-user-pill"><div class="sidebar-user-avatar">${esc(initials)}</div><span class="sidebar-user-name">${esc(currentUser.username)}</span><span class="sidebar-user-role">${esc(currentUser.role)}</span></div>`;
-  document.getElementById('todayDate').textContent = formatDate(today());
+  document.getElementById('todayDate').textContent = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 
   if (currentUser.role === 'admin') {
     document.querySelectorAll('.admin-only').forEach(el => el.classList.remove('hidden'));
@@ -139,7 +143,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Hamburger / drawer
   document.getElementById('hamburgerBtn')?.addEventListener('click', toggleMobileNav);
   document.getElementById('navOverlay')?.addEventListener('click', closeMobileNav);
-  initSidebarCollapse();
+  initMenu();
 
   document.getElementById('logoutBtn')?.addEventListener('click', async () => {
     await fetch('/api/logout', { method: 'POST' });
@@ -185,65 +189,68 @@ function closeMobileNav() {
   document.getElementById('navOverlay').classList.remove('open');
 }
 
-// ─── SIDEBAR COLLAPSE ─────────────────────────────────────────────────────────
-// ── Sliding pill in the top menu (computer layout) ──
-// One highlight that moves between the pages: it first stretches from the old pill
-// to the new one, then settles on the new one with a slight spring, like a bubble.
-function initNavPill() {
-  const nav = document.querySelector('.sidebar .sidebar-nav');
-  if (!nav || nav.querySelector('.nav-pill')) return;
-  const pill = document.createElement('span');
-  pill.className = 'nav-pill';
-  nav.prepend(pill);
-  let last = null, timer = null;
-  const desktop = () => window.matchMedia('(min-width: 769px)').matches;
-  const box = el => ({ x: el.offsetLeft, w: el.offsetWidth, y: el.offsetTop, h: el.offsetHeight });
-  const place = (b, instant) => {
-    pill.classList.toggle('no-anim', !!instant);
-    pill.style.width = b.w + 'px'; pill.style.height = b.h + 'px';
-    pill.style.transform = `translate(${b.x}px, ${b.y}px)`;
-  };
-  const move = instant => {
-    const active = nav.querySelector('.nav-item.active');
-    if (!active || !desktop() || active.offsetParent === null) { pill.style.opacity = '0'; last = null; return; }
-    const to = box(active);
-    pill.style.opacity = '1';
-    clearTimeout(timer);
-    if (instant || !last || last === active || last.offsetParent === null) { place(to, instant); last = active; return; }
-    // Stretch over both pills, then settle on the new one
-    const from = box(last), x = Math.min(from.x, to.x);
-    place({ x, w: Math.max(from.x + from.w, to.x + to.w) - x, y: to.y, h: to.h });
-    pill.classList.add('is-stretching');
-    timer = setTimeout(() => { pill.classList.remove('is-stretching'); place(to); }, 170);
-    last = active;
-    // Keep the new page's pill in view when the row scrolls
-    active.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
-  };
-  // Only a page becoming active moves it; the pill's own class changes are ignored
-  new MutationObserver(list => { if (list.some(m => m.target !== pill)) move(false); })
-    .observe(nav, { subtree: true, attributes: true, attributeFilter: ['class'] });
-  // Re-measure once the menu has been laid out again (window resized, fonts loaded)
-  if (window.ResizeObserver) {
-    const ro = new ResizeObserver(() => move(true));
-    ro.observe(nav);
-    nav.querySelectorAll('.nav-item').forEach(el => ro.observe(el));
-  }
-  window.addEventListener('resize', () => requestAnimationFrame(() => move(true)));
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => move(true));
-  requestAnimationFrame(() => move(true));
+// ─── THE MENU ─────────────────────────────────────────────────────────────────
+// Six areas down the left (Today, Events, Sales, People, Money, Company), each with its pages
+// under it. The area of the open page is open; clicking another area goes to its first page.
+// An area with no page this person can open is left out, and while an area is closed the
+// counts on its pages show beside its name. Staff see their few pages as one plain list.
+function menuPages(area) {
+  return [...area.querySelectorAll('.nav-item[data-page]')].filter(n => !n.classList.contains('hidden') && n.style.display !== 'none');
 }
-
-function initSidebarCollapse() {
-  initNavPill();
-  const sidebar = document.querySelector('.sidebar');
-  const btn = document.getElementById('sidebarCollapseBtn');
-  if (!sidebar || !btn) return;
-  const collapsed = localStorage.getItem('sidebarCollapsed') === '1';
-  if (collapsed) sidebar.classList.add('collapsed');
-  btn.addEventListener('click', () => {
-    const isNowCollapsed = sidebar.classList.toggle('collapsed');
-    localStorage.setItem('sidebarCollapsed', isNowCollapsed ? '1' : '0');
+function menuSync() {
+  document.querySelectorAll('.sidebar .nav-area').forEach(area => {
+    const pages = menuPages(area), open = pages.some(n => n.classList.contains('active'));
+    area.classList.toggle('is-empty', !pages.length);
+    area.classList.toggle('is-open', open);
+    const head = area.querySelector('.nav-area-head'), badge = area.querySelector('.nav-area-badge');
+    if (!head) return;
+    head.setAttribute('aria-expanded', String(open));
+    const waiting = pages.map(n => n.querySelector('.nav-badge')).filter(b => b && !b.classList.contains('hidden')).map(b => b.textContent.trim()).filter(Boolean);
+    const total = waiting.every(t => /^\d+$/.test(t)) ? waiting.reduce((a, t) => a + Number(t), 0) : waiting[0];
+    badge.textContent = waiting.length ? total : '';
+    badge.classList.toggle('hidden', !waiting.length);
   });
+}
+function initMenu() {
+  const bar = document.querySelector('.sidebar'), nav = bar?.querySelector('.sidebar-nav');
+  if (!nav || nav.dataset.ready) return;
+  nav.dataset.ready = '1';
+  nav.querySelectorAll('.nav-area-head').forEach(head => head.addEventListener('click', () => {
+    const area = head.closest('.nav-area'), first = menuPages(area)[0];
+    if (first) { window.navigate(first.dataset.page); closeMobileNav(); }
+  }));
+  // Pages, their counts and what may be opened change all over the app: the areas follow by themselves
+  new MutationObserver(list => {
+    if (list.some(m => { const el = m.target.nodeType === 1 ? m.target : m.target.parentElement; return el && !el.closest('.nav-area-head') && !el.classList.contains('nav-area'); })) menuSync();
+  }).observe(nav, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'style'] });
+  menuSync();
+
+  // The small menu: icons only, which leaves more room for the wide tables. The pages of an area
+  // open beside its icon. A narrow window starts small; the choice is remembered on this computer.
+  const btn = document.getElementById('sidebarCollapseBtn'), KEY = 'lpgp-menu-small';
+  const saved = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
+  const narrow = window.matchMedia('(max-width: 1120px)');
+  const apply = () => {
+    const small = saved() === null ? narrow.matches : saved() === '1';
+    document.body.classList.toggle('menu-small', small);
+    const say = small ? 'Make the menu bigger' : 'Make the menu smaller';
+    if (btn) { btn.title = say; btn.setAttribute('aria-label', say); }
+  };
+  apply();
+  narrow.addEventListener('change', apply);
+  btn?.addEventListener('click', () => {
+    try { localStorage.setItem(KEY, document.body.classList.contains('menu-small') ? '0' : '1'); } catch { /* not remembered */ }
+    apply();
+  });
+  // The menu itself scrolls, so the pages that open beside an icon are placed by hand
+  const place = e => {
+    const area = e.target.closest?.('.nav-area');
+    if (!area || !document.body.classList.contains('menu-small')) return;
+    const sub = area.querySelector('.nav-sub'), top = area.getBoundingClientRect().top;
+    sub.style.top = Math.max(8, Math.min(top, window.innerHeight - sub.offsetHeight - 8)) + 'px';
+  };
+  nav.addEventListener('mouseover', place);
+  nav.addEventListener('focusin', place);
 }
 
 // ─── NAVIGATION ──────────────────────────────────────────────────────────────
@@ -289,7 +296,8 @@ async function refreshAccess() {
   } catch { /* offline: the list in hand stays */ }
 }
 
-// Subscriptions and Spending sit inside Expenses: one entry in the menu, and the same row of tabs on all three
+// The four money pages. On a computer each has its own line in the menu, under Money; on a phone they
+// share one row of tabs, so moving between them never needs the menu
 const MONEY_ICON = d => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const MONEY_VIEWS = [
   { page: 'expenses', label: 'Expenses', icon: MONEY_ICON('<path d="M4 4h16v16H4z"/><path d="M9 9h6M9 13h6M9 17h3"/>') },
@@ -298,8 +306,6 @@ const MONEY_VIEWS = [
   { page: 'spending', label: 'Spending', icon: MONEY_ICON('<line x1="4" y1="20" x2="4" y2="10"/><line x1="10" y1="20" x2="10" y2="4"/><line x1="16" y1="20" x2="16" y2="13"/><line x1="22" y1="20" x2="2" y2="20"/>') },
 ];
 const MONEY_PAGES = MONEY_VIEWS.map(v => v.page);
-// The entry in the menu a page belongs to
-const menuPage = page => (MONEY_PAGES.includes(page) ? 'expenses' : page);
 // The tabs this person can open (Spending is the admin's; the others follow what the admin switched on)
 const moneyViews = () => MONEY_VIEWS.filter(v => canOpen(v.page));
 
@@ -336,11 +342,11 @@ function navigate(page) {
   document.querySelectorAll('.bottom-nav-item').forEach(n => n.classList.remove('active'));
   document.getElementById('page-' + page).classList.add('active');
   // An employee's own page keeps the menu on the page it was opened from
-  const navPage = menuPage(page === 'employee' ? _empPageReturn : page);
+  const navPage = page === 'employee' ? _empPageReturn : page;
   if (page !== 'employee' && _profileMode === 'page') { _profileEmpId = null; const pb = document.getElementById('empPageBody'); if (pb) pb.innerHTML = ''; }
   document.querySelector(`.nav-item[data-page="${navPage}"]`)?.classList.add('active');
   document.querySelector(`.bottom-nav-item[data-page="${navPage}"]`)?.classList.add('active');
-  const titles = { dashboard:'Dashboard', salary:'Salary', employees:'Employees', calendar:'Calendar', admins:'Admin', hotels:'Hotels', expenses:'Expenses', subscriptions:'Expenses', vat:'Expenses', portfolio:'Portfolio', deals:'Deals', accounts:'Accounts', employee:'Employee', spending:'Expenses', companies:'Companies', mydeals:'My deals', profile:'My profile', payslips:'Payslips', directory:'Team' };
+  const titles = { dashboard:'Dashboard', salary:'Salary', employees:'Employees', calendar:'Calendar', admins:'Admin', hotels:'Hotels', expenses:'Expenses', subscriptions:'Subscriptions', vat:'VAT returns', portfolio:'Portfolio', deals:'Deals', accounts:'Accounts', employee:'Employee', spending:'Spending', companies:'Companies', mydeals:'My deals', profile:'My profile', payslips:'Payslips', directory:'Team' };
   // One plain line under the page name saying what the page is for (the dashboard keeps its own look)
   const subs = {
     salary: 'Who to pay this month, and what has been paid',
@@ -1011,7 +1017,7 @@ function renderCompanies() {
 
   box.innerHTML = `
     <section class="card co-card">
-      <header class="sp-head">
+      <header class="sp-head co-hero">
         <div>
           <div class="sp-eyebrow">Next filing due</div>
           ${next ? `<div class="co-next is-${coState(next.days)}">${fmtDateShort(next.due)}</div>
@@ -1216,7 +1222,7 @@ function renderEmpSalaryList(base) {
   const tbody = document.getElementById('empTable');
   if (!list.length) { tbody.innerHTML = '<tr><td colspan="7"><div class="emp-empty">Nobody matches these filters.</div></td></tr>'; return; }
   const total = list.reduce((a, e) => a + gbpSalary(e), 0);
-  tbody.innerHTML = `<tr class="emp-group emp-sal-total"><td colspan="5">${list.length} ${list.length === 1 ? 'person' : 'people'}, all salaries together</td>
+  tbody.innerHTML = `<tr class="emp-group emp-sal-total"><td colspan="5">${list.length} ${list.length === 1 ? 'person' : 'people'}, all salaries together${fxNote(list.map(e => e.currency)) ? `<small class="emp-fx">${esc(fxNote(list.map(e => e.currency)))}</small>` : ''}</td>
       <td class="dt-r">${poundsWhole(total)}</td><td class="dt-r">${poundsWhole(total / 12)}</td></tr>` +
     list.map((emp, i) => `<tr class="emp-row${emp.active ? '' : ' is-left'}" onclick="openEmployeeProfile(${emp.id})">
       <td class="dt-c emp-rank">${i + 1}</td>
@@ -1678,13 +1684,11 @@ async function loadDashboard() {
   const seCount         = activeEmps.filter(e => e.employment_type === 'self_employed').length;
 
   // Total salary remaining to pay this year — all currencies converted to GBP
-  const SALARY_FX = { GBP: 1, AED: 1/4.67, PHP: 0.0138 };
-  const salToGBP = (v, c) => v * (SALARY_FX[c] || 1);
   const totalGBPRemaining = salaryData
     .filter(e => !e.is_terminated)
     .reduce((a, e) => {
       const r = Math.max(0, parseFloat(e.net_remaining) || 0);
-      return a + salToGBP(r, e.currency || 'GBP');
+      return a + salFxToGBP(r, e.currency || 'GBP');
     }, 0);
 
   renderDashOverview({ year, activeEmps, totalHeadcount, payrollCount, seCount, unpaidCount, payLeftOver,
@@ -1777,7 +1781,7 @@ async function loadDashboard() {
   } catch(e) {
     console.error('loadDashboard error:', e);
     const el = document.getElementById('dashStats');
-    if (el) el.innerHTML = `<div style="padding:20px;color:var(--negative);font-family:var(--font-mono);font-size:12px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius)">Dashboard error: ${e.message}</div>`;
+    if (el) el.innerHTML = `<div style="padding:20px;color:var(--negative);font-family:var(--font-mono);font-size:13px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius)">Dashboard error: ${e.message}</div>`;
   }
 }
 
@@ -1891,7 +1895,7 @@ function renderDashOverview(o) {
     .sort((a, b) => a.due.localeCompare(b.due) || b.late - a.late);
 
   const kpi = (label, value, sub, page, tone) => `
-    <button type="button" class="db-kpi" onclick="navigate('${page}')">
+    <button type="button" class="db-kpi${page === 'deals' ? ' is-main' : ''}" onclick="navigate('${page}')">
       <span class="db-kpi-label">${label}</span>
       <span class="db-kpi-value">${value}</span>
       <span class="db-kpi-sub ${tone || ''}">${sub}</span>
@@ -2036,7 +2040,7 @@ function renderDashOverview(o) {
   // With the hotel's cost known: what was paid of it, what is left, and a bar. Without it:
   // what has been paid so far and the status chosen by hand.
   const hotelsOpen = (o.hotelData || []).map((h, i) => {
-    const costs = h.costs || [], bill = hotelBill(h), sym = hotelCurrencySymbol(bill.currency), gbp = (a, cur) => a * (HOTEL_TO_GBP[cur] || HOTEL_TO_GBP.USD);
+    const costs = h.costs || [], bill = hotelBill(h), sym = hotelCurrencySymbol(bill.currency), gbp = (a, cur) => a * (FX[cur] || FX.USD);
     const paidTotals = hotelCostTotals(costs.filter(c => c.paid)), unpaid = costs.filter(c => !c.paid && parseFloat(c.amount) > 0);
     const say = totals => totals.map(([cur, a]) => hotelCurrencySymbol(cur) + fmtHotelNum(a)).join(' + ');
     const hotelPaid = costs.filter(c => c.paid && c.category === 'Hotel' && c.currency === bill.currency).reduce((a, c) => a + (parseFloat(c.amount) || 0), 0);
@@ -2996,7 +3000,7 @@ async function openNdaEditor() {
   m.innerHTML = `<div class="modal" style="max-width:640px">
     <div class="modal-header"><h2>NDA wording</h2><button class="modal-close" onclick="closeModal('ndaEditModal')">✕</button></div>
     <p style="font-size:0.8rem;color:var(--muted);margin:0 0 10px">${d.is_default ? 'This is a generic starting point. Replace it with wording your solicitor has approved.' : 'This is what new starters read and sign.'} Changes apply to people who sign from now on; signed copies keep the text they signed.</p>
-    <textarea id="ndaEditText" class="form-control" rows="16" style="width:100%;font:13px/1.5 var(--font-sans)">${esc(d.text)}</textarea>
+    <textarea id="ndaEditText" class="form-control" rows="16" style="width:100%;font:14px/1.5 var(--font-sans)">${esc(d.text)}</textarea>
     <div style="display:flex;gap:10px;justify-content:space-between;margin-top:14px">
       <button class="btn btn-ghost" onclick="saveNdaText(true)">Reset to default</button>
       <span style="display:flex;gap:10px"><button class="btn btn-ghost" onclick="closeModal('ndaEditModal')">Cancel</button><button class="btn btn-primary" onclick="saveNdaText(false)">Save</button></span>
@@ -3261,13 +3265,12 @@ async function loadEmployeeRecords() {
               <strong>${excess} excess day(s)</strong>
               ${exemptNote}
             </span>
-            <span style="font-size:1rem;font-weight:800;color:${deduction > 0 ? 'var(--danger)' : 'var(--positive)'}">
+            <span style="font-size:1rem;font-weight:600;color:${deduction > 0 ? 'var(--danger)' : 'var(--positive)'}">
               ${deduction > 0 ? `−£${deduction.toFixed(2)} deduction` : 'No deduction'}
             </span>
           </div>
           <div style="font-size:0.78rem;background:var(--surface-2);border-radius:3px;padding:6px 10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-            <span>📐</span>
-            <span>${used} used − ${allowance} free = <strong>${excess} excess</strong>${chargedDays !== excess ? `, <strong>${chargedDays}</strong> chargeable` : ''}</span>
+                <span>${used} used − ${allowance} free = <strong>${excess} excess</strong>${chargedDays !== excess ? `, <strong>${chargedDays}</strong> chargeable` : ''}</span>
             ${waived > 0 ? `<span style="opacity:0.4">·</span><span style="color:var(--positive)">£${waived.toFixed(2)} waived on no-deduct days</span>` : ''}
             <span style="opacity:0.4">·</span>
             <span>Rate = annual ÷ 12 ÷ working days in month</span>
@@ -3566,11 +3569,11 @@ async function loadPaymentsSection(empId, emp) {
         const pr = empData.pro_rated;
         if (pr) {
           proRatedHtml = `
-          <div style="margin-top:14px;background:var(--positive-soft);border:1px solid rgba(22,163,74,0.30);border-radius:4px;padding:14px 16px">
-            <div style="font-size:0.72rem;font-weight:700;color:var(--positive);margin-bottom:8px">Pro-Rated Reference · Started ${pr.start_date}</div>
+          <div style="margin-top:14px;background:var(--positive-soft);border:1px solid var(--border);border-radius:4px;padding:14px 16px">
+            <div style="font-size:0.72rem;font-weight:600;color:var(--positive);margin-bottom:8px">Pro-Rated Reference · Started ${pr.start_date}</div>
             <div style="font-size:0.85rem;display:flex;justify-content:space-between;font-weight:600">
               <span style="color:var(--muted)">Expected to date</span>
-              <span style="color:#059669;font-weight:800">${sym}${pr.total_expected.toLocaleString('en-GB',{minimumFractionDigits:2})}</span>
+              <span style="color:var(--text);font-weight:600">${sym}${pr.total_expected.toLocaleString('en-GB',{minimumFractionDigits:2})}</span>
             </div>
           </div>`;
         }
@@ -3668,7 +3671,7 @@ async function loadAdmins() {
     tr.innerHTML = `
       <td>
         <div style="display:flex;align-items:center;gap:10px">
-          <div style="width:28px;height:28px;border-radius:3px;background:var(--accent-soft);border:1px solid var(--accent-line);color:var(--accent);font:700 10px/1 var(--font-mono);display:grid;place-items:center;flex-shrink:0">${initials}</div>
+          <div style="width:28px;height:28px;border-radius:3px;background:var(--accent-soft);border:1px solid var(--accent-line);color:var(--accent);font:600 12px/1 var(--font-mono);display:grid;place-items:center;flex-shrink:0">${initials}</div>
           <strong>${esc(a.username)}</strong>
         </div>
       </td>
@@ -4451,6 +4454,7 @@ function payMonthHtml(year, month, attention, isNow) {
       <span class="pay-run-val" role="cell">${payMoney(owed[c], c)}</span>
       <span class="pay-run-gbp" role="cell">${c !== 'GBP' ? `≈ ${poundsWhole(salFxToGBP(owed[c], c))}` : ''}</span>
     </div>`).join('')}</div>` : '';
+  const fxLine = due.length && fxNote(owedCodes) ? `<p class="pay-run-fx">${esc(fxNote(owedCodes))}</p>` : '';
   const hero = !everyone.length ? 'Nobody to pay' : due.length ? owedHtml : later ? `All paid except ${later} set aside` : 'All paid';
   const sub = !everyone.length ? `Nobody is on the books for ${label}.`
     : [`${paidUp.length} of ${everyone.length} ${everyone.length === 1 ? 'person' : 'people'} paid`, part ? `${part} paid in part` : '', none ? `${none} with nothing owed` : ''].filter(Boolean).join(' · ');
@@ -4479,7 +4483,7 @@ function payMonthHtml(year, month, attention, isNow) {
       <div class="pay-run-total">
         <span class="pay-run-label">${due.length ? 'Still to pay for' : 'Pay for'} ${esc(label)}</span>
         <div class="pay-run-amount${due.length || later ? '' : ' is-done'}${due.length && owedCodes.some(c => c !== 'GBP') ? ' has-cap' : ''}">${hero}</div>
-        ${curTable}
+        ${curTable}${fxLine}
         <span class="pay-run-meta">${sub}</span>
         ${everyone.length ? `<span class="pay-run-bar" role="img" aria-label="${done}% of people paid"><span style="width:${done}%"></span></span>` : ''}
       </div>
@@ -5881,7 +5885,7 @@ async function loadCalendar() {
 
 async function renderCalSummary(byDate, empFilter) {
   const summary = document.getElementById('calSummary');
-  const CAT_ICONS = { rent:'🏠', subscription:'📦', deposit:'💳', utility:'⚡', other:'📌' };
+  const CAT_ICONS = { rent: SP_ICON.home, subscription: SP_ICON.repeat, deposit: SP_ICON.card, utility: SP_ICON.bolt, other: SP_ICON.bell };
 
   // Fetch upcoming reminders (next 60 days)
   let reminders = [];
@@ -5915,7 +5919,7 @@ async function renderCalSummary(byDate, empFilter) {
     const amt = r.amount ? `<span class="cal-sum-amt">${sym}${parseFloat(r.amount).toLocaleString('en-GB',{minimumFractionDigits:2})}</span>` : '';
     remHtml += `<div class="cal-sum-item">
       <div class="cal-sum-date">${r.virtual_date}</div>
-      <div class="cal-sum-row">${CAT_ICONS[r.category] || '📌'} <span class="cal-sum-name">${esc(r.title)}</span>${amt}</div>
+      <div class="cal-sum-row"><span class="ui-ico">${CAT_ICONS[r.category] || SP_ICON.bell}</span> <span class="cal-sum-name">${esc(r.title)}</span>${amt}</div>
     </div>`;
   });
 
@@ -5953,7 +5957,7 @@ async function renderCalSummary(byDate, empFilter) {
       </div>
       <div style="flex:1;min-width:0">
         <div class="cal-upcoming-name">${empLink(r.employee_id, r.employee_name)}</div>
-        <div class="cal-upcoming-sub"><span class="cal-chip ${cls}" style="font-size:9px;padding:1px 5px">${typeLabel}</span></div>
+        <div class="cal-upcoming-sub"><span class="cal-chip ${cls}" style="font-size:12px;padding:1px 5px">${typeLabel}</span></div>
       </div>
     </div>`;
   }).join('') || '<div class="cal-upcoming-empty">No days off in the next 60 days</div>';
@@ -5963,7 +5967,7 @@ async function renderCalSummary(byDate, empFilter) {
     const sym = r.currency === 'AED' ? 'AED ' : r.currency === 'EUR' ? '€' : '£';
     const amt = r.amount ? `<div class="cal-upcoming-amt">${sym}${parseFloat(r.amount).toLocaleString('en-GB',{minimumFractionDigits:2})}</div>` : '';
     const daysUntil = Math.round((d - todayD) / 86400000);
-    const urgency = daysUntil <= 7 ? 'color:var(--negative);font-weight:700' : daysUntil <= 14 ? 'color:var(--warning);font-weight:600' : 'color:var(--muted)';
+    const urgency = daysUntil <= 7 ? 'color:var(--negative);font-weight:600' : daysUntil <= 14 ? 'color:var(--warning);font-weight:600' : 'color:var(--muted)';
     return `<div class="cal-upcoming-item">
       <div class="cal-upcoming-badge">
         <div class="cal-upcoming-badge-day">${d.getUTCDate()}</div>
@@ -5979,11 +5983,11 @@ async function renderCalSummary(byDate, empFilter) {
 
   upcoming.innerHTML = `
     <div class="cal-upcoming-section">
-      <div class="cal-upcoming-head"><span class="cal-upcoming-icon">🏖</span> Upcoming days off</div>
+      <div class="cal-upcoming-head"><span class="ui-ico">${SP_ICON.calendar}</span> Upcoming days off</div>
       ${dayOffItems}
     </div>
     <div class="cal-upcoming-section">
-      <div class="cal-upcoming-head"><span class="cal-upcoming-icon">🔔</span> Upcoming expenses</div>
+      <div class="cal-upcoming-head"><span class="ui-ico">${SP_ICON.bell}</span> Upcoming expenses</div>
       ${remItems}
     </div>`;
 }
@@ -6005,13 +6009,13 @@ function renderDayOffRequestsBanner(pending) {
     const typeLabel = parseFloat(r.is_day_off) === 1 ? 'Full day' : 'Half day';
     return '<div style="display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--border)">' +
       '<div style="width:36px;text-align:center;background:var(--accent);border:1px solid var(--accent);border-radius:3px;padding:5px 0;flex-shrink:0">' +
-        '<div style="font:800 13px/1 var(--font-mono);color:#fff">' + d.getUTCDate() + '</div>' +
-        '<div style="font:600 9px/1 var(--font-mono);color:rgba(255,255,255,0.75)">' + MONS[d.getUTCMonth()] + '</div>' +
+        '<div style="font:600 14px/1 var(--font-mono);color:#fff">' + d.getUTCDate() + '</div>' +
+        '<div style="font:600 12px/1 var(--font-mono);color:rgba(255,255,255,0.75)">' + MONS[d.getUTCMonth()] + '</div>' +
       '</div>' +
       '<div style="flex:1">' +
-        '<div style="font:600 13px/1 var(--font-sans);color:var(--text)">' + esc(r.employee_name) + '</div>' +
-        '<div style="font:500 11px/1 var(--font-mono);color:var(--muted);margin-top:3px">' + typeLabel + (r.department ? ' · ' + esc(r.department) : '') + '</div>' +
-        (r.reason ? '<div style="font:500 11px/1.4 var(--font-sans);color:var(--text-2);margin-top:4px;padding:4px 8px;background:var(--surface);border-radius:3px;border-left:2px solid var(--warning)">' + esc(r.reason) + '</div>' : '') +
+        '<div style="font:600 14px/1 var(--font-sans);color:var(--text)">' + esc(r.employee_name) + '</div>' +
+        '<div style="font:500 12.5px/1 var(--font-mono);color:var(--muted);margin-top:3px">' + typeLabel + (r.department ? ' · ' + esc(r.department) : '') + '</div>' +
+        (r.reason ? '<div style="font:500 12.5px/1.4 var(--font-sans);color:var(--text-2);margin-top:4px;padding:4px 8px;background:var(--surface);border-radius:3px">' + esc(r.reason) + '</div>' : '') +
       '</div>' +
       '<div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px">' +
         '<div style="display:flex;gap:6px">' +
@@ -6020,7 +6024,7 @@ function renderDayOffRequestsBanner(pending) {
         '</div>' +
         // Whether a day off is deducted from salary is the admin's call, and theirs alone to see
         (currentUser.role === 'admin'
-          ? '<label style="display:flex;align-items:center;gap:5px;font:500 10.5px/1 var(--font-sans);color:var(--muted);cursor:pointer;white-space:nowrap">' +
+          ? '<label style="display:flex;align-items:center;gap:5px;font:500 12px/1 var(--font-sans);color:var(--muted);cursor:pointer;white-space:nowrap">' +
               '<input type="checkbox" id="dor-nodeduct-' + r.id + '" style="width:13px;height:13px;cursor:pointer">' +
               'No deduct' +
             '</label>'
@@ -6030,10 +6034,10 @@ function renderDayOffRequestsBanner(pending) {
   }).join('');
 
   banner.innerHTML =
-    '<div class="card" style="margin-bottom:16px;border:1px solid var(--warning)">' +
-      '<div class="card-header" style="background:var(--warning)22">' +
+    '<div class="card cal-asks">' +
+      '<div class="card-header">' +
         '<span class="card-title">Day off requests waiting</span>' +
-        '<span style="font:700 11px/1 var(--font-mono);color:var(--muted)">' + pending.length + ' pending</span>' +
+        '<span style="font:600 12.5px/1 var(--font-mono);color:var(--muted)">' + pending.length + ' pending</span>' +
       '</div>' +
       '<div>' + rows + '</div>' +
     '</div>';
@@ -6093,7 +6097,7 @@ async function declineLeave(id) {
 let _dayModalEntries = [];   // the days off listed in the open day popup, for editDayOffEntry
 function openDayModal(dateStr, entries, remindersToday = []) {
   document.getElementById('dayModalTitle').textContent = formatDate(dateStr);
-  const CAT_ICONS = { rent:'🏠', subscription:'📦', deposit:'💳', utility:'⚡', other:'📌' };
+  const CAT_ICONS = { rent: SP_ICON.home, subscription: SP_ICON.repeat, deposit: SP_ICON.card, utility: SP_ICON.bolt, other: SP_ICON.bell };
   const REC_LABEL = { none:'one-time', monthly:'monthly', yearly:'yearly' };
 
   let content = '';
@@ -6105,12 +6109,12 @@ function openDayModal(dateStr, entries, remindersToday = []) {
 
   if (remindersToday.length) {
     content += `<div style="margin-bottom:14px">
-      <div style="font-size:0.72rem;font-weight:700;color:var(--warning);margin-bottom:8px">Expense reminders</div>
+      <div style="font-size:0.72rem;font-weight:600;color:var(--warning);margin-bottom:8px">Expense reminders</div>
       ${remindersToday.map(r => `
         <div class="cal-reminder-entry">
-          <span style="font-size:1.1rem;flex-shrink:0">${CAT_ICONS[r.category] || '📌'}</span>
+          <span class="ui-ico">${CAT_ICONS[r.category] || SP_ICON.bell}</span>
           <div style="flex:1;min-width:0">
-            <div style="font-weight:700">${esc(r.title)}${r.amount ? ` <span style="color:var(--warning);font-weight:800;margin-left:6px">${currencySymbol(r.currency)}${parseFloat(r.amount).toLocaleString('en-GB',{minimumFractionDigits:2})}</span>` : ''}</div>
+            <div style="font-weight:600">${esc(r.title)}${r.amount ? ` <span style="color:var(--warning);font-weight:600;margin-left:6px">${currencySymbol(r.currency)}${parseFloat(r.amount).toLocaleString('en-GB',{minimumFractionDigits:2})}</span>` : ''}</div>
             <div style="font-size:0.75rem;color:var(--muted);margin-top:2px">${REC_LABEL[r.recurrence] || 'one-time'}${r.notes ? ' · ' + esc(r.notes) : ''}</div>
           </div>
           <button class="btn btn-danger btn-sm" onclick="deleteCalReminder(${r.id})">Del</button>
@@ -6121,7 +6125,7 @@ function openDayModal(dateStr, entries, remindersToday = []) {
   _dayModalEntries = entries;
   const canEdit = ['admin', 'manager'].includes(currentUser.role);   // "Not deducted" itself only reaches an admin
   if (entries.length) {
-    content += `<div style="font-size:0.72rem;font-weight:700;color:var(--muted);margin-bottom:8px">Days off</div>`;
+    content += `<div style="font-size:0.72rem;font-weight:600;color:var(--muted);margin-bottom:8px">Days off</div>`;
     content += entries.map((r, i) => {
       const label = parseFloat(r.is_day_off) === 1 ? 'Full Day' : 'Half Day';
       const cls   = parseFloat(r.is_day_off) === 1 ? 'chip-full' : 'chip-half';
@@ -6326,7 +6330,7 @@ function histInit() {
 }
 function today() { return new Date().toISOString().slice(0, 10); }
 function formatDate(d) {
-  return new Date(d + 'T12:00:00').toLocaleDateString('en-US', { weekday:'long', year:'numeric', month:'long', day:'numeric' });
+  return new Date(d + 'T12:00:00').toLocaleDateString('en-GB', { weekday:'long', year:'numeric', month:'long', day:'numeric' });
 }
 function thisMonth() {
   const now = new Date();
@@ -6498,7 +6502,7 @@ function renderUpcomingWidget(upcoming) {
   if (existing) existing.remove();
   if (!upcoming || !upcoming.length) return;
 
-  const CAT_ICONS = { rent:'🏠', subscription:'📦', deposit:'💳', utility:'⚡', other:'📌' };
+  const CAT_ICONS = { rent: SP_ICON.home, subscription: SP_ICON.repeat, deposit: SP_ICON.card, utility: SP_ICON.bolt, other: SP_ICON.bell };
   const widget = document.createElement('div');
   widget.id = 'upcomingWidget';
   widget.className = 'dashboard-widget';
@@ -6507,7 +6511,7 @@ function renderUpcomingWidget(upcoming) {
     <div class="dashboard-widget-body">
       ${upcoming.map(r => `
         <div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--border)">
-          <span style="font-size:1.1rem">${CAT_ICONS[r.category] || '📌'}</span>
+          <span class="ui-ico">${CAT_ICONS[r.category] || SP_ICON.bell}</span>
           <div style="flex:1;min-width:0">
             <div style="font-weight:600;font-size:0.88rem">${esc(r.title)}</div>
             <div style="font-size:0.75rem;color:var(--muted)">${r.virtual_date}${r.amount ? ' · ' + currencySymbol(r.currency) + parseFloat(r.amount).toLocaleString('en-GB',{minimumFractionDigits:2}) : ''}</div>
@@ -6572,11 +6576,9 @@ function fmtHotelAmount(v) {
   return v.toFixed(0);
 }
 
-// GBP conversion rates for hotel bills (approximate)
-const HOTEL_TO_GBP = { GBP: 1, USD: 0.787, EUR: 0.855, CHF: 0.885, AED: 0.2141, PHP: 0.0138, CAD: 0.58, AUD: 0.52 };
 // What was paid to hotels for a year's events, in GBP
 const hotelPaidGBP = (rows, year) => rows.filter(r => parseInt(r.event_year) === parseInt(year))
-  .reduce((a, r) => a + (parseFloat(r.paid_amount) || 0) * (HOTEL_TO_GBP[r.paid_currency || 'USD'] || HOTEL_TO_GBP.USD), 0);
+  .reduce((a, r) => a + (parseFloat(r.paid_amount) || 0) * (FX[r.paid_currency || 'USD'] || FX.USD), 0);
 
 // An event's status is chosen by hand: the hotel's cost is only an estimate,
 // so its expenses cannot say when it is fully paid
@@ -6603,7 +6605,7 @@ function hotelRowFigures(r) {
              + (avInside ? '<small class="ht-est-av" title="This event was marked AV included, and no separate AV amount was recorded. Add an AV expense under the event if you know it.">AV inside the hotel bill</small>' : ''),
            av: hotelMoney(costs.filter(c => c.category === 'AV')),
            // the invoice files on its expenses: each opens in a new tab
-           inv: costs.filter(c => c.invoice_name).map(c => `<a href="/api/hotel-costs/${c.id}/invoice" target="_blank" rel="noopener" class="ht-inv-link" title="${esc(c.category + ': ' + c.invoice_name)}" aria-label="Open the ${esc(c.category)} invoice, ${esc(c.invoice_name)}">📄<span>${esc(c.category)}</span></a>`).join('') || '<span class="ht-empty">—</span>',
+           inv: costs.filter(c => c.invoice_name).map(c => `<a href="/api/hotel-costs/${c.id}/invoice" target="_blank" rel="noopener" class="ht-inv-link" title="${esc(c.category + ': ' + c.invoice_name)}" aria-label="Open the ${esc(c.category)} invoice, ${esc(c.invoice_name)}"><span>${esc(c.category)}</span></a>`).join('') || '<span class="ht-empty">—</span>',
            due: hotelDueHtml(r) };
 }
 // The AV amount stored on an event from before expenses had rows, while the
@@ -6654,17 +6656,18 @@ function renderHotelSummary() {
   const yearData = hotelYearFiltered();
   const fmtN = n => n.toLocaleString('en-GB', {minimumFractionDigits:2, maximumFractionDigits:2});
   const costs = yearData.flatMap(r => r.costs || []);
-  const gbp = c => (parseFloat(c.amount) || 0) * (HOTEL_TO_GBP[c.currency] || HOTEL_TO_GBP.USD);
+  const gbp = c => (parseFloat(c.amount) || 0) * (FX[c.currency] || FX.USD);
   const sum = list => list.reduce((s, c) => s + gbp(c), 0);
   const paidCosts = costs.filter(c => c.paid);
   // (to pay: the expenses not ticked Paid, plus what is left of each hotel's bill where it is known)
   const billLeft = yearData.reduce((t, r) => { const b = hotelBill(r); if (b.amount === null) return t;
     const had = (r.costs || []).filter(c => c.category === 'Hotel' && c.currency === b.currency).reduce((a, c) => a + (parseFloat(c.amount) || 0), 0);
-    return t + Math.max(0, b.amount - had) * (HOTEL_TO_GBP[b.currency] || HOTEL_TO_GBP.USD); }, 0);
-  const gbpTotal = sum(costs), gbpPaid = sum(paidCosts), gbpDue = gbpTotal - gbpPaid + billLeft;
-  const gbpHotel = sum(paidCosts.filter(c => c.category === 'Hotel')), gbpAv = sum(paidCosts.filter(c => c.category === 'AV'));
+    return t + Math.max(0, b.amount - had) * (FX[b.currency] || FX.USD); }, 0);
+  const gbpPaid = sum(paidCosts), gbpDue = sum(costs.filter(c => !c.paid)) + billLeft;
+  const gbpHotel = sum(paidCosts.filter(c => c.category === 'Hotel')), gbpAv = sum(paidCosts.filter(c => c.category === 'AV')),
+    gbpOther = sum(paidCosts.filter(c => c.category !== 'Hotel' && c.category !== 'AV'));
   const dueCount = costs.filter(c => !c.paid && parseFloat(c.amount) > 0).length;
-  const gbpVat = costs.filter(c => c.vat_status === 'vat').reduce((s, c) => s + (parseFloat(c.vat_amount) || 0) * (HOTEL_TO_GBP[c.currency] || HOTEL_TO_GBP.USD), 0);
+  const gbpVat = costs.filter(c => c.vat_status === 'vat').reduce((s, c) => s + (parseFloat(c.vat_amount) || 0) * (FX[c.currency] || FX.USD), 0);
   const vatCount = costs.filter(c => c.vat_status === 'vat').length;
 
   const total   = yearData.length;
@@ -6681,8 +6684,8 @@ function renderHotelSummary() {
       <div class="deal-stat-sub">${sub}</div>
     </div>`;
   const cards = `<div class="deal-stat-cards hotel-stat-cards">
-    ${card(`Paid so far${yr}`, '£' + fmtN(gbpPaid), `Hotels £${fmtN(gbpHotel)} · AV £${fmtN(gbpAv)} · other £${fmtN(gbpPaid - gbpHotel - gbpAv)}`)}
-    ${card('Invoices to pay', '£' + fmtN(gbpDue), [dueCount ? `${dueCount} expense${dueCount === 1 ? '' : 's'} not ticked Paid` : '', billLeft > 0.005 ? `£${fmtN(billLeft)} left on hotel bills` : ''].filter(Boolean).join(' · ') || 'Nothing waiting')}
+    ${card(`Paid so far${yr}`, '£' + fmtN(gbpPaid), `Hotels £${fmtN(gbpHotel)} · AV £${fmtN(gbpAv)} · other £${fmtN(gbpOther)}`)}
+    ${card('Invoices to pay', '£' + fmtN(gbpDue), [dueCount ? `${dueCount} expense${dueCount === 1 ? '' : 's'} not ticked Paid` : '', billLeft > 0.005 ? `£${fmtN(billLeft)} left on hotel bills` : ''].filter(Boolean).join(' · ') || 'Nothing waiting', 'is-main')}
     ${card('VAT receipts', String(vatCount), vatCount ? `£${fmtN(gbpVat)} VAT in them` : 'Mark an expense as VAT under its event')}
     ${card('Left to pay', unpaid > 0 ? `${unpaid} event${unpaid === 1 ? '' : 's'}` : 'None',
            unpaid > 0 ? `${notStarted} not paid · ${partial} part paid` : 'All settled',
@@ -6712,7 +6715,7 @@ function renderHotelSummary() {
   const byCurrency = curRows ? `
     <div class="card hotel-cur-card">
       <div class="card-header"><span class="card-title">By currency</span>
-        <span class="hotel-cur-rates">GBP figures use USD×0.787 · EUR×0.855 · CHF×0.885 · AED×0.214</span></div>
+        <span class="hotel-cur-rates">${esc(fxNote(['USD', 'EUR', 'CHF', 'AED']))}</span></div>
       <div class="table-wrap"><table class="hotel-cur-table">
         <thead><tr><th>Currency</th><th class="dt-r">Paid</th><th class="dt-r">Invoices to pay</th></tr></thead>
         <tbody>${curRows}</tbody>
@@ -6759,7 +6762,7 @@ function renderHotelTable() {
     }
 
     return `<tr class="${rowClass}" id="htr-${r.id}">
-      ${cellOpen(r.event_name, 'font-weight:700')}
+      ${cellOpen(r.event_name, 'font-weight:600')}
       ${cellEdit('hotel', r.hotel || '')}
       ${cellEdit('cost', r.cost || '', 'ht-est', 'An estimate, not a bill. Click to type.')}
       <td class="ht-cell ht-edit ht-fig-num ht-hcost" tabindex="0" data-id="${r.id}" data-field="hotel_cost" data-val="${r.hotel_cost != null ? Number(r.hotel_cost) : ''}" onclick="htEditCell(this)" onkeydown="if(event.key==='Enter'&&event.target===this){event.preventDefault();htEditCell(this)}" title="What the hotel's bill comes to. Separate from what has been paid so far. Click to type.">${hotelBillHtml(r)}</td>
@@ -6774,7 +6777,7 @@ function renderHotelTable() {
       <td class="ht-fig ht-fig-num" id="ht-due-${r.id}">${f.due}</td>
       <td style="padding:4px 8px"><button type="button" class="ht-costs-btn${(r.costs || []).length ? ' has' : ''}${_hotelCostsOpen.has(r.id) ? ' open' : ''}" id="ht-costs-btn-${r.id}" onclick="toggleHotelCosts(${r.id})" aria-expanded="${_hotelCostsOpen.has(r.id)}" title="Hotel, AV, staff hotel rooms, flights, printing and other expenses of this event">${hotelCostsBtnLabel(r)}</button></td>
       <td class="ht-act" style="padding:4px 6px;text-align:center">
-        <button class="ht-notes-btn${r.notes ? ' ht-notes-btn--has' : ''}" onclick="toggleHotelNotes(${r.id})" title="${r.notes ? 'View/edit notes' : 'Add notes'}">📝</button>
+        <button class="ht-notes-btn${r.notes ? ' ht-notes-btn--has' : ''}" onclick="toggleHotelNotes(${r.id})" title="${r.notes ? 'View/edit notes' : 'Add notes'}" aria-label="${r.notes ? 'View or edit the notes' : 'Add notes'}">${SP_ICON.note}</button>
       </td>
       <td class="ht-act"><button class="btn btn-danger btn-sm" onclick="deleteHotelExpense(${r.id})" title="Delete this event" aria-label="Delete this event">×</button></td>
     </tr>
@@ -6815,9 +6818,9 @@ function hotelCostsPanelHtml(r) {
   const rows = costs.map(c => {
     const types = HOTEL_COST_TYPES.includes(c.category) ? HOTEL_COST_TYPES : [c.category, ...HOTEL_COST_TYPES];
     const invoice = c.invoice_name
-      ? `<a href="/api/hotel-costs/${c.id}/invoice" target="_blank" rel="noopener" class="btn btn-ghost btn-sm hc-file" title="${esc(c.invoice_name)}">📄 <span>${esc(c.invoice_name)}</span></a>
+      ? `<a href="/api/hotel-costs/${c.id}/invoice" target="_blank" rel="noopener" class="btn btn-ghost btn-sm hc-file" title="${esc(c.invoice_name)}"><span>${esc(c.invoice_name)}</span></a>
          <button type="button" class="btn btn-ghost btn-sm" onclick="hotelCostInvoiceRemove(${r.id},${c.id})" title="Remove this invoice file" aria-label="Remove invoice">×</button>`
-      : `<label class="ht-upload-btn" title="Upload the invoice for this cost (PDF, PNG or JPG)">📎 Upload invoice
+      : `<label class="ht-upload-btn" title="Upload the invoice for this cost (PDF, PNG or JPG)">Upload invoice
            <input type="file" accept=".pdf,.png,.jpg,.jpeg" style="display:none" onchange="hotelCostInvoiceUpload(${r.id},${c.id},this)"></label>`;
     return `<div class="hc-row${c.paid ? ' is-paid' : ''}" data-cost="${c.id}">
       <select class="hc-type" aria-label="Type of expense" onchange="hotelCostSet(${r.id},${c.id},'category',this.value)">
@@ -7215,7 +7218,7 @@ async function loadNotifPanel() {
         <div class="notif-item-name">${esc(r.employee_name)}</div>
         <div class="notif-item-meta">${dateStr} · ${typeStr} · Requested ${since}</div>
         ${r.note ? `<div class="notif-item-note">"${esc(r.note)}"</div>` : ''}
-        ${currentUser.role === 'admin' ? `<label style="display:flex;align-items:center;gap:5px;font:500 11px/1 var(--font-sans);color:var(--muted);cursor:pointer;margin-top:4px">
+        ${currentUser.role === 'admin' ? `<label style="display:flex;align-items:center;gap:5px;font:500 12.5px/1 var(--font-sans);color:var(--muted);cursor:pointer;margin-top:4px">
           <input type="checkbox" id="hr-nodeduct-${r.id}" style="width:13px;height:13px;cursor:pointer">
           Don't deduct this day from salary
         </label>` : ''}
@@ -7444,12 +7447,12 @@ function renderExpPending() {
     const overdue = due && due < todayStr;
     const dueSoon = !overdue && due && due <= soonStr;
     const dueChip = due
-      ? `<span class="exp-due-chip${overdue ? ' exp-due-overdue' : dueSoon ? ' exp-due-soon' : ''}">${overdue ? 'OVERDUE ' : 'DUE '}${due}</span>`
+      ? `<span class="exp-due-chip${overdue ? ' exp-due-overdue' : dueSoon ? ' exp-due-soon' : ''}">${overdue ? 'Late, was due ' : 'Due '}${fmtDateShort(due)}</span>`
       : '';
     return `<div class="exp-pend-row">
       <button class="exp-pend-check" title="Mark as paid" onclick="markExpensePaid(${r.id})"></button>
       <div style="flex:1;min-width:0">
-        <div style="font:600 13px/1.3 var(--font-sans);color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.description)}</div>
+        <div style="font:600 14px/1.3 var(--font-sans);color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.description)}</div>
         <div style="display:flex;gap:8px;align-items:center;margin-top:4px;flex-wrap:wrap">
           <span class="badge badge-grey" style="font-size:0.62rem">${esc(EXP_CATEGORY_LABEL[r.category] || r.category)}</span>
           ${r.hotel_cost_id ? '<span class="badge badge-blue" style="font-size:0.62rem" title="Added from an event on the Hotels page; it follows what is entered there">From Hotels</span>' : ''}
@@ -7457,8 +7460,8 @@ function renderExpPending() {
           ${dueChip}
         </div>
       </div>
-      <div style="font:700 13.5px/1 var(--font-mono);color:var(--text);white-space:nowrap">${expCurSymbol(r.currency)}${parseFloat(r.amount || 0).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-      ${r.has_receipt ? `<a href="/api/expenses/${r.id}/receipt" target="_blank" class="badge badge-green" style="text-decoration:none;flex-shrink:0">📄 Invoice</a>` : ''}
+      <div style="font:600 13.5px/1 var(--font-mono);color:var(--text);white-space:nowrap">${expCurSymbol(r.currency)}${parseFloat(r.amount || 0).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+      ${r.has_receipt ? `<a href="/api/expenses/${r.id}/receipt" target="_blank" class="badge badge-green" style="text-decoration:none;flex-shrink:0">Invoice</a>` : ''}
       <div style="display:flex;gap:4px;flex-shrink:0">
         <button class="btn btn-ghost btn-sm" onclick="openExpModal(${r.id},'pending')">Edit</button>
         <button class="btn btn-danger btn-sm" onclick="deleteExpense(${r.id})">✕</button>
@@ -7561,10 +7564,10 @@ function renderExpTable() {
       <td><span class="badge badge-grey">${esc(EXP_CATEGORY_LABEL[r.category] || r.category)}</span></td>
       <td>${esc(r.description)}${r.hotel_cost_id ? ' <span class="badge badge-blue" style="font-size:0.62rem" title="Added from an event on the Hotels page; it follows what is entered there">From Hotels</span>' : ''}</td>
       <td>${r.vat_status === 'vat'
-        ? '<span class="badge badge-blue">VAT</span>' + (r.vat_amount != null && parseFloat(r.vat_amount) > 0 ? `<div style="font:600 10px/1 var(--font-mono);color:var(--muted);margin-top:3px">${expCurSymbol(r.currency)}${parseFloat(r.vat_amount).toLocaleString('en-GB',{minimumFractionDigits:2,maximumFractionDigits:2})} VAT</div>` : '')
+        ? '<span class="badge badge-blue">VAT</span>' + (r.vat_amount != null && parseFloat(r.vat_amount) > 0 ? `<div style="font:600 12px/1 var(--font-mono);color:var(--muted);margin-top:3px">${expCurSymbol(r.currency)}${parseFloat(r.vat_amount).toLocaleString('en-GB',{minimumFractionDigits:2,maximumFractionDigits:2})} VAT</div>` : '')
         : '<span class="badge badge-yellow">Non-VAT</span>'}</td>
       <td style="text-align:right;font-family:var(--font-mono);font-weight:600">${expCurSymbol(r.currency)}${parseFloat(r.amount||0).toLocaleString('en-GB',{minimumFractionDigits:2,maximumFractionDigits:2})}</td>
-      <td>${r.has_receipt ? `<a href="/api/expenses/${r.id}/receipt" target="_blank" class="badge badge-green" style="text-decoration:none">🧾 View</a>` : '<span style="color:var(--muted)">—</span>'}</td>
+      <td>${r.has_receipt ? `<a href="/api/expenses/${r.id}/receipt" target="_blank" class="badge badge-green" style="text-decoration:none">View</a>` : '<span style="color:var(--muted)">—</span>'}</td>
       <td style="text-align:right;white-space:nowrap">
         <button class="btn btn-ghost btn-sm" onclick="openExpModal(${r.id})">Edit</button>
         <button class="btn btn-danger btn-sm" onclick="deleteExpense(${r.id})">✕</button>
@@ -7689,7 +7692,6 @@ async function deleteExpense(id) {
 
 // ─── SUBSCRIPTIONS ────────────────────────────────────────────────────────────
 
-const SUB_FX = { GBP: 1, USD: 0.79, AED: 1/4.67, PHP: 0.014 };
 const CYCLE_MONTHS = { monthly: 1, quarterly: 3, annually: 12, one_off: 0 };
 let subsData = [];
 let _subCycleFilter = 'all';
@@ -7701,7 +7703,7 @@ function setSubFilter(cycle) {
 }
 
 function subToGBPPerMonth(s) {
-  const rate = SUB_FX[s.currency] || 1;
+  const rate = FX[s.currency] || 1;
   const months = CYCLE_MONTHS[s.billing_cycle];
   const qty = Math.max(1, parseInt(s.quantity) || 1);
   if (!months) return 0;
@@ -7712,7 +7714,7 @@ function subToGBPPerMonth(s) {
 function subToGBPPerYear(s) {
   const months = CYCLE_MONTHS[s.billing_cycle];
   const qty = Math.max(1, parseInt(s.quantity) || 1);
-  const once = (parseFloat(s.amount) || 0) * qty * (SUB_FX[s.currency] || 1);
+  const once = (parseFloat(s.amount) || 0) * qty * (FX[s.currency] || 1);
   return months ? once * (12 / months) : once;
 }
 
@@ -7732,10 +7734,10 @@ function renderSubTotals() {
   const active = activeOnly ? filtered.filter(s => s.active) : filtered;
   const perMonth = active.reduce((a, s) => a + subToGBPPerMonth(s), 0);
   const perYear = active.reduce((a, s) => a + subToGBPPerYear(s), 0);
-  const tile = (label, value, sub) => `<div class="deal-stat-card"><div class="deal-stat-label">${label}</div><div class="deal-stat-value">${value}</div><div class="deal-stat-sub">${sub}</div></div>`;
+  const tile = (label, value, sub, main) => `<div class="deal-stat-card${main ? ' is-main' : ''}"><div class="deal-stat-label">${label}</div><div class="deal-stat-value">${value}</div><div class="deal-stat-sub">${sub}</div></div>`;
   document.getElementById('subTotals').innerHTML = `
     <div class="deal-stat-cards hotel-stat-cards">
-      ${tile('Cost a month', '£' + fmt(perMonth), 'In pounds, all currencies added up')}
+      ${tile('Cost a month', '£' + fmt(perMonth), 'In pounds, all currencies added up', true)}
       ${tile('Cost a year', '£' + fmt(perYear), 'If nothing changes')}
       ${tile(activeOnly ? 'Active subscriptions' : 'Subscriptions', active.length, _subCycleFilter === 'all' ? 'All billing cycles' : 'In this filter')}
     </div>`;
@@ -7762,7 +7764,7 @@ function renderSubTable() {
     const totalAmt = unitAmt * qty;
     const perMonth = subToGBPPerMonth(s);
     const months = CYCLE_MONTHS[s.billing_cycle];
-    const perYear = months ? perMonth * 12 : totalAmt * (SUB_FX[s.currency] || 1);
+    const perYear = months ? perMonth * 12 : totalAmt * (FX[s.currency] || 1);
     const cycleLabel = { monthly:'Monthly', quarterly:'Quarterly', annually:'Annually', one_off:'One-Off' }[s.billing_cycle] || s.billing_cycle;
     let renewalHtml = '—';
     if (s.renewal_date) {
@@ -7797,11 +7799,11 @@ function renderSubTable() {
       <td style="max-width:160px;white-space:normal;font-size:0.8rem;color:var(--muted)">${esc(s.notes||'')}</td>
       <td>
         <div class="sub-actions">
-          <button class="sub-action-btn" title="Edit" onclick="openSubModal(${s.id})">✏️ Edit</button>
+          <button class="sub-action-btn" title="Edit" onclick="openSubModal(${s.id})">Edit</button>
           <button class="sub-action-btn ${s.active ? 'sub-action-btn--pause' : 'sub-action-btn--play'}" title="${s.active ? 'Deactivate' : 'Activate'}" onclick="toggleSubActive(${s.id},${!s.active})">
-            ${s.active ? '⏸ Deactivate' : '▶ Activate'}
+            ${s.active ? 'Deactivate' : 'Activate'}
           </button>
-          <button class="sub-action-btn sub-action-btn--danger" title="Delete" onclick="deleteSub(${s.id})">🗑 Delete</button>
+          <button class="sub-action-btn sub-action-btn--danger" title="Delete" onclick="deleteSub(${s.id})">Delete</button>
         </div>
       </td>
     </tr>`;
@@ -9764,7 +9766,7 @@ function renderDealsTable() {
       ${ec('notes', 'textarea', d.notes || '', notesDisplay, 'deal-td-notes')}
       <td class="deal-act-cell">
         <span class="deal-act-float">
-          <button class="deal-act-invoice" onclick="event.stopPropagation();openInvoiceGenModal(${d.id})" title="Make the invoice for this deal">${DOC_SVG}<span>Generate invoice</span></button>
+          <button class="deal-act-invoice" onclick="event.stopPropagation();openInvoiceGenModal(${d.id})" title="Make the invoice for this deal">${DOC_SVG}<span class="act-long">Generate invoice</span><span class="act-short" aria-hidden="true">Invoice</span></button>
         </span>
         <button class="deal-act-del" onclick="event.stopPropagation();deleteDeal(${d.id})" title="Delete deal">${TRASH_SVG}</button>
       </td>
@@ -10178,10 +10180,10 @@ function openDealInvoicePanel(dealId) {
     const emptyHint = n === 1
       ? "Nothing on file — send the client their agreement, then upload it here"
       : "Upload the countersigned copy once it comes back";
-    return `<div id="dealInvSlot${n}" style="border:1px solid ${name ? 'rgba(95,211,150,0.35)' : 'var(--border)'};background:${name ? 'var(--positive-soft)' : 'transparent'};border-radius:4px;padding:14px 16px">
+    return `<div id="dealInvSlot${n}" style="border:1px solid ${name ? 'var(--border-bright)' : 'var(--border)'};background:${name ? 'var(--positive-soft)' : 'transparent'};border-radius:4px;padding:14px 16px">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
-        <div style="font:700 12px/1 var(--font-mono);color:var(--muted)">${label}</div>
-        ${name ? '<span style="font:700 10px/1.6 var(--font-mono);color:var(--positive);background:rgba(95,211,150,0.18);padding:2px 8px;border-radius:6px">✓ ON FILE</span>' : ''}
+        <div style="font:600 13px/1 var(--font-mono);color:var(--muted)">${label}</div>
+        ${name ? '<span style="font:600 12px/1.6 var(--font-mono);color:var(--positive);background:var(--accent-soft);padding:2px 8px;border-radius:6px">On file</span>' : ''}
       </div>
       ${name
         ? `<div style="display:flex;align-items:center;gap:10px">
@@ -10189,7 +10191,7 @@ function openDealInvoicePanel(dealId) {
             <button class="btn btn-ghost btn-sm" style="color:var(--negative);flex-shrink:0" onclick="dealInvoiceDelete(${dealId},${n})">Remove</button>
           </div>`
         : `<label style="display:flex;align-items:center;gap:10px;cursor:pointer">
-            <span style="font-size:13px;color:var(--muted);flex:1">${emptyHint}</span>
+            <span style="font-size:14px;color:var(--muted);flex:1">${emptyHint}</span>
             <input type="file" accept=".pdf,.doc,.docx" style="display:none" onchange="dealInvoiceUpload(event,${dealId},${n})">
             <button class="btn btn-ghost btn-sm" style="flex-shrink:0" onclick="this.previousElementSibling.click()">Upload PDF / Word</button>
           </label>`
@@ -10198,19 +10200,19 @@ function openDealInvoicePanel(dealId) {
       <label style="display:flex;align-items:center;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--border);cursor:pointer">
         <input type="checkbox" id="dealSignedTick" ${deal.signature_received ? 'checked' : ''}
                onchange="dealSetSigned(${dealId}, this.checked)" style="width:15px;height:15px;cursor:pointer">
-        <span style="font-size:13px;font-weight:600">Signed</span>
-        <span style="font-size:12px;color:var(--muted)">— tick once they've signed and returned it</span>
+        <span style="font-size:14px;font-weight:600">Signed</span>
+        <span style="font-size:13px;color:var(--muted)">— tick once they've signed and returned it</span>
       </label>` : ''}
     </div>`;
   }
 
   const st = dealAgreementStatus(deal);
   const banner = st.key === 'need_invoice'
-    ? `<div style="border:1px solid rgba(234,88,12,0.35);background:rgba(234,88,12,0.12);border-radius:4px;padding:12px 14px;font-size:13px;color:#f59e0b">
+    ? `<div style="border:1px solid var(--border-bright);background:var(--surface-2);border-radius:4px;padding:12px 14px;font-size:14px;color:var(--text)">
          <strong>Need to send invoice.</strong> ${esc(deal.company || deal.title || 'This deal')} has no agreement on file${deal.invoice_agreement_sent ? ' despite being marked sent' : ''} — send it, then upload it below.
        </div>`
     : st.key === 'awaiting_signature'
-      ? `<div style="border:1px solid var(--border);background:var(--surface-2);border-radius:4px;padding:12px 14px;font-size:13px;color:var(--muted)">
+      ? `<div style="border:1px solid var(--border);background:var(--surface-2);border-radius:4px;padding:12px 14px;font-size:14px;color:var(--muted)">
            Agreement sent. Waiting on the signed copy — upload it and tick <strong>Signed</strong> when it arrives.
          </div>`
       : '';
@@ -10475,11 +10477,11 @@ function showDealColorPicker(e, id) {
   e.stopPropagation();
   document.querySelectorAll('.deal-color-picker').forEach(el => el.remove());
   const colors = [
-    { status:'none',    label:'Clear',   bg:'transparent', border:'var(--border-bright)', icon:'⬜' },
-    { status:'paid',    label:'Paid',    bg:'#16a34a',      icon:'🟢' },
-    { status:'flagged', label:'Flag',    bg:'#ca8a04',      icon:'🚩' },
-    { status:'issue',   label:'Issue',   bg:'#ea580c',      icon:'🟠' },
-    { status:'urgent',  label:'Urgent',  bg:'#dc2626',      icon:'🔴' },
+    { status:'none',    label:'Clear',   bg:'transparent', border:'var(--border-bright)' },
+    { status:'paid',    label:'Paid',    bg:'#16a34a' },
+    { status:'flagged', label:'Flag',    bg:'#ca8a04' },
+    { status:'issue',   label:'Issue',   bg:'#ea580c' },
+    { status:'urgent',  label:'Urgent',  bg:'#dc2626' },
   ];
   const picker = document.createElement('div');
   picker.className = 'deal-color-picker';
@@ -10487,8 +10489,7 @@ function showDealColorPicker(e, id) {
     <button class="dcp-btn" title="${c.label}"
       style="background:${c.bg};border:2px solid ${c.border||c.bg}"
       onclick="cycleDealStatus(${id},'${c.status}');document.querySelectorAll('.deal-color-picker').forEach(el=>el.remove())">
-      <span>${c.icon}</span>
-      <span class="dcp-label">${c.label}</span>
+      <span class="dcp-label"${c.status === 'none' ? ' style="color:var(--text)"' : ''}>${c.label}</span>
     </button>`).join('');
   const rect = e.currentTarget.getBoundingClientRect();
   picker.style.position = 'fixed';
@@ -10557,12 +10558,12 @@ function openVatBreakdown() {
     const invDate = d.invoice_date ? new Date(d.invoice_date).toLocaleDateString('en-GB',{month:'short',year:'2-digit'}) : '—';
     return `<div style="display:flex;align-items:center;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--border)">
       <div>
-        <div style="font:600 13px/1.3 var(--font-sans);color:var(--text)">${esc(d.company||d.title)}</div>
-        <div style="font:500 11px/1 var(--font-mono);color:var(--muted);margin-top:3px">${invDate}${d.invoice_number ? ' · ' + esc(d.invoice_number) : ''}</div>
+        <div style="font:600 14px/1.3 var(--font-sans);color:var(--text)">${esc(d.company||d.title)}</div>
+        <div style="font:500 12.5px/1 var(--font-mono);color:var(--muted);margin-top:3px">${invDate}${d.invoice_number ? ' · ' + esc(d.invoice_number) : ''}</div>
       </div>
       <div style="text-align:right;flex-shrink:0;margin-left:16px">
-        <div style="font:700 14px/1 var(--font-sans);color:var(--accent)">£${fmt(vat)}</div>
-        <div style="font:500 10px/1 var(--font-mono);color:var(--muted);margin-top:3px">${pct}%</div>
+        <div style="font:600 14px/1 var(--font-sans);color:var(--accent)">£${fmt(vat)}</div>
+        <div style="font:500 12px/1 var(--font-mono);color:var(--muted);margin-top:3px">${pct}%</div>
       </div>
     </div>`;
   }).join('');
@@ -10570,7 +10571,7 @@ function openVatBreakdown() {
   const label = _dealQFilter !== 'all' ? `VAT ${_dealQFilter}` : 'VAT Total';
   document.getElementById('vatBreakdownTitle').textContent = `${label} — Company Breakdown`;
   document.getElementById('vatBreakdownBody').innerHTML = rows +
-    `<div style="display:flex;justify-content:space-between;padding:12px 0 0;font:700 14px/1 var(--font-sans)">
+    `<div style="display:flex;justify-content:space-between;padding:12px 0 0;font:600 14px/1 var(--font-sans)">
       <span>Total</span><span style="color:var(--accent)">£${fmt(totalTax)}</span>
     </div>`;
   openModal('vatBreakdownModal');
@@ -10589,7 +10590,7 @@ async function initEmployeePortal(user) {
   window.currentUser = user;
   document.body.classList.add('is-staff');
 
-  initSidebarCollapse();
+  initMenu();
 
   // Wire logout
   document.getElementById('logoutBtn')?.addEventListener('click', async () => {
@@ -10686,6 +10687,16 @@ const SP_ICON = {
   check: SP_SVG('<path d="m5 12.5 4.5 4.5L19 7.5"/>'),
   plus: SP_SVG('<path d="M12 5v14M5 12h14"/>'),
   download: SP_SVG('<path d="M12 4v11M7.5 11 12 15.5 16.5 11M5 20h14"/>'),
+  file: SP_SVG('<path d="M6 2.5h9l4 4v15H6z"/><path d="M14.5 2.5V7H19"/>'),
+  note: SP_SVG('<path d="M4 4h16v11l-5 5H4z"/><path d="M15 20v-5h5M8 9h8M8 13h4"/>'),
+  clip: SP_SVG('<path d="m20 11.5-8.2 8.2a5 5 0 0 1-7.1-7.1L13.4 4a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.5a1.7 1.7 0 0 1-2.4-2.4L15 7"/>'),
+  flag: SP_SVG('<path d="M5 21V4h13l-2.5 4.5L18 13H5"/>'),
+  home: SP_SVG('<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/>'),
+  card: SP_SVG('<rect x="2.5" y="5" width="19" height="14" rx="1.5"/><path d="M2.5 10h19"/>'),
+  repeat: SP_SVG('<path d="M4 11a7 7 0 0 1 12-4.5L19 9M20 13a7 7 0 0 1-12 4.5L5 15M19 4.5V9h-4.5M5 19.5V15h4.5"/>'),
+  bolt: SP_SVG('<path d="M13 2.5 5 13.5h6l-1 8 8-11h-6z"/>'),
+  sound: SP_SVG('<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4 4 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/>'),
+  quiet: SP_SVG('<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM16 9.5l5 5M21 9.5l-5 5"/>'),
   search: SP_SVG('<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>'),
 };
 const SP_NAME = { dashboard: 'Home', calendar: 'Calendar', mydeals: 'Deals', payslips: 'Payslips', directory: 'Team', profile: 'Profile' };
@@ -12208,7 +12219,7 @@ function renderDealTracker() {
   const colH = ['Month','Company','Paid inc VAT','Deal','Tax/VAT','Invoice Date','Date Paid','Bank','Invoice Number','Notes','Sent','Signed','Init'];
   const headerCols =
     '<div style="width:36px;min-width:36px;border-right:1px solid var(--border);flex-shrink:0"></div>' +
-    colH.map((h,i) => '<div style="width:' + colW[i] + ';min-width:' + colW[i] + ';padding:8px 10px;font:700 10px/1 var(--font-mono);color:var(--muted);border-right:1px solid var(--border);flex-shrink:0">' + h + '</div>').join('');
+    colH.map((h,i) => '<div style="width:' + colW[i] + ';min-width:' + colW[i] + ';padding:8px 10px;font:600 12px/1 var(--font-mono);color:var(--muted);border-right:1px solid var(--border);flex-shrink:0">' + h + '</div>').join('');
 
   const buildRows = list => list.map(r => {
     const effectiveColor = r.is_flagged ? 'yellow' : (r.row_color || 'none');
@@ -12216,7 +12227,7 @@ function renderDealTracker() {
     const flagged = r.is_flagged;
     const flagBtn =
       '<div style="width:36px;min-width:36px;border-right:1px solid var(--border);flex-shrink:0;display:flex;align-items:center;justify-content:center">' +
-        '<button onclick="toggleDealFlag(' + r.id + ',event)" title="' + (flagged?'Remove flag':'Flag row') + '" style="background:none;border:none;cursor:pointer;padding:4px;font-size:15px;line-height:1;color:' + (flagged?'#facc15':'var(--dim)') + ';transition:color .15s">⚑</button>' +
+        '<button onclick="toggleDealFlag(' + r.id + ',event)" title="' + (flagged?'Remove flag':'Flag row') + '" style="background:none;border:none;cursor:pointer;padding:4px;font-size:15px;line-height:1;color:' + (flagged?'#facc15':'var(--dim)') + ';transition:color .15s" aria-label="' + (flagged ? 'Remove flag' : 'Flag row') + '"><span class="ui-ico">' + SP_ICON.flag + '</span></button>' +
       '</div>';
 
     const mkCell = (w, content, onclick, cursor) =>
@@ -12225,22 +12236,22 @@ function renderDealTracker() {
 
     return '<div style="display:flex;align-items:stretch;border-bottom:1px solid var(--border);background:' + c.bg + ';border-left:3px solid ' + c.dot + ';transition:filter .15s" onmouseenter="this.style.filter=\'brightness(1.08)\'" onmouseleave="this.style.filter=\'\'">' +
       flagBtn +
-      mkCell(colW[0],  '<span style="font:600 11px/1.3 var(--font-mono);color:var(--muted)">' + esc(r.month_label||'') + '</span>', ie('month_label')) +
-      mkCell(colW[1],  '<span style="font:600 13px/1.3 var(--font-sans);color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block">' + esc(r.company) + '</span>', 'accOpenDealModal(' + r.id + ')', 'pointer') +
-      mkCell(colW[2],  '<span style="font:700 12px/1 var(--font-mono);color:var(--text)">' + esc(fmtAmt(r.paid_inc_vat)) + '</span>', ie('paid_inc_vat')) +
-      mkCell(colW[3],  '<span style="font:600 12px/1 var(--font-mono);color:var(--muted)">' + esc(fmtAmt(r.deal_amount)) + '</span>', ie('deal_amount')) +
-      mkCell(colW[4],  '<span style="font:500 11px/1 var(--font-mono);color:var(--muted)">' + esc(fmtAmt(r.tax_vat)) + '</span>', ie('tax_vat')) +
-      mkCell(colW[5],  '<span style="font:500 11px/1 var(--font-mono);color:var(--muted)">' + esc(fmtDate(r.date_invoice_issued)) + '</span>', ie('date_invoice_issued')) +
-      mkCell(colW[6],  '<span style="font:600 11px/1 var(--font-mono);color:' + (r.date_paid?'var(--positive)':'var(--muted)') + '">' + esc(fmtDate(r.date_paid)) + '</span>', ie('date_paid')) +
-      mkCell(colW[7],  '<span style="font:500 11px/1 var(--font-mono);color:var(--muted)">' + esc(r.bank||'') + '</span>', ie('bank')) +
+      mkCell(colW[0],  '<span style="font:600 12.5px/1.3 var(--font-mono);color:var(--muted)">' + esc(r.month_label||'') + '</span>', ie('month_label')) +
+      mkCell(colW[1],  '<span style="font:600 14px/1.3 var(--font-sans);color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block">' + esc(r.company) + '</span>', 'accOpenDealModal(' + r.id + ')', 'pointer') +
+      mkCell(colW[2],  '<span style="font:600 13px/1 var(--font-mono);color:var(--text)">' + esc(fmtAmt(r.paid_inc_vat)) + '</span>', ie('paid_inc_vat')) +
+      mkCell(colW[3],  '<span style="font:600 13px/1 var(--font-mono);color:var(--muted)">' + esc(fmtAmt(r.deal_amount)) + '</span>', ie('deal_amount')) +
+      mkCell(colW[4],  '<span style="font:500 12.5px/1 var(--font-mono);color:var(--muted)">' + esc(fmtAmt(r.tax_vat)) + '</span>', ie('tax_vat')) +
+      mkCell(colW[5],  '<span style="font:500 12.5px/1 var(--font-mono);color:var(--muted)">' + esc(fmtDate(r.date_invoice_issued)) + '</span>', ie('date_invoice_issued')) +
+      mkCell(colW[6],  '<span style="font:600 12.5px/1 var(--font-mono);color:' + (r.date_paid?'var(--positive)':'var(--muted)') + '">' + esc(fmtDate(r.date_paid)) + '</span>', ie('date_paid')) +
+      mkCell(colW[7],  '<span style="font:500 12.5px/1 var(--font-mono);color:var(--muted)">' + esc(r.bank||'') + '</span>', ie('bank')) +
       mkCell(colW[8],  r.invoice_number
-        ? '<span style="font:500 10px/1.3 var(--font-mono);color:var(--primary);text-decoration:underline;text-underline-offset:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block">' + esc(r.invoice_number) + ' 📎</span>'
-        : '<span style="font:500 10px/1.3 var(--font-mono);color:var(--dim)">+ upload</span>',
+        ? '<span style="font:500 12px/1.3 var(--font-mono);color:var(--primary);text-decoration:underline;text-underline-offset:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block">' + esc(r.invoice_number) + ' <span class="ui-ico">' + SP_ICON.clip + '</span></span>'
+        : '<span style="font:500 12px/1.3 var(--font-mono);color:var(--dim)">+ upload</span>',
         'openInvoiceModal(' + r.id + ',event)', 'pointer') +
-      mkCell(colW[9],  '<span style="font:500 11px/1.4 var(--font-sans);color:var(--text);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical">' + esc(r.notes||'') + '</span>', ie('notes')) +
-      mkCell(colW[10], '<span style="font:600 10px/1 var(--font-mono);color:' + (r.invoice_sent&&r.invoice_sent!=='no'?'var(--positive)':'var(--muted)') + '">' + esc(r.invoice_sent==='no'?'—':r.invoice_sent) + '</span>', ie('invoice_sent'), 'pointer') +
-      mkCell(colW[11], '<span style="font:600 10px/1 var(--font-mono);color:' + (r.signature_received==='yes'?'var(--positive)':'var(--muted)') + '">' + esc(r.signature_received==='yes'?'yes':'—') + '</span>', ie('signature_received'), 'pointer') +
-      mkCell(colW[12], '<span style="font:700 11px/1 var(--font-mono);color:var(--text)">' + esc(r.initials||'') + '</span>', ie('initials')) +
+      mkCell(colW[9],  '<span style="font:500 12.5px/1.4 var(--font-sans);color:var(--text);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical">' + esc(r.notes||'') + '</span>', ie('notes')) +
+      mkCell(colW[10], '<span style="font:600 12px/1 var(--font-mono);color:' + (r.invoice_sent&&r.invoice_sent!=='no'?'var(--positive)':'var(--muted)') + '">' + esc(r.invoice_sent==='no'?'—':r.invoice_sent) + '</span>', ie('invoice_sent'), 'pointer') +
+      mkCell(colW[11], '<span style="font:600 12px/1 var(--font-mono);color:' + (r.signature_received==='yes'?'var(--positive)':'var(--muted)') + '">' + esc(r.signature_received==='yes'?'yes':'—') + '</span>', ie('signature_received'), 'pointer') +
+      mkCell(colW[12], '<span style="font:600 12.5px/1 var(--font-mono);color:var(--text)">' + esc(r.initials||'') + '</span>', ie('initials')) +
     '</div>';
   }).join('');
 
@@ -12251,7 +12262,7 @@ function renderDealTracker() {
 
   page.innerHTML =
     '<div style="padding:20px 24px 0;display:flex;align-items:center;gap:12px;flex-wrap:wrap">' +
-      '<h2 style="font:700 20px/1 var(--font-sans);color:var(--text);flex:1">Deal Tracker</h2>' +
+      '<h2 style="font:600 20px/1 var(--font-sans);color:var(--text);flex:1">Deal Tracker</h2>' +
       '<button class="btn btn-ghost btn-sm" onclick="dealAutoColour()" title="Set green where paid, no colour where unpaid">Auto-colour rows</button>' +
       '<button class="btn btn-ghost btn-sm" onclick="accOpenDealImport()" style="gap:6px"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg> Import Excel / CSV</button>' +
       '<button class="btn btn-primary btn-sm" onclick="accOpenDealModal(null)">+ Add deal</button>' +
@@ -12260,26 +12271,26 @@ function renderDealTracker() {
     // Summary cards
     '<div style="padding:16px 24px;display:flex;gap:12px;flex-wrap:wrap">' +
       '<div style="flex:1;min-width:140px;background:var(--surface);border:1px solid var(--border);border-radius:4px;padding:14px 16px">' +
-        '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">Total paid</div>' +
-        '<div style="font:700 18px/1 var(--font-sans);color:var(--positive)">' + fmtTotal(totalPaid) + '</div>' +
+        '<div style="font:600 12px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">Total paid</div>' +
+        '<div style="font:600 18px/1 var(--font-sans);color:var(--positive)">' + fmtTotal(totalPaid) + '</div>' +
       '</div>' +
       '<div style="flex:1;min-width:140px;background:var(--surface);border:1px solid var(--border);border-radius:4px;padding:14px 16px">' +
-        '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">Total deal value</div>' +
-        '<div style="font:700 18px/1 var(--font-sans);color:var(--text)">' + fmtTotal(totalDeal) + '</div>' +
+        '<div style="font:600 12px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">Total deal value</div>' +
+        '<div style="font:600 18px/1 var(--font-sans);color:var(--text)">' + fmtTotal(totalDeal) + '</div>' +
       '</div>' +
       '<div style="flex:1;min-width:140px;background:var(--surface);border:1px solid var(--border);border-radius:4px;padding:14px 16px">' +
-        '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">Tax / VAT</div>' +
-        '<div style="font:700 18px/1 var(--font-sans);color:var(--text)">' + fmtTotal(totalVat) + '</div>' +
+        '<div style="font:600 12px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">Tax / VAT</div>' +
+        '<div style="font:600 18px/1 var(--font-sans);color:var(--text)">' + fmtTotal(totalVat) + '</div>' +
       '</div>' +
       '<div style="flex:1;min-width:140px;background:var(--surface);border:1px solid var(--border);border-radius:4px;padding:14px 16px">' +
-        '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">Remaining</div>' +
-        '<div style="font:700 18px/1 var(--font-sans);color:' + (remaining > 0 ? 'var(--negative)' : 'var(--positive)') + '">' + fmtTotal(remaining) + '</div>' +
+        '<div style="font:600 12px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">Remaining</div>' +
+        '<div style="font:600 18px/1 var(--font-sans);color:' + (remaining > 0 ? 'var(--negative)' : 'var(--positive)') + '">' + fmtTotal(remaining) + '</div>' +
       '</div>' +
       (_lastInvNum ? (
         '<div style="flex:1;min-width:180px;background:var(--surface);border:1px solid var(--border);border-radius:4px;padding:14px 16px">' +
-          '<div style="font:600 9px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">Last invoice</div>' +
-          '<div style="font:600 11px/1.3 var(--font-mono);color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + esc(_lastInvNum) + '">' + esc(_lastInvNum) + '</div>' +
-          '<div style="font:500 10px/1 var(--font-mono);color:var(--primary);margin-top:8px">Next → ' + esc(_nextInvNum) + '</div>' +
+          '<div style="font:600 12px/1 var(--font-mono);color:var(--muted);margin-bottom:6px">Last invoice</div>' +
+          '<div style="font:600 12.5px/1.3 var(--font-mono);color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + esc(_lastInvNum) + '">' + esc(_lastInvNum) + '</div>' +
+          '<div style="font:500 12px/1 var(--font-mono);color:var(--primary);margin-top:8px">Next → ' + esc(_nextInvNum) + '</div>' +
         '</div>'
       ) : '') +
     '</div>' +
@@ -12299,10 +12310,10 @@ function renderDealTracker() {
       return '<div style="padding:0 24px 14px">' +
         '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 14px;background:var(--surface);border:1px solid var(--border);border-radius:4px">' +
           // Text search
-          '<input id="dealSearchInput" class="form-control" style="width:180px;font-size:12px;padding:6px 10px" placeholder="Search company, invoice…" value="' + esc(_dealSearch) + '" oninput="_dealSearch=this.value;renderDealTracker()">' +
+          '<input id="dealSearchInput" class="form-control" style="width:180px;font-size:13px;padding:6px 10px" placeholder="Search company, invoice…" value="' + esc(_dealSearch) + '" oninput="_dealSearch=this.value;renderDealTracker()">' +
           '<div style="width:1px;height:24px;background:var(--border);margin:0 4px"></div>' +
           // Year
-          '<select class="form-control" style="width:90px;font-size:12px;padding:6px 8px" onchange="dealSetYear(this.value)"><option value="">All years</option>' + yearOpts + '</select>' +
+          '<select class="form-control" style="width:90px;font-size:13px;padding:6px 8px" onchange="dealSetYear(this.value)"><option value="">All years</option>' + yearOpts + '</select>' +
           // Quick quarters (fiscal: Q1=Nov-Jan, Q2=Feb-Apr, Q3=May-Jul, Q4=Aug-Oct)
           (function(){
             const aq = _activeQuarter();
@@ -12310,19 +12321,19 @@ function renderDealTracker() {
             return '<div style="display:flex;gap:4px">' +
               qLabels.map((lbl,i) => {
                 const isActive = aq === i+1;
-                return '<button onclick="dealSetQuarter(' + (i+1) + ')" title="' + lbl + '" style="padding:5px 10px;font:700 11px/1 var(--font-mono);border-radius:3px;border:1px solid var(--border);background:' + (isActive?'var(--primary)':'var(--surface)') + ';color:' + (isActive?'#fff':'var(--text)') + ';cursor:pointer;white-space:nowrap">' + lbl + '</button>';
+                return '<button onclick="dealSetQuarter(' + (i+1) + ')" title="' + lbl + '" style="padding:5px 10px;font:600 12.5px/1 var(--font-mono);border-radius:3px;border:1px solid var(--border);background:' + (isActive?'var(--primary)':'var(--surface)') + ';color:' + (isActive?'#fff':'var(--text)') + ';cursor:pointer;white-space:nowrap">' + lbl + '</button>';
               }).join('') +
             '</div>';
           })()+
           '<div style="width:1px;height:24px;background:var(--border);margin:0 4px"></div>' +
           // Custom from/to month
-          '<span style="font:600 10px/1 var(--font-mono);color:var(--muted)">FROM</span>' +
-          '<select class="form-control" style="width:80px;font-size:12px;padding:6px 8px" onchange="dealSetFromMonth(this.value)">' + monthOpts(fromMo,'Month') + '</select>' +
-          '<span style="font:600 10px/1 var(--font-mono);color:var(--muted)">TO</span>' +
-          '<select class="form-control" style="width:80px;font-size:12px;padding:6px 8px" onchange="dealSetToMonth(this.value)">' + monthOpts(toMo,'Month') + '</select>' +
+          '<span style="font:600 12px/1 var(--font-mono);color:var(--muted)">FROM</span>' +
+          '<select class="form-control" style="width:80px;font-size:13px;padding:6px 8px" onchange="dealSetFromMonth(this.value)">' + monthOpts(fromMo,'Month') + '</select>' +
+          '<span style="font:600 12px/1 var(--font-mono);color:var(--muted)">TO</span>' +
+          '<select class="form-control" style="width:80px;font-size:13px;padding:6px 8px" onchange="dealSetToMonth(this.value)">' + monthOpts(toMo,'Month') + '</select>' +
           (isFiltered
             ? '<button class="btn btn-ghost btn-sm" onclick="dealClearFilters()" style="color:var(--negative)">✕ Clear</button>' +
-              '<span style="font:600 11px/1 var(--font-mono);color:var(--primary)">' + active.length + ' / ' + allActive.length + ' deals</span>'
+              '<span style="font:600 12.5px/1 var(--font-mono);color:var(--primary)">' + active.length + ' / ' + allActive.length + ' deals</span>'
             : '') +
         '</div>' +
       '</div>';
@@ -12336,35 +12347,35 @@ function renderDealTracker() {
             // Header
             '<div style="display:flex;background:var(--surface-2,var(--surface));border-bottom:2px solid var(--border)">' + headerCols + '</div>' +
             // Rows
-            (rowsHtml || '<div style="padding:40px;text-align:center;color:var(--muted);font:500 13px/1 var(--font-mono)">No deals yet. Click "+ Add Deal" to get started.</div>') +
+            (rowsHtml || '<div style="padding:40px;text-align:center;color:var(--muted);font:500 14px/1 var(--font-mono)">No deals yet. Click "+ Add Deal" to get started.</div>') +
             // Totals
             (rowsHtml ? '<div style="display:flex;align-items:stretch;border-top:2px solid var(--border);background:rgba(250,204,21,0.06)">' +
               // flag spacer
               '<div style="width:36px;min-width:36px;border-right:1px solid var(--border);flex-shrink:0"></div>' +
               // TOTAL label in Month col
-              '<div style="width:80px;min-width:80px;padding:10px 10px;border-right:1px solid var(--border);flex-shrink:0;display:flex;align-items:center"><span style="font:800 11px/1 var(--font-mono);color:var(--warning);letter-spacing:.5px">TOTAL</span></div>' +
+              '<div style="width:80px;min-width:80px;padding:10px 10px;border-right:1px solid var(--border);flex-shrink:0;display:flex;align-items:center"><span style="font:600 12.5px/1 var(--font-mono);color:var(--warning);letter-spacing:.5px">TOTAL</span></div>' +
               // Company col empty
               '<div style="width:200px;min-width:200px;border-right:1px solid var(--border);flex-shrink:0"></div>' +
               // Paid inc VAT
               '<div style="width:110px;min-width:110px;padding:8px 10px;border-right:1px solid var(--border);flex-shrink:0">' +
                 '<div style="font:600 8px/1 var(--font-mono);color:var(--muted);margin-bottom:5px">Paid amount</div>' +
-                '<div style="font:800 12px/1 var(--font-mono);color:var(--text)">' + fmtTotal(totalPaid) + '</div>' +
+                '<div style="font:600 13px/1 var(--font-mono);color:var(--text)">' + fmtTotal(totalPaid) + '</div>' +
               '</div>' +
               // Deal Amount
               '<div style="width:110px;min-width:110px;padding:8px 10px;border-right:1px solid var(--border);flex-shrink:0">' +
                 '<div style="font:600 8px/1 var(--font-mono);color:var(--muted);margin-bottom:5px">Deal amount</div>' +
-                '<div style="font:800 12px/1 var(--font-mono);color:var(--text)">' + fmtTotal(totalDeal) + '</div>' +
+                '<div style="font:600 13px/1 var(--font-mono);color:var(--text)">' + fmtTotal(totalDeal) + '</div>' +
               '</div>' +
               // VAT
               '<div style="width:90px;min-width:90px;padding:8px 10px;border-right:1px solid var(--border);flex-shrink:0">' +
                 '<div style="font:600 8px/1 var(--font-mono);color:var(--muted);margin-bottom:5px">VAT amount</div>' +
-                '<div style="font:800 12px/1 var(--font-mono);color:var(--text)">' + fmtTotal(totalVat) + '</div>' +
+                '<div style="font:600 13px/1 var(--font-mono);color:var(--text)">' + fmtTotal(totalVat) + '</div>' +
               '</div>' +
               // Remaining spans the rest
               '<div style="flex:1;padding:8px 16px;display:flex;align-items:center">' +
                 '<div>' +
                   '<div style="font:600 8px/1 var(--font-mono);color:var(--muted);margin-bottom:5px">Remaining</div>' +
-                  '<div style="font:800 15px/1 var(--font-mono);color:' + (remaining>0?'var(--negative)':'var(--positive)') + '">' + fmtTotal(remaining) + '</div>' +
+                  '<div style="font:600 15px/1 var(--font-mono);color:' + (remaining>0?'var(--negative)':'var(--positive)') + '">' + fmtTotal(remaining) + '</div>' +
                 '</div>' +
               '</div>' +
             '</div>' : '') +
@@ -12377,10 +12388,10 @@ function renderDealTracker() {
     (cancelled.length ?
       '<div style="padding:0 24px 32px">' +
         '<details>' +
-          '<summary style="cursor:pointer;list-style:none;display:flex;align-items:center;gap:10px;padding:12px 16px;border:1px solid var(--border);border-radius:4px;background:var(--surface);font:600 13px/1 var(--font-sans);color:var(--muted);user-select:none">' +
+          '<summary style="cursor:pointer;list-style:none;display:flex;align-items:center;gap:10px;padding:12px 16px;border:1px solid var(--border);border-radius:4px;background:var(--surface);font:600 14px/1 var(--font-sans);color:var(--muted);user-select:none">' +
             '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>' +
             '<span style="flex:1">Cancelled deals</span>' +
-            '<span style="font:700 11px/1 var(--font-mono);background:rgba(239,68,68,0.12);color:var(--negative);padding:3px 8px;border-radius:6px">' + cancelled.length + '</span>' +
+            '<span style="font:600 12.5px/1 var(--font-mono);background:var(--negative-soft);color:var(--negative);padding:3px 8px;border-radius:6px">' + cancelled.length + '</span>' +
           '</summary>' +
           '<div style="margin-top:8px;border:1px solid var(--border);border-radius:4px;overflow:hidden">' +
             '<div style="overflow-x:auto"><div style="min-width:1400px;opacity:.7">' +
@@ -12635,15 +12646,15 @@ function startDealInlineEdit(id, field, event) {
     inp = document.createElement('input');
     inp.type = 'number'; inp.step = '0.01';
     inp.value = deal[field] != null ? parseFloat(deal[field]) : '';
-    inp.style.cssText = iBase + ';font:700 12px/1 var(--font-mono)';
+    inp.style.cssText = iBase + ';font:600 13px/1 var(--font-mono)';
   } else if (dateFields.includes(field)) {
     inp = document.createElement('input');
     inp.type = 'date';
     inp.value = deal[field] ? String(deal[field]).slice(0,10) : '';
-    inp.style.cssText = iBase + ';font:500 11px/1 var(--font-mono)';
+    inp.style.cssText = iBase + ';font:500 12.5px/1 var(--font-mono)';
   } else if (field === 'invoice_sent') {
     inp = document.createElement('select');
-    inp.style.cssText = iBase + ';font:600 10px/1 var(--font-mono)';
+    inp.style.cssText = iBase + ';font:600 12px/1 var(--font-mono)';
     [['no','No'],['yes','Yes'],['yes-pdf','Yes (PDF)']].forEach(([v,l]) => {
       const o = document.createElement('option'); o.value = v; o.textContent = l;
       if (deal[field] === v) o.selected = true;
@@ -12651,7 +12662,7 @@ function startDealInlineEdit(id, field, event) {
     });
   } else if (field === 'signature_received') {
     inp = document.createElement('select');
-    inp.style.cssText = iBase + ';font:600 10px/1 var(--font-mono)';
+    inp.style.cssText = iBase + ';font:600 12px/1 var(--font-mono)';
     [['no','No'],['yes','Yes']].forEach(([v,l]) => {
       const o = document.createElement('option'); o.value = v; o.textContent = l;
       if (deal[field] === v) o.selected = true;
@@ -12661,7 +12672,7 @@ function startDealInlineEdit(id, field, event) {
     inp = document.createElement('input');
     inp.type = 'text';
     inp.value = deal[field] || '';
-    inp.style.cssText = iBase + ';font:500 12px/1 var(--font-mono)';
+    inp.style.cssText = iBase + ';font:500 13px/1 var(--font-mono)';
   }
   inp.style.width = '100%';
 
@@ -12714,21 +12725,21 @@ async function openInvoiceModal(dealId, event) {
     '<div class="modal-header">' +
       '<div>' +
         '<h2 style="margin:0">Invoice documents</h2>' +
-        (deal && deal.invoice_number ? '<div style="font:500 11px/1 var(--font-mono);color:var(--muted);margin-top:4px">' + esc(deal.invoice_number) + '</div>' : '') +
+        (deal && deal.invoice_number ? '<div style="font:500 12.5px/1 var(--font-mono);color:var(--muted);margin-top:4px">' + esc(deal.invoice_number) + '</div>' : '') +
       '</div>' +
       '<button class="modal-close" onclick="closeInvoiceModal()">✕</button>' +
     '</div>' +
     '<div style="padding:20px">' +
-      '<div id="invoiceDocList"><div style="text-align:center;padding:20px;color:var(--muted);font:500 12px/1 var(--font-mono)">Loading…</div></div>' +
+      '<div id="invoiceDocList"><div style="text-align:center;padding:20px;color:var(--muted);font:500 13px/1 var(--font-mono)">Loading…</div></div>' +
       '<div style="margin-top:18px;padding-top:18px;border-top:1px solid var(--border)">' +
-        '<div style="font:600 11px/1 var(--font-mono);color:var(--muted);margin-bottom:10px">Upload</div>' +
+        '<div style="font:600 12.5px/1 var(--font-mono);color:var(--muted);margin-bottom:10px">Upload</div>' +
         '<div style="display:flex;gap:10px;flex-wrap:wrap">' +
-          '<label style="flex:1;min-width:140px;display:flex;align-items:center;justify-content:center;gap:8px;padding:12px;border:2px dashed var(--border);border-radius:3px;cursor:pointer;font:600 12px/1 var(--font-sans);color:var(--text);transition:border-color .2s" onmouseenter="this.style.borderColor=\'var(--primary)\'" onmouseleave="this.style.borderColor=\'\'">' +
+          '<label style="flex:1;min-width:140px;display:flex;align-items:center;justify-content:center;gap:8px;padding:12px;border:2px dashed var(--border);border-radius:3px;cursor:pointer;font:600 13px/1 var(--font-sans);color:var(--text);transition:border-color .2s" onmouseenter="this.style.borderColor=\'var(--primary)\'" onmouseleave="this.style.borderColor=\'\'">' +
             '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>' +
             'Upload PDF' +
             '<input type="file" accept=".pdf,application/pdf" style="display:none" onchange="uploadInvoiceFile(' + dealId + ',this,\'pdf\')">' +
           '</label>' +
-          '<label style="flex:1;min-width:140px;display:flex;align-items:center;justify-content:center;gap:8px;padding:12px;border:2px dashed var(--border);border-radius:3px;cursor:pointer;font:600 12px/1 var(--font-sans);color:var(--text);transition:border-color .2s" onmouseenter="this.style.borderColor=\'var(--primary)\'" onmouseleave="this.style.borderColor=\'\'">' +
+          '<label style="flex:1;min-width:140px;display:flex;align-items:center;justify-content:center;gap:8px;padding:12px;border:2px dashed var(--border);border-radius:3px;cursor:pointer;font:600 13px/1 var(--font-sans);color:var(--text);transition:border-color .2s" onmouseenter="this.style.borderColor=\'var(--primary)\'" onmouseleave="this.style.borderColor=\'\'">' +
             '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>' +
             'Upload Word Doc' +
             '<input type="file" accept=".doc,.docx,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" style="display:none" onchange="uploadInvoiceFile(' + dealId + ',this,\'word\')">' +
@@ -12754,26 +12765,26 @@ async function loadInvoiceFiles(dealId) {
     const res  = await fetch('/api/deal-tracker/' + dealId + '/invoices');
     const docs = res.ok ? await res.json() : [];
     if (!docs.length) {
-      list.innerHTML = '<div style="text-align:center;padding:20px;color:var(--muted);font:500 12px/1.5 var(--font-mono)">No documents uploaded yet.</div>';
+      list.innerHTML = '<div style="text-align:center;padding:20px;color:var(--muted);font:500 13px/1.5 var(--font-mono)">No documents uploaded yet.</div>';
       return;
     }
     const fmtSize = b => b < 1024 ? b + ' B' : b < 1048576 ? (b/1024).toFixed(0) + ' KB' : (b/1048576).toFixed(1) + ' MB';
     const icon = t => t === 'pdf'
-      ? '<div style="width:32px;height:32px;background:rgba(239,68,68,0.12);border-radius:3px;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:14px">📄</div>'
-      : '<div style="width:32px;height:32px;background:rgba(59,130,246,0.12);border-radius:3px;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:14px">📝</div>';
+      ? '<div style="width:32px;height:32px;background:var(--surface-3);border-radius:4px;display:flex;align-items:center;justify-content:center;flex-shrink:0"><span class="ui-ico">' + SP_ICON.file + '</span></div>'
+      : '<div style="width:32px;height:32px;background:var(--surface-3);border-radius:4px;display:flex;align-items:center;justify-content:center;flex-shrink:0"><span class="ui-ico">' + SP_ICON.note + '</span></div>';
     list.innerHTML = docs.map(d =>
       '<div style="display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border)">' +
         icon(d.file_type) +
         '<div style="flex:1;min-width:0">' +
-          '<div style="font:600 12px/1 var(--font-sans);color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(d.file_name) + '</div>' +
-          '<div style="font:500 10px/1 var(--font-mono);color:var(--muted);margin-top:3px">' + fmtSize(d.file_size||0) + ' · ' + d.file_type.toUpperCase() + '</div>' +
+          '<div style="font:600 13px/1 var(--font-sans);color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(d.file_name) + '</div>' +
+          '<div style="font:500 12px/1 var(--font-mono);color:var(--muted);margin-top:3px">' + fmtSize(d.file_size||0) + ' · ' + d.file_type.toUpperCase() + '</div>' +
         '</div>' +
-        '<button onclick="downloadInvoiceFile(' + d.id + ',\'' + esc(d.file_name) + '\',\'' + d.file_type + '\')" style="background:none;border:1px solid var(--border);border-radius:3px;padding:5px 10px;cursor:pointer;font:600 11px/1 var(--font-mono);color:var(--text)">↓ Download</button>' +
+        '<button onclick="downloadInvoiceFile(' + d.id + ',\'' + esc(d.file_name) + '\',\'' + d.file_type + '\')" style="background:none;border:1px solid var(--border);border-radius:3px;padding:5px 10px;cursor:pointer;font:600 12.5px/1 var(--font-mono);color:var(--text)">↓ Download</button>' +
         '<button onclick="deleteInvoiceFile(' + d.id + ',' + dealId + ')" style="background:none;border:none;color:var(--dim);cursor:pointer;font-size:16px;padding:4px">×</button>' +
       '</div>'
     ).join('');
   } catch(e) {
-    list.innerHTML = '<div style="color:var(--negative);font:500 12px/1 var(--font-mono);padding:10px">Failed to load: ' + esc(e.message) + '</div>';
+    list.innerHTML = '<div style="color:var(--negative);font:500 13px/1 var(--font-mono);padding:10px">Failed to load: ' + esc(e.message) + '</div>';
   }
 }
 
@@ -12783,7 +12794,7 @@ async function uploadInvoiceFile(dealId, input, fileType) {
   const MAX = 10 * 1024 * 1024;
   if (file.size > MAX) { showToast('File too large (max 10 MB)', 'error'); return; }
   const list = document.getElementById('invoiceDocList');
-  if (list) list.innerHTML = '<div style="text-align:center;padding:20px;color:var(--muted);font:500 12px/1 var(--font-mono)">Uploading…</div>';
+  if (list) list.innerHTML = '<div style="text-align:center;padding:20px;color:var(--muted);font:500 13px/1 var(--font-mono)">Uploading…</div>';
   try {
     const base64 = await new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -12837,11 +12848,10 @@ function accOpenDealImport() {
     '<div class="modal" style="max-width:560px;width:95vw">' +
     '<div class="modal-header"><h2>Import from Excel / CSV</h2><button class="modal-close" onclick="closeDealImport()">✕</button></div>' +
     '<div style="padding:20px">' +
-      '<p style="font:500 13px/1.6 var(--font-sans);color:var(--muted);margin-bottom:16px">Select your Excel (.xlsx) or CSV file. Columns are matched automatically by header name.</p>' +
+      '<p style="font:500 14px/1.6 var(--font-sans);color:var(--muted);margin-bottom:16px">Select your Excel (.xlsx) or CSV file. Columns are matched automatically by header name.</p>' +
       '<div style="border:2px dashed var(--border);border-radius:4px;padding:36px;text-align:center;cursor:pointer;transition:border-color .2s" id="accDealDropZone" onclick="document.getElementById(\'accDealImportFile\').click()" ondragover="event.preventDefault();this.style.borderColor=\'var(--primary)\'" ondragleave="this.style.borderColor=\'\'" ondrop="event.preventDefault();this.style.borderColor=\'\';processDealImportFile({files:event.dataTransfer.files})">' +
-        '<div style="font-size:36px;margin-bottom:8px">📂</div>' +
-        '<div style="font:600 13px/1 var(--font-sans);color:var(--text)">Click to choose file or drag &amp; drop</div>' +
-        '<div style="font:500 11px/1 var(--font-mono);color:var(--muted);margin-top:6px">.xlsx · .xls · .csv</div>' +
+        '<div style="font:600 14px/1 var(--font-sans);color:var(--text)">Click to choose file or drag &amp; drop</div>' +
+        '<div style="font:500 12.5px/1 var(--font-mono);color:var(--muted);margin-top:6px">.xlsx · .xls · .csv</div>' +
       '</div>' +
       '<input type="file" id="accDealImportFile" accept=".xlsx,.xls,.csv" style="display:none" onchange="processDealImportFile(this)">' +
       '<div id="accDealImportPreview" style="margin-top:16px"></div>' +
@@ -12858,7 +12868,7 @@ async function processDealImportFile(input) {
   const file = (input.files||[])[0];
   if (!file) return;
   const preview = document.getElementById('accDealImportPreview');
-  preview.innerHTML = '<div style="text-align:center;padding:16px;color:var(--muted);font:500 12px/1 var(--font-mono)">Parsing file…</div>';
+  preview.innerHTML = '<div style="text-align:center;padding:16px;color:var(--muted);font:500 13px/1 var(--font-mono)">Parsing file…</div>';
 
   // Lazy-load SheetJS
   if (!window.XLSX) {
@@ -12961,11 +12971,11 @@ function showDealImportPreview(rows) {
     '</tr>'
   ).join('');
   preview.innerHTML =
-    '<div style="margin-bottom:10px;padding:10px 14px;background:rgba(34,197,94,0.1);border-radius:3px;font:600 12px/1 var(--font-mono);color:var(--positive)">' +
+    '<div style="margin-bottom:10px;padding:10px 14px;background:var(--accent-soft);border-radius:3px;font:600 13px/1 var(--font-mono);color:var(--positive)">' +
       rows.length + ' rows ready to import' + (rows.length > 6 ? ' (showing first 6 below)' : '') +
     '</div>' +
     '<div style="overflow-x:auto;border-radius:3px;border:1px solid var(--border);margin-bottom:14px">' +
-    '<table style="width:100%;border-collapse:collapse;font:500 11px/1 var(--font-mono)">' +
+    '<table style="width:100%;border-collapse:collapse;font:500 12.5px/1 var(--font-mono)">' +
     '<thead><tr style="background:var(--surface)">' +
       '<th style="padding:8px;text-align:left;border-bottom:2px solid var(--border)">Month</th>' +
       '<th style="padding:8px;text-align:left;border-bottom:2px solid var(--border)">Company</th>' +
@@ -13268,7 +13278,7 @@ function eventChecklistHtml(evs, selectedIds, onchange) {
       </div>
       ${evs.map(item).join('')}
     </div>`;
-  }).join('') || '<div style="padding:12px;font:500 12px/1 var(--font-mono);color:var(--muted)">No events yet — add one in Portfolio first.</div>';
+  }).join('') || '<div style="padding:12px;font:500 13px/1 var(--font-mono);color:var(--muted)">No events yet — add one in Portfolio first.</div>';
 }
 
 async function openDealModal(id, defaultStage) {
@@ -13869,7 +13879,7 @@ function renderDealPackageRows() {
   const checked = Array.from(document.querySelectorAll('#dealEventsCheckboxes input[type="checkbox"]:checked'));
   const sym = { GBP:'£', USD:'$', AED:'AED ', PHP:'₱', EUR:'€' }[document.getElementById('dealCurrency')?.value] || '';
   if (!checked.length) {
-    rows.innerHTML = '<div style="font:500 12px/1 var(--font-mono);color:var(--muted);padding:6px 0">Press + Add event, or tick events above, to give each its own package.</div>';
+    rows.innerHTML = '<div style="font:500 13px/1 var(--font-mono);color:var(--muted);padding:6px 0">Press + Add event, or tick events above, to give each its own package.</div>';
     return;
   }
   rows.innerHTML = checked.map(cb => {
@@ -13882,7 +13892,7 @@ function renderDealPackageRows() {
       <span class="dpr-name" title="${esc(label)}">${esc(label)}</span>
       <input type="text" class="dpr-label" placeholder="Package e.g. Exhibitor" value="${esc(existing.label || '')}"
         style="width:150px" oninput="dealPackageEdit(${evId},'label',this.value)">
-      <span style="font:600 12px/1 var(--font-mono);color:var(--muted)">${sym}</span>
+      <span style="font:600 13px/1 var(--font-mono);color:var(--muted)">${sym}</span>
       <input type="number" min="0" step="0.01" placeholder="0.00" value="${existing.amount != null ? existing.amount : ''}"
         style="width:100px" oninput="dealPackageEdit(${evId},'amount',this.value)">
       <button type="button" class="ig-ev-del" title="Take this event off" aria-label="Take ${esc(label)} off" onclick="dealRemoveEvent(${evId})">✕</button>
@@ -13893,7 +13903,7 @@ function renderDealPackageRows() {
   const total = dealPackageSum();
   const dealAmount = parseFloat(document.getElementById('dealAmount').value) || 0;
   const diff = dealAmount - total;
-  rows.innerHTML += `<div style="font:600 11px/1 var(--font-mono);color:${Math.abs(diff) < 0.01 ? 'var(--positive)' : 'var(--warning)'};padding:2px 2px 0">
+  rows.innerHTML += `<div style="font:600 12.5px/1 var(--font-mono);color:${Math.abs(diff) < 0.01 ? 'var(--positive)' : 'var(--warning)'};padding:2px 2px 0">
     Allocated ${sym}${fmt(total)} of ${sym}${fmt(dealAmount)} deal value ${Math.abs(diff) >= 0.01 ? `(${diff > 0 ? sym+fmt(diff)+' unallocated' : 'over-allocated by '+sym+fmt(Math.abs(diff))})` : '— fully allocated'}
   </div>`;
 }
@@ -15001,7 +15011,7 @@ function renderPortfolioPage() {
   const undated  = _portfolioYear === curYear ? _portfolioEvents.filter(e => !e.event_date) : [];
 
   const yearTabs = years.map(y =>
-    `<button onclick="portfolioSetYear(${y})" style="padding:6px 16px;border-radius:6px;border:1px solid ${y===_portfolioYear?'var(--accent)':'var(--border)'};background:${y===_portfolioYear?'var(--accent)':'transparent'};color:${y===_portfolioYear?'#fff':'var(--muted)'};font:600 12px/1 var(--font-mono);cursor:pointer">${y}</button>`
+    `<button onclick="portfolioSetYear(${y})" style="padding:6px 16px;border-radius:6px;border:1px solid ${y===_portfolioYear?'var(--accent)':'var(--border)'};background:${y===_portfolioYear?'var(--accent)':'transparent'};color:${y===_portfolioYear?'#fff':'var(--muted)'};font:600 13px/1 var(--font-mono);cursor:pointer">${y}</button>`
   ).join('');
 
   const evtCard = (r) => {
@@ -15009,9 +15019,9 @@ function renderPortfolioPage() {
     const byAdmin = r.added_by === 'admin';
     return `<div class="card" style="margin-bottom:10px;padding:16px 20px;display:flex;align-items:center;gap:16px">
       <div style="flex:1;min-width:0">
-        <div style="font:700 14px/1 var(--font-sans);color:var(--text)">${esc(r.event_name)}</div>
-        <div style="font:500 11px/1.5 var(--font-mono);color:var(--muted);margin-top:4px">${dateStr}${byAdmin?' · <span style="color:#f59e0b">allocated by admin</span>':''}</div>
-        ${r.notes ? `<div style="font:500 11px/1.4 var(--font-mono);color:var(--text-2);margin-top:6px;border-top:1px solid var(--border);padding-top:6px">${esc(r.notes)}</div>` : ''}
+        <div style="font:600 14px/1 var(--font-sans);color:var(--text)">${esc(r.event_name)}</div>
+        <div style="font:500 12.5px/1.5 var(--font-mono);color:var(--muted);margin-top:4px">${dateStr}${byAdmin?' · <span style="color:var(--text)">allocated by admin</span>':''}</div>
+        ${r.notes ? `<div style="font:500 12.5px/1.4 var(--font-mono);color:var(--text-2);margin-top:6px;border-top:1px solid var(--border);padding-top:6px">${esc(r.notes)}</div>` : ''}
       </div>
       ${!byAdmin ? `<button class="btn btn-ghost btn-sm" onclick="deleteEmployeePortfolioEvent(${r.id})" style="color:var(--danger);flex-shrink:0">×</button>` : ''}
     </div>`;
@@ -15023,19 +15033,19 @@ function renderPortfolioPage() {
     <div style="padding:24px">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px">
         <div>
-          <h2 style="font:700 20px/1 var(--font-sans);color:var(--text);margin:0">My portfolio</h2>
-          <div style="font:500 11px/1 var(--font-mono);color:var(--muted);margin-top:6px">${_portfolioEvents.length} event${_portfolioEvents.length!==1?'s':''} total</div>
+          <h2 style="font:600 20px/1 var(--font-sans);color:var(--text);margin:0">My portfolio</h2>
+          <div style="font:500 12.5px/1 var(--font-mono);color:var(--muted);margin-top:6px">${_portfolioEvents.length} event${_portfolioEvents.length!==1?'s':''} total</div>
         </div>
         <button class="btn btn-primary" onclick="openAddPortfolioEvent()">+ Add event</button>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px">${yearTabs}</div>
-      ${allCards || `<div style="text-align:center;padding:40px 20px;color:var(--muted);font:500 12px/1.6 var(--font-mono)">No events in ${_portfolioYear}.<br>Click <strong>+ Add event</strong> to log one.</div>`}
+      ${allCards || `<div style="text-align:center;padding:40px 20px;color:var(--muted);font:500 13px/1.6 var(--font-mono)">No events in ${_portfolioYear}.<br>Click <strong>+ Add event</strong> to log one.</div>`}
     </div>
     <!-- Add Event Modal -->
     <div id="portfolioModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:1000;align-items:center;justify-content:center">
       <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:28px;width:100%;max-width:440px;margin:16px">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px">
-          <h3 style="font:700 16px/1 var(--font-sans);color:var(--text);margin:0">Add portfolio event</h3>
+          <h3 style="font:600 16px/1 var(--font-sans);color:var(--text);margin:0">Add portfolio event</h3>
           <button onclick="closePortfolioModal()" style="background:none;border:none;color:var(--muted);font-size:18px;cursor:pointer;padding:0">✕</button>
         </div>
         <div class="form-group" style="margin-bottom:14px">
@@ -15667,7 +15677,7 @@ function mdRender() {
     <div class="md-tiles">
       <div class="md-tile"><span>Signed</span><strong>${signed}</strong><small>${live.length} deal${live.length === 1 ? '' : 's'}</small></div>
       <div class="md-tile"><span>Paid</span><strong>${paid}</strong><small>inc VAT</small></div>
-      <div class="md-tile"><span>Still to come in</span><strong>${awaiting}</strong><small>inc VAT where invoiced</small></div>
+      <div class="md-tile is-main"><span>Still to come in</span><strong>${awaiting}</strong><small>inc VAT where invoiced</small></div>
       <div class="md-tile"><span>With the office</span><strong>${withOffice}</strong><small>waiting to be invoiced</small></div>
     </div>
 
@@ -17100,7 +17110,7 @@ function wmClear() {
 function wmSyncSpeakButton() {
   const btn = document.getElementById('wmSpeakToggle');
   if (!btn) return;
-  btn.textContent = window._wmSpeak ? '🔊' : '🔇';
+  btn.innerHTML = window._wmSpeak ? SP_ICON.sound : SP_ICON.quiet;
   btn.classList.toggle('wm-on', window._wmSpeak);
   btn.title = window._wmSpeak ? 'Answers are read aloud. Click to mute.' : 'Read answers aloud';
 }
@@ -18208,14 +18218,12 @@ const QS_ICON = {
 const QS_WORDS = {
   dashboard: 'home overview', calendar: 'holiday leave days off time off bank holidays reminders', salary: 'pay payroll wages payslips',
   employees: 'staff people team', hotels: 'events rooms', deals: 'sponsorship sales invoices', accounts: 'sponsors clients customers renewals unpaid who to call',
-  portfolio: 'events programme teams', expenses: 'costs receipts invoices', subscriptions: 'recurring software', spending: 'costs year budget', vat: 'vat return hmrc quarter tax submission receipt',
+  portfolio: 'events programme teams', expenses: 'costs receipts invoices', subscriptions: 'recurring software expenses costs', spending: 'costs year budget expenses', vat: 'vat return hmrc quarter tax submission receipt',
   companies: 'filing deadlines companies house hmrc', admins: 'users sign in logins passwords', mydeals: 'sales',
   profile: 'my details', payslips: 'pay', directory: 'team people',
 };
 
 function qsPageShown(page) {
-  // Subscriptions and Spending are tabs inside Expenses
-  if (page !== 'expenses' && MONEY_PAGES.includes(page)) return qsPageShown('expenses') && moneyViews().some(v => v.page === page);
   const n = document.querySelector(`.sidebar-nav .nav-item[data-page="${page}"]`);
   return !!n && !n.classList.contains('hidden') && n.style.display !== 'none';
 }
@@ -18228,7 +18236,6 @@ function qsItems() {
     const page = n.dataset.page, label = n.querySelector('.nav-label')?.textContent.trim();
     if (!label || !qsPageShown(page)) return;
     items.push({ kind: 'Go to', label, words: QS_WORDS[page] || '', icon: n.querySelector('.icon')?.innerHTML || '', run: () => { navigate(page); closeMobileNav(); } });
-    if (page === 'expenses') moneyViews().filter(v => v.page !== 'expenses').forEach(v => items.push({ kind: 'Go to', label: v.label, sub: 'In Expenses', words: QS_WORDS[v.page] || '', icon: v.icon, run: () => { navigate(v.page); closeMobileNav(); } }));
   });
   if (office) {
     const job = (label, words, page, run) => { if (qsPageShown(page)) items.push({ kind: 'Do', label, words, icon: QS_ICON.plus, run: () => { navigate(page); run(); } }); };
@@ -18381,11 +18388,8 @@ document.addEventListener('keydown', e => {
     qsOpen();
   }
 });
-// The button at the top shows the right keys for this computer
-(() => {
-  const k = document.getElementById('qsBtnKeys');
-  if (k) k.textContent = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || '') ? '⌘K' : 'Ctrl K';
-})();
+// The search buttons show the right keys for this computer
+document.querySelectorAll('.qs-keys').forEach(k => { k.textContent = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || '') ? '⌘K' : 'Ctrl K'; });
 
 // ─── ACCOUNTS ────────────────────────────────────────────────────────────────
 // Every sponsor, as the sales CRM's Accounts page shows them, with every year:
@@ -18833,7 +18837,7 @@ function acctDraw() {
   const stat = (key, label, value, sub, extra = '') => {
     const on = !!key && _acct.show === key;
     const act = key ? ` role="button" tabindex="0" onclick="acctShow('${key}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();acctShow('${key}')}" aria-pressed="${on}"` : '';
-    return `<div class="acct-stat${key ? ' is-link' : ' is-lead'}${on ? ' is-on' : ''}"${act}>
+    return `<div class="acct-stat${key ? ' is-link' : ' is-lead'}${key === 'unpaid' ? ' is-main' : ''}${on ? ' is-on' : ''}"${act}>
       <span class="acct-stat-k">${label}</span>
       <span class="acct-stat-v">${value}</span>
       <span class="acct-stat-sub">${sub}</span>${extra}
