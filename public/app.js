@@ -6663,8 +6663,9 @@ function renderHotelSummary() {
   const billLeft = yearData.reduce((t, r) => { const b = hotelBill(r); if (b.amount === null) return t;
     const had = (r.costs || []).filter(c => c.category === 'Hotel' && c.currency === b.currency).reduce((a, c) => a + (parseFloat(c.amount) || 0), 0);
     return t + Math.max(0, b.amount - had) * (FX[b.currency] || FX.USD); }, 0);
-  const gbpTotal = sum(costs), gbpPaid = sum(paidCosts), gbpDue = gbpTotal - gbpPaid + billLeft;
-  const gbpHotel = sum(paidCosts.filter(c => c.category === 'Hotel')), gbpAv = sum(paidCosts.filter(c => c.category === 'AV'));
+  const gbpPaid = sum(paidCosts), gbpDue = sum(costs.filter(c => !c.paid)) + billLeft;
+  const gbpHotel = sum(paidCosts.filter(c => c.category === 'Hotel')), gbpAv = sum(paidCosts.filter(c => c.category === 'AV')),
+    gbpOther = sum(paidCosts.filter(c => c.category !== 'Hotel' && c.category !== 'AV'));
   const dueCount = costs.filter(c => !c.paid && parseFloat(c.amount) > 0).length;
   const gbpVat = costs.filter(c => c.vat_status === 'vat').reduce((s, c) => s + (parseFloat(c.vat_amount) || 0) * (FX[c.currency] || FX.USD), 0);
   const vatCount = costs.filter(c => c.vat_status === 'vat').length;
@@ -6683,7 +6684,7 @@ function renderHotelSummary() {
       <div class="deal-stat-sub">${sub}</div>
     </div>`;
   const cards = `<div class="deal-stat-cards hotel-stat-cards">
-    ${card(`Paid so far${yr}`, '£' + fmtN(gbpPaid), `Hotels £${fmtN(gbpHotel)} · AV £${fmtN(gbpAv)} · other £${fmtN(gbpPaid - gbpHotel - gbpAv)}`)}
+    ${card(`Paid so far${yr}`, '£' + fmtN(gbpPaid), `Hotels £${fmtN(gbpHotel)} · AV £${fmtN(gbpAv)} · other £${fmtN(gbpOther)}`)}
     ${card('Invoices to pay', '£' + fmtN(gbpDue), [dueCount ? `${dueCount} expense${dueCount === 1 ? '' : 's'} not ticked Paid` : '', billLeft > 0.005 ? `£${fmtN(billLeft)} left on hotel bills` : ''].filter(Boolean).join(' · ') || 'Nothing waiting', 'is-main')}
     ${card('VAT receipts', String(vatCount), vatCount ? `£${fmtN(gbpVat)} VAT in them` : 'Mark an expense as VAT under its event')}
     ${card('Left to pay', unpaid > 0 ? `${unpaid} event${unpaid === 1 ? '' : 's'}` : 'None',
