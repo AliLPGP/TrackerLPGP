@@ -109,14 +109,22 @@ function dealRemind(id) {
   if (!d) return;
   const m = acctDealMoney(d, dealTodayIso()), plan = dealPlanState(d, m.paid), amount = plan && plan.late > 0.5 ? plan.late : m.out;
   const first = String(d.contact_name || '').trim().split(/\s+/)[0] || '', ev = dealEvents(d);
-  const subject = `Payment reminder${d.invoice_number ? `: invoice ${d.invoice_number}` : ''}`;
-  const text = `Hello${first ? ' ' + first : ''},\n\nThis is a reminder that ${dealCurrencySymbol(d.currency)}${fmt(amount)}${ev.length ? ` for ${ev.join(', ')}` : ''}${m.due ? ` was due on ${sxDate(m.due).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}` : ' is still to be paid'}.${d.invoice_number ? ` The invoice number is ${d.invoice_number}.` : ''}\n\nPlease could you let me know when we can expect the payment? If it has already been sent, please ignore this message.\n\nKind regards,`;
+  const due = m.due ? sxDate(m.due).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : '', late = m.due && m.due < dealTodayIso();
+  const subject = `Payment reminder${d.invoice_number ? `: invoice ${d.invoice_number}` : ''}${late ? ' (overdue)' : ''}`;
+  const facts = [d.invoice_number && `Invoice number: ${d.invoice_number}`, `Amount due: ${dealCurrencySymbol(d.currency)}${fmt(amount)}`, due && `Due date: ${due}`].filter(Boolean);
+  const text = [`Hello${first ? ' ' + first : ''},`,
+    `I hope you are well. This is a friendly reminder that the payment below ${late ? 'is now overdue' : 'is still to be paid'}.`,
+    'PAYMENT DETAILS\n' + facts.map(x => `• ${x}`).join('\n'),
+    ev.length ? `${ev.length > 1 ? 'EVENTS' : 'EVENT'} COVERED\n` + ev.map(x => `• ${x}`).join('\n') : '',
+    'Could you please let me know when we can expect the payment? If you have already sent it, please ignore this message.',
+    'If you need a copy of the invoice or have any questions, just reply to this email.',
+    'Kind regards,'].filter(Boolean).join('\n\n');
   payDialog('remindModal', `
     <div class="modal-header"><h2>Remind ${esc(dealWho(d))}</h2><button class="modal-close" onclick="closeModal('remindModal')" aria-label="Close">✕</button></div>
     <p class="sx-note">${d.reminded_on ? `Last reminded on ${sxDayY(dealIso(d.reminded_on))}. ` : ''}The tracker does not send emails itself. Open this in your email, or copy it, then mark it as sent.</p>
     <div class="form-group"><label for="rmTo">To</label><input class="form-control" id="rmTo" type="email" value="${esc(d.contact_email || '')}" placeholder="No email on this deal yet"></div>
     <div class="form-group"><label for="rmSubject">Subject</label><input class="form-control" id="rmSubject" value="${esc(subject)}"></div>
-    <div class="form-group"><label for="rmText">Message</label><textarea class="form-control" id="rmText" rows="11">${esc(text)}</textarea></div>
+    <div class="form-group"><label for="rmText">Message</label><textarea class="form-control" id="rmText" rows="18">${esc(text)}</textarea></div>
     <div class="modal-footer sx-acts"><button class="btn btn-ghost" onclick="dealRemindCopy()">Copy the message</button><button class="btn btn-ghost" onclick="dealRemindMail()">Open in my email</button><button class="btn btn-primary" onclick="dealRemindDone(${d.id})">Mark as sent</button></div>`, 600);
 }
 const rmVal = id => document.getElementById(id).value;
