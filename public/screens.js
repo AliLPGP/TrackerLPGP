@@ -277,7 +277,40 @@ async function loadSeason() {
   }
   if (sxOn('season')) drawSeason();
 }
+// Pointing at a block (or reaching it with the keyboard) shows the event's full name and figures
+function seasonCardHtml(e) {
+  const sold = evSold(e), tg = evTarget(e), deals = parseInt(e.deal_count, 10) || 0, paid = parseFloat(e.total_won) || 0, iso = evIso(e), days = iso ? sxDays(iso) : null;
+  const rows = [['Sold', tg ? `${sxP(sold)} of ${sxP(tg)}` : sxP(sold)], ['Target', tg ? (tg > sold ? `${sxP(tg - sold)} still to sell` : 'Reached') : 'Not set yet'],
+    ['Deals', deals ? sxPl(deals, 'deal') : 'None yet'], ['Paid by sponsors', paid ? `${sxP(paid)} inc VAT` : 'Nothing yet']];
+  if (_season.data.hotels) {
+    const mine = evHotels(e, _season.data.hotels), c = evCosts(mine), h = mine.find(x => String(x.hotel || '').trim());
+    rows.push(['Venue', h ? esc(h.hotel) : 'None yet'], ['Costs so far', c.agreed ? `${sxP(c.agreed)}, ${sxP(c.paid)} paid` : 'None yet']);
+  }
+  const when = iso && e.date_tbc !== 'day' ? `${sxDayY(iso)}${days >= 0 ? `, ${sxIn(days)}` : ''}` : 'Day to confirm';
+  return `<b>${esc(e.name)}</b><small>${[esc(e.location || ''), when].filter(Boolean).join(' · ')}</small>${tg ? sxBar(sold / tg * 100) : ''}<dl>${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
+}
+function seasonCardHide() { document.getElementById('seasonCard')?.remove(); }
+function seasonCardShow(el) {
+  const e = _season.data?.events.find(x => x.id === Number(el.dataset.ev));
+  if (!e) return;
+  seasonCardHide();
+  const c = document.createElement('div'); c.id = 'seasonCard'; c.className = 'sx-card'; c.setAttribute('role', 'tooltip'); c.innerHTML = seasonCardHtml(e); document.body.append(c);
+  // Beside the block, on the side with room, and never off the screen
+  const b = el.getBoundingClientRect(), w = c.offsetWidth, h = c.offsetHeight, right = b.right + 10 + w <= innerWidth - 8;
+  c.style.left = `${Math.max(8, right ? b.right + 10 : b.left - 10 - w)}px`; c.style.top = `${Math.max(8, Math.min(b.top, innerHeight - h - 8))}px`;
+}
+{
+  const block = e => e.target.closest?.('#seasonBody .sx-block');
+  document.addEventListener('pointerover', e => { const el = e.pointerType !== 'touch' && block(e); if (el && !el.contains(e.relatedTarget)) seasonCardShow(el); });
+  document.addEventListener('pointerout', e => { const el = block(e); if (el && !el.contains(e.relatedTarget)) seasonCardHide(); });
+  document.addEventListener('focusin', e => { const el = block(e); if (el && el.matches(':focus-visible')) seasonCardShow(el); });
+  document.addEventListener('focusout', e => { if (block(e)) seasonCardHide(); });
+  document.addEventListener('click', seasonCardHide, true);
+  document.addEventListener('scroll', seasonCardHide, true);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') seasonCardHide(); });
+}
 function drawSeason() {
+  seasonCardHide();
   const box = document.getElementById('seasonBody'), { events, hotels, teams } = _season.data, y = _season.year, t = dealTodayIso();
   const list = events.filter(e => portRowYear(e) === y).sort(evInOrder), years = [...new Set([...events.map(portRowYear).filter(Boolean), y])].sort();
   const sold = sxSum(list, evSold), target = sxSum(list, evTarget), next = list.find(e => evIso(e) >= t), noTarget = list.filter(e => !evTarget(e)).length;
@@ -285,7 +318,7 @@ function drawSeason() {
   const top = Math.max(1, ...list.map(e => Math.max(evTarget(e), evSold(e)))), H = 120;
   const place = e => String(e.location || '').split(',')[0].trim() || e.name;
   const block = e => { const tg = evTarget(e), s = evSold(e), size = Math.max(tg, s), h = Math.max(26, Math.round(size / top * H)), pct = size ? Math.round(s / size * 100) : 0;
-    return `<button type="button" class="sx-block${e === next ? ' is-next' : ''}${tg ? '' : ' no-target'}" onclick="openEventPage(${e.id})" title="${esc(e.name)}: ${sxP(s)} sold${tg ? ` of ${sxP(tg)}` : ', no target set'}"><b>${esc(place(e))}</b><small>${e.date_tbc === 'day' ? 'Day to confirm' : sxDayS(evIso(e))}</small><i style="height:${h}px"><u style="height:${pct}%"></u></i></button>`; };
+    return `<button type="button" class="sx-block${e === next ? ' is-next' : ''}${tg ? '' : ' no-target'}" onclick="openEventPage(${e.id})" data-ev="${e.id}" aria-label="${esc(e.name)}: ${sxP(s)} sold${tg ? ` of ${sxP(tg)}` : ', no target set'}"><b>${esc(place(e))}</b><small>${e.date_tbc === 'day' ? 'Day to confirm' : sxDayS(evIso(e))}</small><i style="height:${h}px"><u style="height:${pct}%"></u></i></button>`; };
   const months = Array.from({ length: 12 }, (_, i) => { const k = `${y}-${String(i + 1).padStart(2, '0')}`, mine = list.filter(e => evIso(e).slice(0, 7) === k); return `<div class="sx-month${mine.length ? '' : ' is-empty'}"><span>${sxMonthName(k)}</span><div>${mine.map(block).join('')}</div></div>`; }).join('');
   const venue = e => { const r = evHotels(e, hotels), h = r.find(x => String(x.hotel || '').trim()); if (!h) return '<span class="sx-red">No venue yet</span>'; const s = r.map(hotelEventStatus); return `<span class="sx-dim" title="${esc(h.hotel)}">${s.every(x => x === 'paid') ? 'Paid' : s.some(x => x !== 'pending') || evCosts(r).paid > 0 ? 'Part paid' : 'Booked'}</span>`; };
   const lead = e => { const team = teams.find(x => x.key === portGroupKey(e.producer)); return esc((team && team.producer || '').split(' ')[0] || e.producer || ''); };

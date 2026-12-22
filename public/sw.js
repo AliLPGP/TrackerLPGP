@@ -1,4 +1,4 @@
-const CACHE = 'lpgp-v268';
+const CACHE = 'lpgp-v269';
 const STATIC = [
   '/',
   '/style.css',
