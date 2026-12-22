@@ -158,7 +158,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Deep-link / PWA shortcut support: /?page=salary opens that page directly
   try {
     const startPage = new URLSearchParams(window.location.search).get('page');
-    const validPages = ['dashboard','salary','employees','calendar','admins','hotels','expenses','subscriptions','vat','portfolio','deals','spending','companies'];
+    const validPages = ['dashboard','salary','employees','calendar','admins','hotels','expenses','subscriptions','vat','portfolio','deals','spending','companies','needsyou','season','chase','money'];
     if (startPage && validPages.includes(startPage)) {
       navigate(startPage);
       // tidy the URL so a manual refresh doesn't re-trigger
@@ -274,11 +274,13 @@ function initMenu() {
 // the Admin page are the admin's alone. Every other page is open to a manager or an accounts
 // sign-in when the admin has switched it on for that role (Admin page, "What each role can do");
 // the server sends the list at sign-in (currentUser.pages) and enforces it on every request.
-const ADMIN_ONLY_PAGES = ['salary', 'employees', 'spending', 'companies', 'admins'];
+const ADMIN_ONLY_PAGES = ['salary', 'employees', 'spending', 'companies', 'admins', 'money'];   // (Money in and out includes pay)
 function canOpen(page) {
   const role = currentUser?.role;
   if (!role || role === 'admin' || role === 'employee') return true;   // staff have their own menu (initEmployeePortal)
-  if (page === 'dashboard') return true;
+  if (page === 'dashboard' || page === 'needsyou') return true;        // each shows only what this sign-in may see
+  if (page === 'season' || page === 'event') page = 'portfolio';       // the events, over the year and one at a time
+  if (page === 'chase') page = 'deals';
   if (page === 'accounts') page = 'deals';                             // Accounts is the deals, sponsor by sponsor
   if (page === 'employee') return role === 'manager';                  // an employee's own page opens from a name, for a manager
   if (ADMIN_ONLY_PAGES.includes(page)) return false;
@@ -316,6 +318,7 @@ async function refreshAccess() {
 // share one row of tabs, so moving between them never needs the menu
 const MONEY_ICON = d => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const MONEY_VIEWS = [
+  { page: 'money', label: 'In and out', icon: MONEY_ICON('<path d="M7 20V5M3 9l4-4 4 4M17 4v15M13 15l4 4 4-4"/>') },
   { page: 'expenses', label: 'Expenses', icon: MONEY_ICON('<path d="M4 4h16v16H4z"/><path d="M9 9h6M9 13h6M9 17h3"/>') },
   { page: 'subscriptions', label: 'Subscriptions', icon: MONEY_ICON('<rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/>') },
   { page: 'vat', label: 'VAT returns', icon: MONEY_ICON('<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><polyline points="9 15 11 17 15 13"/>') },
@@ -363,11 +366,11 @@ function navigate(page) {
   document.querySelectorAll('.bottom-nav-item').forEach(n => n.classList.remove('active'));
   document.getElementById('page-' + page).classList.add('active');
   // An employee's own page keeps the menu on the page it was opened from
-  const navPage = page === 'employee' ? _empPageReturn : page;
+  const navPage = page === 'employee' ? _empPageReturn : page === 'event' ? eventMenuPage() : page;
   if (page !== 'employee' && _profileMode === 'page') { _profileEmpId = null; const pb = document.getElementById('empPageBody'); if (pb) pb.innerHTML = ''; }
   document.querySelector(`.nav-item[data-page="${navPage}"]`)?.classList.add('active');
   document.querySelector(`.bottom-nav-item[data-page="${navPage}"]`)?.classList.add('active');
-  const titles = { dashboard:'Dashboard', salary:'Salary', employees:'Employees', calendar:'Calendar', admins:'Admin', hotels:'Hotels', expenses:'Expenses', subscriptions:'Subscriptions', vat:'VAT returns', portfolio:'Portfolio', deals:'Deals', accounts:'Accounts', employee:'Employee', spending:'Spending', companies:'Companies', mydeals:'My deals', profile:'My profile', payslips:'Payslips', directory:'Team' };
+  const titles = { dashboard:'Dashboard', salary:'Salary', employees:'Employees', calendar:'Calendar', admins:'Admin', hotels:'Hotels', expenses:'Expenses', subscriptions:'Subscriptions', vat:'VAT returns', portfolio:'Portfolio', deals:'Deals', accounts:'Accounts', employee:'Employee', needsyou:'Needs you', season:'Season', event:'Event', chase:'To act on', money:'Money in and out', spending:'Spending', companies:'Companies', mydeals:'My deals', profile:'My profile', payslips:'Payslips', directory:'Team' };
   // One plain line under the page name saying what the page is for (the dashboard keeps its own look)
   const subs = {
     salary: 'Who to pay this month, and what has been paid',
@@ -381,6 +384,9 @@ function navigate(page) {
     portfolio: 'The events programme, team by team',
     deals: 'Sponsorship deals, invoices and what has been paid',
     accounts: 'Every sponsor: what they spent each year, what is unpaid, and who to call',
+    season: 'The year\u2019s events, and how much of each is sold',
+    chase: 'Late payments, deals waiting for an invoice, and what is coming in',
+    money: 'What came in and went out each month, and what is expected next',
     spending: 'The year\u2019s costs in one place',
     companies: 'Filing deadlines for each company',
   };
@@ -651,9 +657,11 @@ function renderVat() {
       </div>
       <button type="button" class="btn btn-primary" onclick="vatChoose()"${busy ? ' disabled' : ''}>Choose file</button>
     </section>
+    <div id="vatTop"></div>
     ${rows.length ? `<div class="vat-list-hd"><h3>Quarter by quarter</h3><span>${rows.length} return${rows.length === 1 ? '' : 's'} stored</span></div>` : ''}
     <div class="vat-list">${body}</div>
   </div>`;
+  vatTopDraw();
   if (_vat.fresh) {
     box.querySelector('.vat-card.is-new')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     _vat.fresh = null;
@@ -1037,6 +1045,7 @@ function renderCompanies() {
   const late = deadlines.filter(d => d.days < 0).length, soon = deadlines.filter(d => d.days >= 0 && d.days <= CO_SOON_DAYS).length;
 
   box.innerHTML = `
+    ${coYearHtml(list, deadlines)}
     <section class="card co-card">
       <header class="sp-head co-hero">
         <div>
@@ -1151,6 +1160,11 @@ const PAGE_LOADERS = {
   spending: () => loadSpendingPage(),
   vat: () => loadVatPage(),
   companies: () => loadCompaniesPage(),
+  needsyou: () => loadNeedsYou(),
+  season: () => loadSeason(),
+  event: () => loadEventPage(),
+  chase: () => loadChase(),
+  money: () => loadMoneyPage(),
   employee: () => { if (_profileEmpId) openEmployeeProfile(_profileEmpId); },
 };
 
@@ -2289,6 +2303,7 @@ async function openEmployeeProfile(empId, opts = {}) {
   const actions = canManage ? `<div class="ep-actions">
       ${isAdmin && asPage ? `<button class="btn btn-sm btn-primary" onclick="epLogPayment(${emp.id})">Log payment</button>` : ''}
       ${isAdmin ? `<button class="btn btn-sm" onclick="epEdit(${emp.id})">Edit details</button>` : ''}
+      ${isAdmin ? `<button class="btn btn-sm" onclick="openCertificate(${emp.id})">Certificate of employment</button>` : ''}
       ${isAdmin ? `<button class="btn btn-sm" onclick="closeEmployeeProfile();openAddPinModal(${emp.id}, ${esc(JSON.stringify(emp.name))})">${emp.portal_pin ? 'Change PIN' : 'Add portal PIN'}</button>` : ''}
       ${isAdmin ? (emp.active
         ? `<button class="btn btn-sm ep-danger" onclick="closeEmployeeProfile();openTerminateModal(${emp.id}, ${esc(JSON.stringify(emp.name))})">Terminate</button>`
@@ -2392,6 +2407,7 @@ async function openEmployeeProfile(empId, opts = {}) {
   body.innerHTML = asPage
     ? `<button type="button" class="ep-back" onclick="closeEmployeePage()">← Back to ${esc(({ salary: 'Salary', employees: 'Employees', dashboard: 'Dashboard', deals: 'Deals', portfolio: 'Portfolio', tracking: 'Daily Tracking', calendar: 'Calendar' })[_empPageReturn] || 'Employees')}</button>
       <div class="card ep-card ep-card--head">${head}${actions}</div>
+      <div id="epTop"></div>
       <div class="ep-cols">
         <div class="ep-col">
           <div class="card ep-card">${secDetails}</div>
@@ -2433,6 +2449,7 @@ async function openEmployeeProfile(empId, opts = {}) {
     (stats && isAdmin ? tile('Day-off deductions', stats.excess_deduction > 0 ? fmtMoney(stats.excess_deduction, emp.currency) : 'None', '') : '');
   const leftEl = document.getElementById('epLeft');
   if (leftEl) leftEl.innerHTML = empLeftToPayHtml(owed, year);
+  if (asPage) personTopDraw(emp, { owed, stats, year, paidYear });
   const offEl = document.getElementById('epDaysOff');
   if (offEl) {
     const off = records.filter(r => r.is_day_off > 0);
@@ -2524,7 +2541,7 @@ function empLeftToPayHtml(row, year) {
 }
 
 // Starter forms, contracts and other PDFs kept on the profile (admin only).
-const EMP_DOC_TYPES = { starter_form: 'Starter form', contract: 'Contract (already signed)', id: 'ID / right to work', nda: 'Agreement (signed in portal)', contract_signed: 'Contract (signed in portal)', other: 'Other' };
+const EMP_DOC_TYPES = { starter_form: 'Starter form', contract: 'Contract (already signed)', id: 'ID / right to work', nda: 'Agreement (signed in portal)', contract_signed: 'Contract (signed in portal)', certificate: 'Certificate of employment', other: 'Other' };
 // Types the portal files itself when someone signs; not offered for manual uploads
 const PORTAL_DOC_TYPES = ['nda', 'contract_signed'];
 
@@ -3224,7 +3241,8 @@ async function loadEmpEvents(empId, boxId) {
     const when = e => (e.event_date ? String(e.event_date).slice(0, 10) : e.programme_year ? `${e.programme_year}-12-32` : '9999');
     const mine = portfolioData.filter(e => rolesOn(e).length).sort((a, b) => when(a).localeCompare(when(b)) || String(a.name).localeCompare(String(b.name)));
     box.innerHTML = mine.length ? mine.map(e => `<div class="ep-row">
-        <span>${esc(e.name)}<small>${(e.event_date || e.programme_year) ? esc(fmtEventDate(e, { long: true })) : 'Date TBC'}</small></span>
+        <span>${eventLink(e.id, e.name)}<small>${(e.event_date || e.programme_year) ? esc(fmtEventDate(e, { long: true })) : 'Date TBC'}</small></span>
+        ${soldBarHtml(e)}
         <span class="epr-roles">${rolesOn(e).map(esc).join(' · ')}</span>
       </div>`).join('')
       : '<div class="ep-empty">Not on any event team yet. Teams are set on the Portfolio page.</div>';
@@ -5912,6 +5930,7 @@ async function loadCalendar() {
   }
 
   renderCalSummary(byDate, empFilter);
+  calDatesDraw();
 }
 
 async function renderCalSummary(byDate, empFilter) {
@@ -6179,6 +6198,9 @@ function openDayModal(dateStr, entries, remindersToday = []) {
     content = `<p style="color:var(--muted);font-size:0.88rem">No entries for this date.</p>`;
   }
 
+  content = calDatesDayHtml(dateStr) + content;
+  // Where there is room beside the month, the day opens there instead of in a window
+  if (calSideDraw(dateStr, content)) return;
   document.getElementById('dayModalContent').innerHTML = content;
   document.getElementById('dayModalBookBtn').onclick = () => {
     closeModal('dayModal');
@@ -6324,7 +6346,8 @@ function histShow(st) {
   _histFromPop = true;
   try {
     if (st.page === 'employee' && st.emp) openEmployeeProfile(st.emp);
-    else if (st.page !== 'employee') navigate(st.page);
+    else if (st.page === 'event' && st.ev) openEventPage(st.ev);
+    else if (st.page !== 'employee' && st.page !== 'event') navigate(st.page);
     else history.back();   // a person's page with no one to show
   } finally { _histFromPop = false; }
 }
@@ -8982,7 +9005,7 @@ function renderPortfolioEventCard(ev, opts = {}) {
         <div class="pf-row-btn pf-row-static">
           ${dayBlock}
           <span class="pf-row-txt">
-            <span class="pf-row-name">${esc(ev.name)}</span>
+            <span class="pf-row-name">${eventLink(ev.id, ev.name)}</span>
             <span class="pf-row-meta">
               ${opts.next ? '<span class="pf-meta-item pf-meta-next">Next up</span>' : ''}
               ${opts.timeline ? `<span class="pf-meta-item pf-meta-team">${ev.producer ? esc(ev.producer) : 'No team yet'}</span>` : ''}
@@ -9005,6 +9028,7 @@ function renderPortfolioEventCard(ev, opts = {}) {
         : '<div class="pf-money-none">No deals won yet</div>'}
       </div>
       <div class="pf-row-actions sub-actions">
+        <button class="sub-action-btn" onclick="openEventPage(${ev.id})">Open</button>
         <button class="sub-action-btn" onclick="openPortfolioModal(${ev.id})">Edit</button>
         <button class="sub-action-btn sub-action-btn--danger" onclick="deletePortfolioEvent(${ev.id})">Delete</button>
       </div>
@@ -18157,6 +18181,7 @@ const QS_WORDS = {
   employees: 'staff people team', hotels: 'events rooms', deals: 'sponsorship sales invoices', accounts: 'sponsors clients customers renewals unpaid who to call',
   portfolio: 'events programme teams', expenses: 'costs receipts invoices', subscriptions: 'recurring software expenses costs', spending: 'costs year budget expenses', vat: 'vat return hmrc quarter tax submission receipt',
   companies: 'filing deadlines companies house hmrc', admins: 'users sign in logins passwords', mydeals: 'sales',
+  needsyou: 'today to do list waiting late', season: 'events year timeline', chase: 'late overdue invoice reminder', money: 'cash in out month',
   profile: 'my details', payslips: 'pay', directory: 'team people',
 };
 
@@ -18814,9 +18839,10 @@ function acctDraw() {
       <label class="acct-sort"><span>Sort</span><select class="deal-select" aria-label="Sort" onchange="acctSet('sort', this.value)">${opt('latest', 'Latest year', _acct.sort)}${opt('unpaid', 'Most unpaid', _acct.sort)}${opt('total', 'Most spent in all', _acct.sort)}${linked ? opt('renewal', 'Renews soonest', _acct.sort) : ''}${opt('name', 'Name', _acct.sort)}</select></label>
     </div>
   </section>
-  <p class="acct-count">${rows.length === list.length ? `${list.length} sponsor${list.length === 1 ? '' : 's'}` : `${rows.length} of ${list.length} sponsors`}${filtersSet ? ' · <button type="button" class="acct-clear" onclick="acctClear()">Clear filters</button>' : ''}${acctWhoLink()}</p>`;
+  <p class="acct-count">${acctViewHtml()}${rows.length === list.length ? `${list.length} sponsor${list.length === 1 ? '' : 's'}` : `${rows.length} of ${list.length} sponsors`}${filtersSet ? ' · <button type="button" class="acct-clear" onclick="acctClear()">Clear filters</button>' : ''}${acctWhoLink()}</p>`;
 
-  const cards = rows.length ? `<div class="acct-grid">${rows.slice(0, _acct.shown).map(acctCard).join('')}</div>
+  const cards = rows.length && acctAsTable() ? acctTableHtml(rows)
+    : rows.length ? `<div class="acct-grid">${rows.slice(0, _acct.shown).map(acctCard).join('')}</div>
     ${rows.length > _acct.shown ? `<div class="acct-more"><button class="btn btn-ghost" onclick="acctMore()">Show ${Math.min(ACCT_PAGE, rows.length - _acct.shown)} more</button></div>` : ''}`
     : `<div class="acct-empty card"><h3>${_acct.show === 'unpaid' && !_acct.q ? 'Nothing unpaid' : _acct.show === 'due' && !_acct.q ? 'Every sponsor is back' : _acct.show === 'renewing' && !_acct.q ? 'Nobody renews in the next 60 days' : 'No sponsors match'}</h3>
        <button class="btn btn-ghost" onclick="acctClear()">${filtersSet ? 'Show every sponsor' : 'Clear filters'}</button></div>`;

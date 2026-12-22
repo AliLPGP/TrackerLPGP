@@ -27,7 +27,7 @@ const COMPANY = {
   web: 'www.lpgpconnect.com',
 };
 
-async function createBrandDoc({ footerNote }) {
+async function createBrandDoc({ footerNote, footerNoteSize = 7.1 }) {
   const pdf = await PDFDocument.create();
   pdf.registerFontkit(fontkit);
   const font = async f => pdf.embedFont(fs.readFileSync(asset('fonts', f)), { subset: true });
@@ -66,8 +66,8 @@ async function createBrandDoc({ footerNote }) {
 
   // The cover's contact line is in Geist Mono, later pages' in Geist, as in the design
   function footer(page, cover) {
-    const note = wrap(footerNote, fonts.sans, 7.1, W - 120);
-    note.forEach((l, i) => text(page, l, 60, 719 + i * 11.2, { size: 7.1, color: MUTED, align: 'center', width: W - 120 }));
+    const note = wrap(footerNote, fonts.sans, footerNoteSize, W - 120);
+    note.forEach((l, i) => text(page, l, 60, 719 + i * 11.2, { size: footerNoteSize, color: MUTED, align: 'center', width: W - 120 }));
     const row = 776, items = [[img.phone, COMPANY.phone, 58], [img.mail, COMPANY.email, 216], [img.web, COMPANY.web, 401]];
     for (const [ic, label, x] of items) {
       page.drawImage(ic, { x, y: H - row - 17, width: 17 * ic.width / ic.height, height: 17 });

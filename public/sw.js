@@ -1,8 +1,9 @@
-const CACHE = 'lpgp-v266';
+const CACHE = 'lpgp-v267';
 const STATIC = [
   '/',
   '/style.css',
   '/app.js',
+  '/screens.js',
   '/login.html',
   '/manifest.json',
   '/lpgp-icon-192.png',
@@ -28,6 +29,7 @@ self.addEventListener('activate', e => {
 function isCoreAsset(url) {
   return url.pathname === '/' ||
          url.pathname.endsWith('/app.js') ||
+         url.pathname.endsWith('/screens.js') ||
          url.pathname.endsWith('/style.css') ||
          url.pathname.endsWith('.html');
 }

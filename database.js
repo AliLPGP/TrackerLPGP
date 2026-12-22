@@ -469,6 +469,8 @@ async function runMigrations() {
   await sql(`ALTER TABLE deals ADD COLUMN IF NOT EXISTS contact_address TEXT DEFAULT ''`);
   await sql(`ALTER TABLE deals ADD COLUMN IF NOT EXISTS invoice_company TEXT DEFAULT ''`);
   await sql(`ALTER TABLE deals ADD COLUMN IF NOT EXISTS invoice_notes TEXT DEFAULT ''`);
+  // The day a payment reminder last went to the client, as marked by the office
+  await sql(`ALTER TABLE deals ADD COLUMN IF NOT EXISTS reminded_on DATE`);
 
   // Single row-level currency for hotel expenses (replaces separate av_currency / paid_currency)
   await sql(`ALTER TABLE hotel_expenses ADD COLUMN IF NOT EXISTS currency TEXT DEFAULT 'USD'`);
@@ -773,6 +775,19 @@ async function runMigrations() {
   withdrawn_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   office_seen BOOLEAN NOT NULL DEFAULT FALSE
 )`);
+  // What is left to do for an event, ticked off on the event's own page
+  await sql(`CREATE TABLE IF NOT EXISTS event_jobs (
+  id SERIAL PRIMARY KEY,
+  event_id INT NOT NULL REFERENCES portfolio_events(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  employee_id INT REFERENCES employees(id) ON DELETE SET NULL,
+  due_date DATE,
+  done_on DATE,
+  created_by INT REFERENCES admins(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+)`);
+  await sql(`CREATE INDEX IF NOT EXISTS event_jobs_event_idx ON event_jobs (event_id)`);
+
   // Set when the office withdrew it from the deal's page: who did ('' = the seller)
   await sql(`ALTER TABLE withdrawn_deals ADD COLUMN IF NOT EXISTS withdrawn_by TEXT NOT NULL DEFAULT ''`);
 }

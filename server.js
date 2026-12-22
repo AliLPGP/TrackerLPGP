@@ -2474,7 +2474,7 @@ app.delete('/api/employee-notes/:id', requireAuth, requireAdmin, async (req, res
 // contracts carry salary terms. Vercel caps a request body at 4.5 MB, so the
 // file itself is held to 3 MB once base64 has added its third.
 
-const EMP_DOC_TYPES = ['starter_form', 'contract', 'id', 'nda', 'contract_signed', 'other'];
+const EMP_DOC_TYPES = ['starter_form', 'contract', 'id', 'nda', 'contract_signed', 'certificate', 'other'];
 const EMP_DOC_MAX_BYTES = 3 * 1024 * 1024;
 
 app.get('/api/employees/:id/documents', requireAuth, requireAdmin, async (req, res) => {
@@ -2526,6 +2526,49 @@ app.delete('/api/employee-documents/:docId', requireAuth, requireAdmin, async (r
   try {
     await q('DELETE FROM employee_documents WHERE id = ?', [req.params.docId]);
     res.json({ success: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ─── CERTIFICATE OF EMPLOYMENT ───────────────────────────────────────────────
+// Who signs it (name, job, a picture of the signature) is set once by an admin
+const CERT_SIGNER_KEY = 'certificate_signer';
+async function certSigner() {
+  const { rows } = await q('SELECT value FROM app_settings WHERE key = ?', [CERT_SIGNER_KEY]);
+  try { return JSON.parse(rows[0]?.value || '{}') || {}; } catch { return {}; }
+}
+app.get('/api/certificate-signer', requireAuth, requireAdmin, async (req, res) => {
+  try { const s = await certSigner(); res.json({ name: s.name || '', title: s.title || '', email: s.email || '', signature: s.signature || '' }); } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.put('/api/certificate-signer', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const { name, title, email, signature } = req.body || {}, one = v => String(v || '').replace(/\s+/g, ' ').trim().slice(0, 100);
+    if (signature && (!/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(signature) || signature.length > 1400000)) return res.status(400).json({ error: 'The signature must be a PNG or JPG picture under 1 MB' });
+    await q(`INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+      [CERT_SIGNER_KEY, JSON.stringify({ name: one(name), title: one(title), email: one(email), signature: signature || '' })]);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// The certificate itself, from what the window holds. With save, a copy goes in their documents.
+app.post('/api/employees/:id/certificate', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const b = req.body || {}, one = v => String(v || '').replace(/\s+/g, ' ').trim(), iso = v => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) && !isNaN(Date.parse(v)) ? String(v) : '');
+    const { rows: [emp] } = await q('SELECT id FROM employees WHERE id = ?', [parseInt(req.params.id, 10) || 0]);
+    if (!emp) return res.status(404).json({ error: 'Employee not found' });
+    const c = { full_name: one(b.full_name).slice(0, 120), job_title: one(b.job_title).slice(0, 120), start_date: iso(b.start_date), end_date: iso(b.end_date), issue_date: iso(b.issue_date) };
+    if (!c.full_name) return res.status(400).json({ error: 'Type their full name' });
+    if (!c.job_title) return res.status(400).json({ error: 'Type their job title' });
+    if (!c.start_date) return res.status(400).json({ error: 'Pick the day they started' });
+    if (b.end_date && !c.end_date) return res.status(400).json({ error: 'That is not a date' });
+    if (c.end_date && c.end_date < c.start_date) return res.status(400).json({ error: 'The last day is before the first day' });
+    if (b.issue_date && !c.issue_date) return res.status(400).json({ error: 'That is not a date' });
+    const pdf = Buffer.from(await require('./certificate-pdf').renderCertificatePdf(c, await certSigner()));
+    const name = `Certificate of Employment - ${c.full_name}.pdf`.replace(/[^\x20-\x7E]/g, '_').replace(/["\\/]/g, '');
+    if (b.save) await q(`INSERT INTO employee_documents (employee_id, doc_type, file_name, file_data, file_size, uploaded_by) VALUES (?,?,?,?,?,?)`,
+      [emp.id, 'certificate', name, pdf.toString('base64'), pdf.length, req.admin.username || null]);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.send(pdf);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -3715,6 +3758,61 @@ app.patch('/api/portfolio-events/:id/target', requireAuth, requireAdminOrManager
   res.json({ ok: true, target });
 });
 
+// ── An event's jobs: what is left to do for it, who does it and by when ──
+const EVENT_JOB_SELECT = `SELECT j.id, j.event_id, j.title, j.employee_id, e.name AS employee_name,
+  j.due_date::TEXT AS due_date, j.done_on::TEXT AS done_on, pe.name AS event_name
+  FROM event_jobs j JOIN portfolio_events pe ON pe.id = j.event_id LEFT JOIN employees e ON e.id = j.employee_id`;
+// What a job may be set to, cleaned; an error message when something is wrong
+function eventJobFields(body = {}) {
+  const out = {}, day = v => (v === '' || v == null ? null : /^\d{4}-\d{2}-\d{2}$/.test(String(v)) && !isNaN(Date.parse(v)) ? String(v) : undefined);
+  if ('title' in body) {
+    out.title = String(body.title || '').trim().slice(0, 200);
+    if (!out.title) return { error: 'Say what the job is' };
+  }
+  if ('employee_id' in body) out.employee_id = parseInt(body.employee_id, 10) || null;
+  for (const k of ['due_date', 'done_on']) if (k in body) {
+    out[k] = day(body[k]);
+    if (out[k] === undefined) return { error: 'That is not a date' };
+  }
+  return { fields: out };
+}
+// Every event's jobs, or one event's with ?event_id=
+app.get('/api/event-jobs', requireAuth, requirePage('portfolio'), async (req, res) => {
+  try {
+    const id = parseInt(req.query.event_id, 10) || 0;
+    const { rows } = await q(`${EVENT_JOB_SELECT} ${id ? 'WHERE j.event_id = ?' : ''} ORDER BY j.done_on IS NOT NULL, j.due_date NULLS LAST, j.id`, id ? [id] : []);
+    res.json(rows);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/event-jobs', requireAuth, requireAdminOrManager, requirePage('portfolio'), async (req, res) => {
+  try {
+    const { fields, error } = eventJobFields({ title: '', ...req.body });
+    if (error) return res.status(400).json({ error });
+    const ev = await q('SELECT id FROM portfolio_events WHERE id = ?', [parseInt(req.body.event_id, 10) || 0]);
+    if (!ev.rows.length) return res.status(404).json({ error: 'Event not found' });
+    const { rows } = await q('INSERT INTO event_jobs (event_id, title, employee_id, due_date, created_by) VALUES (?,?,?,?,?) RETURNING id',
+      [ev.rows[0].id, fields.title, fields.employee_id || null, fields.due_date || null, req.admin.id]);
+    res.json((await q(`${EVENT_JOB_SELECT} WHERE j.id = ?`, [rows[0].id])).rows[0]);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.patch('/api/event-jobs/:id', requireAuth, requireAdminOrManager, requirePage('portfolio'), async (req, res) => {
+  try {
+    const { fields, error } = eventJobFields(req.body || {});
+    if (error) return res.status(400).json({ error });
+    const keys = Object.keys(fields);
+    if (!keys.length) return res.status(400).json({ error: 'Nothing to change' });
+    const { rows } = await q(`UPDATE event_jobs SET ${keys.map(k => `${k}=?`).join(', ')} WHERE id=? RETURNING id`, [...keys.map(k => fields[k]), parseInt(req.params.id, 10) || 0]);
+    if (!rows.length) return res.status(404).json({ error: 'Not found' });
+    res.json((await q(`${EVENT_JOB_SELECT} WHERE j.id = ?`, [rows[0].id])).rows[0]);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.delete('/api/event-jobs/:id', requireAuth, requireAdminOrManager, requirePage('portfolio'), async (req, res) => {
+  try {
+    await q('DELETE FROM event_jobs WHERE id=?', [parseInt(req.params.id, 10) || 0]);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 app.patch('/api/portfolio-events/:id/producer', requireAuth, requireAdminOrManager, requirePage('portfolio'), async (req, res) => {
   try {
     const producer = String(req.body.producer || '').trim().replace(/\s+/g, ' ').slice(0, 60);
@@ -4465,11 +4563,11 @@ app.patch('/api/deals/:id/row-status', requireAuth, requirePage('deals'), async 
 app.patch('/api/deals/:id/field', requireAuth, requirePage('deals'), async (req, res) => {
   const ALLOWED = ['title','company','initials','stage','amount','currency','paid_inc_vat',
     'tax_vat','invoice_number','invoice_date','paid_date','bank','deal_month','fiscal_year',
-    'invoice_agreement_sent','signature_received','notes','cancelled_reason','is_flagged','payment_due'];
+    'invoice_agreement_sent','signature_received','notes','cancelled_reason','is_flagged','payment_due','reminded_on'];
   try {
     let { field, value } = req.body;
     if (!ALLOWED.includes(field)) return res.status(400).json({ error: 'Field not allowed' });
-    if (['invoice_date', 'paid_date', 'payment_due'].includes(field)) {
+    if (['invoice_date', 'paid_date', 'payment_due', 'reminded_on'].includes(field)) {
       value = dealDate(value);
       if (value === undefined) return res.status(400).json({ error: 'That is not a date' });
     }
