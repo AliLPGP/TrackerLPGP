@@ -441,6 +441,20 @@ async function q(rawSql, params = []) {
   return { rows };
 }
 
+// Every column of a table but the stored files. A file read out of the database counts
+// towards the plan's monthly allowance even when it is thrown away here, so lists name
+// their columns instead of taking *. Looked up again every ten minutes, for new columns.
+const FILE_COLUMNS = { deals: ['invoice1_data', 'invoice2_data'], hotel_expenses: ['invoice_data'] };
+const slimSeen = {};
+async function slimCols(table, alias = '') {
+  let c = slimSeen[table];
+  if (!c || Date.now() - c.at > 600000) {
+    const { rows } = await q('SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ? ORDER BY ordinal_position', [table]);
+    c = slimSeen[table] = { at: Date.now(), names: rows.map(x => x.column_name).filter(n => !FILE_COLUMNS[table].includes(n)) };
+  }
+  return c.names.map(n => `${alias && alias + '.'}"${n}"`).join(', ');
+}
+
 // UK PAYE + NI + pension auto-calculation (2024/25 thresholds)
 function calcUKNetPay(grossAnnual, pensionRate = 0) {
   const PERSONAL_ALLOWANCE = 12570;
@@ -2654,9 +2668,7 @@ const hotelStatus = v => ['pending', 'partial', 'paid'].includes(v) ? v : 'pendi
 app.get('/api/hotel-expenses', requireAuth, requirePage('hotels'), async (req, res) => {
   try {
     await hotelColumnsMove();
-    const { rows } = await q('SELECT * FROM hotel_expenses ORDER BY sort_order, id');
-    // Blob is streamed on demand via /api/hotel-expenses/:id/invoice
-    rows.forEach(r => { delete r.invoice_data; });
+    const { rows } = await q(`SELECT ${await slimCols('hotel_expenses')} FROM hotel_expenses ORDER BY sort_order, id`);   // the file itself: /api/hotel-expenses/:id/invoice
     await hotelCostsBackfill();
     // Each event's expenses (the invoice files themselves are fetched one at a time)
     const costs = (await q(`SELECT ${HOTEL_COST_COLS} FROM hotel_event_costs ORDER BY id`)).rows;
@@ -2801,7 +2813,7 @@ async function hotelCostsResync(eventId) {
 // it was for, pending until it is ticked Paid, with the same invoice file.
 // An expense with no amount has no entry there.
 async function hotelCostSync(costId) {
-  const { rows } = await q(`SELECT c.id, c.hotel_expense_id, c.category, c.description, c.amount, c.currency, c.paid, c.invoice_name, c.invoice_data,
+  const { rows } = await q(`SELECT c.id, c.hotel_expense_id, c.category, c.description, c.amount, c.currency, c.paid, c.invoice_name,
       c.vat_status, c.vat_amount, c.vat_source, c.paid_on::TEXT AS paid_on, h.event_name, h.event_year FROM hotel_event_costs c JOIN hotel_expenses h ON h.id = c.hotel_expense_id WHERE c.id=?`, [costId]);
   const c = rows[0];
   // The pound rule, while the VAT has not been set by hand or read off an invoice:
@@ -2826,18 +2838,18 @@ async function hotelCostSync(costId) {
   const cur = await q('SELECT id, status FROM company_expenses WHERE hotel_cost_id=? ORDER BY id LIMIT 1', [costId]);
   if (!cur.rows.length) {
     await q(`INSERT INTO company_expenses (category, description, vat_status, vat_amount, amount, currency, expense_date, notes, status, due_date, receipt_name, receipt_data, hotel_cost_id)
-             VALUES ('event', ?, ?, ?, ?, ?, ?, 'Added from the Hotels page', ?, ?, ?, ?, ?)`,
-      [description, isVat ? 'vat' : 'non_vat', vatAmount, amount, c.currency || 'GBP', c.paid && c.paid_on ? c.paid_on : today, c.paid ? 'paid' : 'pending', c.paid ? null : today, c.invoice_name, c.invoice_data, costId]);
+             VALUES ('event', ?, ?, ?, ?, ?, ?, 'Added from the Hotels page', ?, ?, ?, (SELECT invoice_data FROM hotel_event_costs WHERE id = ?), ?)`,
+      [description, isVat ? 'vat' : 'non_vat', vatAmount, amount, c.currency || 'GBP', c.paid && c.paid_on ? c.paid_on : today, c.paid ? 'paid' : 'pending', c.paid ? null : today, c.invoice_name, costId, costId]);
     return;
   }
   const e = cur.rows[0];
   // Paid: dated the day it was paid (today when nobody said). Unticked: pending again.
   const nowPaid = c.paid && e.status !== 'paid', nowPending = !c.paid && e.status === 'paid';
-  await q(`UPDATE company_expenses SET description=?, vat_status=?, vat_amount=?, amount=?, currency=?, receipt_name=?, receipt_data=?,
+  await q(`UPDATE company_expenses SET description=?, vat_status=?, vat_amount=?, amount=?, currency=?, receipt_name=?, receipt_data=(SELECT invoice_data FROM hotel_event_costs WHERE id = ?),
              status=?, expense_date=CASE WHEN ? THEN ?::date ELSE expense_date END,
              due_date=CASE WHEN ? THEN NULL WHEN ? THEN ?::date ELSE due_date END
            WHERE id=?`,
-    [description, isVat ? 'vat' : 'non_vat', vatAmount, amount, c.currency || 'GBP', c.invoice_name, c.invoice_data,
+    [description, isVat ? 'vat' : 'non_vat', vatAmount, amount, c.currency || 'GBP', c.invoice_name, costId,
      c.paid ? 'paid' : 'pending', nowPaid || (c.paid && !!c.paid_on), c.paid_on || today, c.paid, nowPending, today, e.id]);
 }
 // Expenses added before the two pages were joined get their entry the first time the page loads
@@ -3008,11 +3020,10 @@ app.post('/api/hotel-expenses', requireAuth, requirePage('hotels'), async (req, 
     if (!String(event_name || '').trim()) return res.status(400).json({ error: 'Event name is required' });
     const { rows } = await q(
       `INSERT INTO hotel_expenses (event_name, hotel, cost, currency, status, notes, event_year, costs_moved, created_by)
-       VALUES (?,?,?,?,?,?,?,TRUE,?) RETURNING *`,
+       VALUES (?,?,?,?,?,?,?,TRUE,?) RETURNING ${await slimCols('hotel_expenses')}`,
       [String(event_name).trim(), hotel||'', cost||'', currency||'USD',
        hotelStatus(status), notes||'', hotelYear(event_year) || new Date().getFullYear(), req.user?.id||null]
     );
-    delete rows[0].invoice_data;
     res.json(rows[0]);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -3022,12 +3033,11 @@ app.put('/api/hotel-expenses/:id', requireAuth, requirePage('hotels'), async (re
     const { event_name, hotel, cost, currency, status, notes, event_year } = req.body;
     if (!String(event_name || '').trim()) return res.status(400).json({ error: 'Event name is required' });
     const { rows } = await q(
-      `UPDATE hotel_expenses SET event_name=?, hotel=?, cost=?, currency=?, status=?, notes=?, event_year=? WHERE id=? RETURNING *`,
+      `UPDATE hotel_expenses SET event_name=?, hotel=?, cost=?, currency=?, status=?, notes=?, event_year=? WHERE id=? RETURNING ${await slimCols('hotel_expenses')}`,
       [String(event_name).trim(), hotel||'', cost||'', currency||'USD',
        hotelStatus(status), notes||'', hotelYear(event_year), req.params.id]
     );
     if (!rows.length) return res.status(404).json({ error: 'Not found' });
-    delete rows[0].invoice_data;
     await hotelCostsResync(rows[0].id);
     res.json(rows[0]);
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -3094,10 +3104,9 @@ app.patch('/api/hotel-expenses/:id', requireAuth, requirePage('hotels'), async (
     const vals = fields.map(f => f === 'event_year' ? hotelYear(req.body[f])
                                 : (f === 'hotel' || f === 'cost') ? String(req.body[f] ?? '').trim().slice(0, 300)
                                 : req.body[f] === '' ? null : req.body[f]);
-    const { rows } = await q(`UPDATE hotel_expenses SET ${sets} WHERE id=? RETURNING *`, [...vals, req.params.id]);
+    const { rows } = await q(`UPDATE hotel_expenses SET ${sets} WHERE id=? RETURNING ${await slimCols('hotel_expenses')}`, [...vals, req.params.id]);
     if (!rows.length) return res.status(404).json({ error: 'Not found' });
     if (fields.includes('event_name') || fields.includes('event_year')) await hotelCostsResync(rows[0].id);
-    delete rows[0].invoice_data;
     res.json(rows[0]);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -4002,7 +4011,7 @@ app.get('/api/accounts/crm/:id', requireAuth, requirePage('deals'), async (req, 
 app.get('/api/deals', requireAuth, requirePage('deals'), async (req, res) => {
   try {
     const { rows: deals } = await q(`
-      SELECT d.*, se.name AS sales_name,
+      SELECT ${await slimCols('deals', 'd')}, se.name AS sales_name,
         COALESCE(json_agg(json_build_object('event_id',de.event_id,'event_name',pe.name,'allocated_amount',de.allocated_amount,'package_label',de.package_label,'package_details',de.package_details))
           FILTER (WHERE de.event_id IS NOT NULL), '[]') AS events
       FROM deals d
@@ -4010,9 +4019,7 @@ app.get('/api/deals', requireAuth, requirePage('deals'), async (req, res) => {
       LEFT JOIN deal_events de ON de.deal_id = d.id
       LEFT JOIN portfolio_events pe ON pe.id = de.event_id
       GROUP BY d.id, se.name ORDER BY d.created_at DESC`);
-    // Strip base64 file blobs from the list payload — files are streamed
-    // on demand via /api/deals/:id/invoice/:n (names are enough for the UI)
-    deals.forEach(d => { delete d.invoice1_data; delete d.invoice2_data; });
+    // No files in the list: they are streamed on demand via /api/deals/:id/invoice/:n
     res.json(deals);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -4239,7 +4246,7 @@ app.post('/api/deals', requireAuth, requirePage('deals'), async (req, res) => {
         invoice1_name, invoice1_data, invoice2_name, invoice2_data, created_by,
         paid_inc_vat, tax_vat, invoice_date, paid_date, bank, invoice_number,
         invoice_agreement_sent, signature_received, initials, deal_month, fiscal_year)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *`,
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING ${await slimCols('deals')}`,
       [title, company||'', contact_name||'', parseFloat(amount)||0, currency||'GBP',
        stage||'Prospect', notes||'', invoice1_name||null, invoice1_data||null,
        invoice2_name||null, invoice2_data||null, req.admin.id,
@@ -4282,7 +4289,7 @@ app.put('/api/deals/:id', requireAuth, requirePage('deals'), async (req, res) =>
         invoice_agreement_sent=?, signature_received=?, initials=?, deal_month=?,
         fiscal_year=COALESCE(?,fiscal_year),
         payment_due=CASE WHEN ? THEN ?::date ELSE payment_due END
-       WHERE id=? RETURNING *`,
+       WHERE id=? RETURNING ${await slimCols('deals')}`,
       [title, company||'', 'contact_name' in req.body, String(contact_name || '').trim().slice(0, 120), parseFloat(amount)||0, currency||'GBP',
        stage||'Prospect', notes||'',
        invoice1_name||null, invoice1_data||null, invoice2_name||null, invoice2_data||null,
@@ -4469,7 +4476,7 @@ app.patch('/api/deals/:id/invoice-details', requireAuth, requirePage('deals'), a
 app.patch('/api/deals/:id/stage', requireAuth, requirePage('deals'), async (req, res) => {
   try {
     const { stage } = req.body;
-    const { rows } = await q('UPDATE deals SET stage=? WHERE id=? RETURNING *', [stage, req.params.id]);
+    const { rows } = await q(`UPDATE deals SET stage=? WHERE id=? RETURNING ${await slimCols('deals')}`, [stage, req.params.id]);
     if (!rows.length) return res.status(404).json({ error: 'Not found' });
     res.json(rows[0]);
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -4862,7 +4869,7 @@ function myDealShape(d) {
 
 async function myDealsFor(empId, dealId) {
   const { rows } = await q(`
-    SELECT d.*,
+    SELECT ${await slimCols('deals', 'd')},
       COALESCE(json_agg(json_build_object('event_id',de.event_id,'event_name',pe.name,'allocated_amount',de.allocated_amount,'package_label',de.package_label,'package_details',de.package_details))
         FILTER (WHERE de.event_id IS NOT NULL), '[]') AS events
     FROM deals d

@@ -171,7 +171,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (currentUser.role === 'admin') {
     document.getElementById('notifBellWrap').style.display = 'block';
     refreshNotifBadge();
-    setInterval(refreshNotifBadge, 60000);
+    setInterval(() => { if (someoneHere()) refreshNotifBadge(); }, 60000);
   }
 
   // Initial badge — silent, non-blocking (pay is admin-only)
@@ -1173,8 +1173,10 @@ const PAGE_LOADERS = {
 // come back to the tab, and every couple of minutes while you are not using it, so a
 // colleague's changes appear without reloading. It never refreshes under you: not while
 // a dialog is open, you are typing or editing a cell, or you used the page in the last minute.
+// A tab out of sight, or left alone for twenty minutes, asks for nothing until someone is back.
 let _lastPageRefresh = Date.now(), _lastUserActivity = Date.now();
 ['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(ev => document.addEventListener(ev, () => { _lastUserActivity = Date.now(); }, { passive: true }));
+const someoneHere = () => !document.hidden && Date.now() - _lastUserActivity < 20 * 60000;
 function pageRefreshIsSafe() {
   if (document.hidden || !currentUser || currentUser.role === 'employee') return false;
   if (document.querySelector('.modal-overlay.open, #empDrawer.open')) return false;
@@ -1196,10 +1198,12 @@ function refreshActivePage() {
   if (typeof refreshNotifBadge === 'function' && document.getElementById('notifBellWrap')?.style.display === 'block') refreshNotifBadge();
 }
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && Date.now() - _lastPageRefresh > 15000) refreshActivePage();
+  if (document.hidden) return;
+  _lastUserActivity = Date.now();
+  if (Date.now() - _lastPageRefresh > 15000) refreshActivePage();
 });
 setInterval(() => {
-  if (Date.now() - _lastUserActivity > 60000 && Date.now() - _lastPageRefresh > 120000) refreshActivePage();
+  if (someoneHere() && Date.now() - _lastUserActivity > 60000 && Date.now() - _lastPageRefresh > 120000) refreshActivePage();
 }, 20000);
 
 // ─── EMPLOYEES ───────────────────────────────────────────────────────────────
@@ -10782,7 +10786,7 @@ async function initEmployeePortal(user) {
 
   // Poll notifications
   loadEmpNotifications();
-  setInterval(loadEmpNotifications, 30000);
+  setInterval(() => { if (someoneHere()) loadEmpNotifications(); }, 30000);
 
   // A brand-new login is walked through onboarding before anything else
   try {
